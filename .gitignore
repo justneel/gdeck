@@ -1,0 +1,14 @@
+# RealTime CNC's copyrighted files: never commit
+*.tar.gz
+*.tar
+RTS1/
+*.bin
+_internal/
+*_extracted/
+dis/
+work/
+
+# Python / misc
+__pycache__/
+*.pyc
+*.log
