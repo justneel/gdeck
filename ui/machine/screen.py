@@ -25,20 +25,20 @@ CSS = b"""
 .check-ok { color: #6fd58a; }
 .check-bad { color: #ffb547; }
 .axis { font-size: 44px; font-weight: bold; color: #9aa7b2; }
-.pos { font-size: 52px; font-family: monospace; }
+.pos { font-size: 48px; font-family: monospace; }
 .mpos { font-size: 30px; font-family: monospace; color: #9aa7b2; }
 .colhead { font-size: 24px; color: #9aa7b2; }
-button.cell { min-height: 72px; padding: 6px; }
+button.cell { min-height: 62px; padding: 4px; }
 button.cell label { font-size: 28px; }
 button:disabled { background-color: #1f252b; border-color: #262d34; }
 button:disabled label { color: #5f6b75; }
-button.jog { min-width: 190px; min-height: 130px; background-color: #2a3036; border-color: #2a3036; }
+button.jog { min-width: 190px; min-height: 116px; background-color: #2a3036; border-color: #2a3036; }
 button.jog label { font-size: 44px; }
 button.stop { background-color: #b3362c; border-color: #b3362c; }
 button.stop label { font-size: 32px; font-weight: bold; }
 button.seg { min-height: 64px; padding: 6px 28px; }
 button.seg label { font-size: 28px; }
-button.home-all { background-color: #138a6a; border-color: #138a6a; min-height: 90px; }
+button.home-all { background-color: #138a6a; border-color: #138a6a; min-height: 76px; }
 button.home-all label { font-size: 38px; font-weight: bold; }
 """
 
@@ -183,6 +183,8 @@ class MachineScreen(Gtk.Box):
         body.pack_start(self.ready_box, False, False, 0)
         body.pack_start(self._positions(), False, False, 0)
         body.pack_start(self._jog(), True, True, 0)
+        self.macros_btn = W.button("Macros", self._macros, "cell")
+        body.pack_start(self.macros_btn, False, False, 0)
         self.set_mode("step")
 
     # ------------------------------------------------------------ building
@@ -357,6 +359,10 @@ class MachineScreen(Gtk.Box):
             self.popups.confirm("Confirm", text, go, yes="Go")
         else:
             go()
+
+    def _macros(self):
+        """Placeholder until macros are hooked up."""
+        self.popups.message("Macros", "Macros aren't hooked up yet.")
 
     def _home(self, axis):
         self._report(self.panel.home(axis))
