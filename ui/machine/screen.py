@@ -42,6 +42,8 @@ button.home-all { background-color: #138a6a; border-color: #138a6a; min-height: 
 button.home-all label { font-size: 38px; font-weight: bold; }
 """
 
+MACRO_SLOTS = ["Macro 1", "Macro 2", "Macro 3", "+ Add"]   # placeholders until macros exist
+
 ARROWS = [  # (label, dx, dy) in a 3x3 grid; None = the Stop button
     [("↖", -1, 1), ("Y+", 0, 1), ("↗", 1, 1)],
     [("X−", -1, 0), None, ("X+", 1, 0)],
@@ -175,7 +177,7 @@ class MachineScreen(Gtk.Box):
         self._last_ready = None
 
         self.pack_start(self._topbar(on_system), False, False, 0)
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         for m in ("start", "end"):
             getattr(body, "set_margin_" + m)(16)
         self.pack_start(body, True, True, 0)
@@ -183,8 +185,7 @@ class MachineScreen(Gtk.Box):
         body.pack_start(self.ready_box, False, False, 0)
         body.pack_start(self._positions(), False, False, 0)
         body.pack_start(self._jog(), True, True, 0)
-        self.macros_btn = W.button("Macros", self._macros, "cell")
-        body.pack_start(self.macros_btn, False, False, 0)
+        body.pack_start(self._macros_section(), False, False, 0)
         self.set_mode("step")
 
     # ------------------------------------------------------------ building
@@ -359,6 +360,23 @@ class MachineScreen(Gtk.Box):
             self.popups.confirm("Confirm", text, go, yes="Go")
         else:
             go()
+
+    def _macros_section(self):
+        """Macros under the jog area (as in the mockup). Placeholder slots until macros are
+        hooked up: every button says so."""
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        v.pack_start(W.label("Macros", "colhead"), False, False, 0)
+        row = Gtk.Box(spacing=10, homogeneous=True)
+        self.macro_btns = []
+        for text in MACRO_SLOTS:
+            b = W.button(text, self._macros, "cell")
+            self.macro_btns.append(b)
+            row.pack_start(b, True, True, 0)
+        v.pack_start(row, False, False, 0)
+        box = section(v)
+        for m in ("top", "bottom"):
+            getattr(v, "set_margin_" + m)(4)
+        return box
 
     def _macros(self):
         """Placeholder until macros are hooked up."""

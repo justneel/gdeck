@@ -106,7 +106,7 @@ def main():
     settle(app, 2)
     checks.append(("release stops", struct.unpack("<4f", fake.sent(0x21)[-1]) == (0, 0, 0, 0)))
 
-    button_labelled(scr, "Macros").clicked()
+    button_labelled(scr, "Macro 1").clicked()
     snap(win, "07b_macros_placeholder")
     checks.append(("macros placeholder", app.popups.current is not None))
     app.popups.close()

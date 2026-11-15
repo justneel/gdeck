@@ -49,7 +49,8 @@ The screen the UI opens on. Design and the reasons for it: `docs/ui-research.md`
   is sent as a -1..1 fraction (`0x21`) of the top speed (`0x24`): Slow / Medium / Fast = Settings jog
   speeds 1-3. Letting go sends zero. Moves only start when the stick is touched on the pad itself.
 - Before homing, jogging works but every jog is capped at Slow.
-- **Macros** button at the bottom: a placeholder for now (says macros aren't hooked up yet).
+- **Macros** section under the jog area: placeholder buttons (Macro 1-3, + Add) for now; each says
+  macros aren't hooked up yet.
 - **Not done yet:** homing (RTS-X homes with its own Pi-side routine; the Home
   buttons say so), macros behind the Macros button, the current tool in the top bar.
 
