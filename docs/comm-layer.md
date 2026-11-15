@@ -1,0 +1,109 @@
+# Communication layer (`redline/`)
+
+What our custom UI uses to talk to the controller. Python 3.11 stdlib only (the Pi's system Python;
+no pyserial, so the link uses termios). Status 2026-11-14: built and tested against a fake controller
+(`redline/fake.py`); **not run against the real controller yet**.
+
+## Two rules
+
+1. **All G-code knowledge lives in `redline/gcode/`.** Nothing else parses or writes G-code.
+   Custom G-code features are one module each in `redline/gcode/extensions/`.
+2. **The UI speaks G-code** wherever LinuxCNC's UIs do. The G-code layer turns it into native lines
+   or opcodes. Only the things that aren't G-code in LinuxCNC either go straight to opcodes.
+
+```
+UI ──G-code──▶ Machine.mdi() / Machine.run()
+                   │
+                   ▼
+        redline.gcode.GcodeLayer          parse → modal state → native?  ──yes──▶ Line("G0X10")
+                   │                                              │
+                   │                                              no
+                   │                                              ▼
+                   │                          extensions/<feature>.py ──▶ Sync, Command(opcode) ...
+                   ▼
+        Machine executor  ── Line → 0x40 (MDI) / 0x41 (stream, ACK/NACK)
+                          ── Sync → wait until motion done   ── Command → raw opcode frame
+UI ──real-time──▶ Machine.cycle_start/feed_hold/abort/jog_*/home/overrides ──▶ opcode
+```
+
+## UI action → what it sends
+
+Modelled on LinuxCNC (Axis/gmoccapy send these as MDI).
+
+| UI action | Sent as | Firmware 1.6.3 |
+| --- | --- | --- |
+| Zero axis / touch off to a value | `G10 L20 P0 X0` | extension → `0x13` |
+| Edit a work offset | `G10 L2 P<n> X..` | extension → `0x18` |
+| Select WCS | `G54`..`G59` | native (MDI) |
+| Go to work / machine origin | `G90 G0 X0 Y0`, `G53 G0 Z0` | native (RTS-X does the same) |
+| Units | `G20` / `G21` | native |
+| Spindle | `M3 S<rpm>` / `M4` / `M5` | native |
+| Coolant / outputs | `M7` `M8` `M9`, `M64/M65 P<n>` | native |
+| Probe | `G38.2 ...` | **not yet**: rejected until an extension exists |
+| Run a program | each line through the layer, whole file checked first | native + extensions |
+| Cycle start / feed hold / abort | not G-code (LinuxCNC: `auto(RUN)`, `pause`, `abort`) | `0x06` `0x04` `0x03` |
+| Jog, home, feed/spindle override | not G-code (LinuxCNC: `jog`, `home`, `feedrate`) | `0x20`/`0x21` + `0x24` speed, `0x10`, `0x14`-`0x1B` |
+
+## Removing a custom feature when RealTime adds it
+
+`redline/gcode/dialects/rts-<firmware>.json` lists what the firmware does natively. An extension only
+runs for claimed codes that are **not** in `native`. When a firmware release adds, say, G10:
+
+1. Copy the newest dialect file to `rts-<new>.json`, add `"G10"` (and its words, e.g. `"L"`) to it.
+2. The `g10_offsets` extension is no longer used on that firmware; lines go to the controller as is.
+   (`NativeWins` tests in `redline/tests/test_redline.py` cover this rule.)
+3. Once no supported firmware needs it, delete `extensions/g10_offsets.py` and its line in `MODULES`.
+
+`GcodeLayer().describe()` reports which extensions are active for the loaded firmware.
+
+## Adding a feature
+
+New module in `redline/gcode/extensions/` with `CLAIMS = {...}`, `translate(block, state, dialect)`
+returning actions, and a docstring (what, how, differences from LinuxCNC, what's unverified). Add it to
+`MODULES`, add tests. If it moves the machine or changes offsets: air-cut test with the spindle
+unplugged before real use.
+
+Planned: G92 / G92.1 (owner reports firmware G92 doesn't work), G38.2 probing (Pi-driven), G43 tool length, then a program-level preprocessor for `#` parameters,
+expressions and O-word subroutines (needs a stage before `translate`; `parse` rejects them for now).
+
+## Controller settings
+
+Not G-code (LinuxCNC keeps these in INI/HAL, not MDI either). `Machine.set_setting(num, axis, value)`
+sends `0x82` (refused while busy or moving); `Machine.request_settings()` sends `0x80` (also on
+`start()`); JSON `settings` replies land in `Machine.controller_settings` and as
+`on_event("setting", key=, value=)` with our store's key names. IDENT's hardware type goes to
+`Machine.hardware`. Numbers, enums and JSON names: `redline/settings.py`. The Settings screen is the
+only user: `docs/custom-ui.md`.
+
+## Executor behaviour (`redline/machine.py`)
+
+- Single-threaded: the UI calls `poll()` every ~10 ms. STATUS_LITE is requested every 100 ms.
+- MDI and jobs need state IDLE; `run()` translates the whole program first and refuses it with every
+  error listed (nothing sent).
+- Streaming: one `0x41` line at a time, wait ACK, resend on NACK; Cycle Start after `PREBUFFER` lines
+  or before a Sync; STARVED mid-stream → buffer again, Cycle Start again (as RTS-X).
+- `Sync` (before an offset change): Cycle Start if needed, then wait for two consecutive IDLE/STARVED
+  reports; then the opcode commands run; streaming resumes.
+- A controller error code stops sending and reports the line.
+
+## Status the UI reads
+
+`Machine.status` (STATUS_LITE every 100 ms: state, system mode, machine position in mm), plus every
+500 ms `Machine.homed` (`0xBC`, per axis) and `Machine.work_offset` (`0xB2`, active offset, mm). Work
+position = machine position - offset. UNITS_LITE and CURRENT_WCS update `Machine.modal` when no job
+runs. Decoding: `docs/protocol.md`. Events: `offsets`, `homed`, `done` (`job=` 'mdi' or
+'program').
+
+## Unverified (TODO(hw) in the code)
+
+- That `0x13` changes the stored active offset and `0x18` uses LinuxCNC's sign convention.
+- "Drained" detection, prebuffer size, MDI completion (may finish early for an MDI that never leaves IDLE).
+- MPOS units when the controller is in G20; decoding of the units (`0xBB`) and current WCS (`0xC2`) replies,
+  so `Machine.modal` starts as G21 / G54 instead of reading the controller.
+- `start_line > 1` doesn't yet replay modal state (units, WCS, feed, spindle) before the first line.
+
+## Tests
+
+```bash
+python3 redline/tests/test_redline.py
+```

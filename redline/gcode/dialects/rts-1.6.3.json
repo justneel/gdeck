@@ -1,0 +1,12 @@
+{
+  "firmware": "1.6.3",
+  "note": "The G-codes RTS-X 1.6.3 accepts. G92 is accepted but the owner reports it doesn't work, so it is left out of native. Not yet checked code by code against the firmware.",
+  "native": [
+    "G0", "G1", "G2", "G3", "G4", "G17", "G18", "G19", "G20", "G21", "G28", "G40", "G53",
+    "G54", "G55", "G56", "G57", "G58", "G59", "G90", "G91", "G93", "G94",
+    "M0", "M2", "M30", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M64", "M65"
+  ],
+  "words": ["X", "Y", "Z", "A", "F", "S", "T", "P", "I", "J", "K", "R"],
+  "max_line": 127,
+  "work_offsets": 6
+}

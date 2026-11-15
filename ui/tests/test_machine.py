@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Headless tests for the Machine (home) screen's logic: python3 ui/tests/test_machine.py
+
+Runs MachinePanel against redline.fake.FakeController and checks what goes on the wire.
+"""
+import os
+import struct
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, ROOT)
+
+from redline import protocol as P                       # noqa: E402
+from redline.fake import FakeController                 # noqa: E402
+from redline.machine import Machine                     # noqa: E402
+from ui.machine.logic import HOMING_NOT_BUILT, MachinePanel   # noqa: E402
+from ui.settings.store import Store                     # noqa: E402
+
+
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+class Rig:
+    """A fake controller, a Machine on it, a panel, and a way to let time pass."""
+
+    def __init__(self, homed=False, connected=True, **store):
+        self.fake = FakeController()
+        self.clock = Clock()
+        self.panel_events = []
+        self.machine = Machine(self.fake, clock=self.clock, on_event=self._event) if connected \
+            else None
+        self.store = Store(tempfile.mkdtemp(prefix="rcnc-machine-"), rtsx_conf="/nonexistent")
+        for k, v in store.items():
+            self.store.set(k, v)
+        self.panel = MachinePanel(lambda: self.machine, self.store)
+        if self.machine:
+            self.machine.start()
+            if homed:
+                self.fake.homed = [True] * 4
+            self.run()
+
+    def _event(self, kind, **info):
+        self.panel_events.append(kind)
+        self.panel.on_event(kind, **info)
+
+    def run(self, steps=12):
+        for _ in range(steps):
+            self.clock.t += 0.1
+            self.machine.poll()
+
+    def sent(self, op):
+        return self.fake.sent(op)
+
+    def clear(self):
+        self.fake.rx.clear()
+
+
+class Decoders(unittest.TestCase):
+    def test_homed_offsets_units_wcs(self):
+        self.assertEqual(P.decode_homed(bytes([1, 0, 1, 0])), (True, False, True, False))
+        self.assertIsNone(P.decode_homed(b"\x01"))
+        self.assertEqual(P.decode_wcs_offsets(struct.pack("<4f", 1, 2, 3, 4)), (1, 2, 3, 4))
+        self.assertIsNone(P.decode_wcs_offsets(b"\x00" * 8))
+        self.assertEqual(P.decode_units(b"\x00"), "mm")
+        self.assertEqual(P.decode_units(b"\x01"), "in")
+        self.assertEqual(P.decode_current_wcs(b"\x02"), 2)
+        self.assertIsNone(P.decode_current_wcs(b"\xff"))
+
+    def test_jog_speed_frame(self):
+        fr = P.set_jog_speed(1500.0)
+        self.assertEqual(fr[3], 0x24)
+        self.assertEqual(struct.unpack("<f", fr[4:8])[0], 1500.0)
+
+
+class Readiness(unittest.TestCase):
+    def test_not_connected(self):
+        v = Rig(connected=False).panel.view()
+        self.assertEqual(v.state, "Not connected")
+        self.assertFalse(v.ready)
+        self.assertEqual([c.ok for c in v.checks], [False])
+        self.assertFalse(v.can_move)
+        self.assertFalse(v.can_jog)
+        self.assertEqual(v.rows[0].work, "-")
+
+    def test_unhomed_shows_question_marks_and_blocks_moves(self):
+        rig = Rig()
+        v = rig.panel.view()
+        self.assertEqual(v.state, "Not ready")
+        self.assertEqual([c.title for c in v.checks if not c.ok], ["Machine homed"])
+        self.assertEqual([r.work for r in v.rows], ["?", "?", "?"])
+        self.assertEqual(v.rows[0].machine, "0.000")
+        self.assertFalse(v.can_move)
+        self.assertEqual(rig.panel.zero("X"), "Home first")
+        self.assertEqual(rig.sent(0x13), [])
+        self.assertTrue(v.can_jog)                       # jogging allowed, capped at Slow
+        self.assertIn("capped at Slow", v.jog_note)
+
+    def test_homed_is_ready(self):
+        rig = Rig(homed=True)
+        v = rig.panel.view()
+        self.assertTrue(v.ready)
+        self.assertEqual(v.state, "Ready")
+        self.assertEqual(v.tone, "ready")
+        self.assertEqual([r.work for r in v.rows], ["0.000"] * 3)
+        self.assertTrue(v.can_move)
+
+    def test_estop_and_spindle_error(self):
+        rig = Rig(homed=True)
+        rig.fake.state = P.MachState.ESTOP
+        rig.run(2)
+        v = rig.panel.view()
+        self.assertFalse(v.ready)
+        self.assertEqual(v.tone, "bad")
+        self.assertEqual([c.title for c in v.checks if not c.ok], ["E-stop released"])
+        self.assertFalse(v.can_jog)
+        rig.fake.state = P.MachState.SPINDLE_ERROR
+        rig.run(2)
+        bad = [c for c in rig.panel.view().checks if not c.ok]
+        self.assertEqual(bad[0].title, "Spindle answering")
+        self.assertIn("VFD", bad[0].fix)
+
+    def test_home_is_not_built_yet(self):
+        rig = Rig()
+        rig.clear()
+        self.assertEqual(rig.panel.home("all"), HOMING_NOT_BUILT)
+        self.assertEqual(rig.sent(0x10), [])             # nothing homes the machine yet
+
+    def test_rotary_adds_a(self):
+        rig = Rig(homed=True, rotary_enable=True)
+        self.assertEqual([r.axis for r in rig.panel.view().rows], ["X", "Y", "Z", "A"])
+
+
+class Positions(unittest.TestCase):
+    def test_work_is_machine_minus_offset(self):
+        rig = Rig(homed=True)
+        rig.fake.mpos = [100.0, 50.0, -10.0, 0.0]
+        rig.fake.offset = [40.0, 0.0, -12.5, 0.0]
+        rig.run(6)
+        v = rig.panel.view()
+        self.assertEqual([r.work for r in v.rows], ["60.000", "50.000", "2.500"])
+        self.assertEqual([r.machine for r in v.rows], ["100.000", "50.000", "-10.000"])
+
+    def test_inches(self):
+        rig = Rig(homed=True)
+        rig.machine.modal.units = "in"
+        rig.fake.mpos = [25.4, 0, 0, 0]
+        rig.run(6)
+        v = rig.panel.view()
+        self.assertEqual(v.rows[0].machine, "1.0000")
+        self.assertEqual(v.units, "in")
+        self.assertEqual(v.distances, ['0.005"', '0.05"', '0.5"', '5"'])
+
+    def test_zero_sends_g10_l20_and_display_follows(self):
+        rig = Rig(homed=True)
+        rig.fake.mpos = [120.0, 80.0, -5.0, 0.0]
+        rig.run(6)
+        self.assertIsNone(rig.panel.zero("XY"))
+        rig.run(8)
+        sets = [(p[0], struct.unpack("<f", p[1:5])[0]) for p in rig.sent(0x13)]
+        self.assertEqual(sets, [(0, 0.0), (1, 0.0)])
+        v = rig.panel.view()
+        self.assertEqual([r.work for r in v.rows][:2], ["0.000", "0.000"])
+
+    def test_go_zero_and_park(self):
+        rig = Rig(homed=True)
+        self.assertIsNone(rig.panel.go_zero("XY"))
+        rig.run(6)
+        self.assertIn(">G90G0X0Y0", [p.decode() for p in rig.sent(0x40)])
+        rig.clear()
+        self.assertIsNone(rig.panel.park())
+        rig.run(12)
+        self.assertEqual([p.decode() for p in rig.sent(0x40)], [">G53G0Z0", ">G53G0X0Y0"])
+
+    def test_confirm_follows_preferences(self):
+        rig = Rig(homed=True)
+        self.assertIsNotNone(rig.panel.confirm_text("zero", "X"))
+        rig.store.set("wcs_zero_prompt", False)
+        self.assertIsNone(rig.panel.confirm_text("zero", "X"))
+        rig.store.set("origin_prompt", False)
+        self.assertIsNone(rig.panel.confirm_text("park"))
+
+
+class Jogging(unittest.TestCase):
+    def test_step_uses_distance_and_medium_speed(self):
+        rig = Rig(homed=True)
+        rig.panel.set_distance(2)                        # 10 mm
+        self.assertIsNone(rig.panel.step(dx=1, dy=-1))   # diagonal
+        x, y, z, a, speed = struct.unpack("<5f", rig.sent(0x20)[-1])
+        self.assertEqual((x, y, z, a), (10.0, -10.0, 0.0, 0.0))
+        self.assertEqual(speed, rig.store.get("jog_speeds")[1])
+
+    def test_unhomed_step_is_capped_at_slow(self):
+        rig = Rig()
+        rig.panel.step(dz=1)
+        speed = struct.unpack("<5f", rig.sent(0x20)[-1])[4]
+        self.assertEqual(speed, rig.store.get("jog_speeds")[0])
+
+    def test_step_never_jogs_continuously(self):
+        rig = Rig(homed=True)
+        for i in range(4):
+            rig.panel.set_distance(i)
+            rig.panel.step(dx=-1)
+        self.assertEqual(len(rig.sent(0x20)), 4)          # four single steps
+        self.assertEqual(rig.sent(0x21), [])              # no velocity jog from Step mode
+
+    def test_stick_sends_fractions_on_change_only(self):
+        rig = Rig(homed=True)
+        rig.panel.set_speed_level(2)                     # Fast
+        rig.panel.stick(x=0.5, y=0.25)
+        self.assertEqual(struct.unpack("<f", rig.sent(0x24)[-1])[0], rig.store.get("jog_speeds")[2])
+        self.assertEqual(struct.unpack("<4f", rig.sent(0x21)[-1]), (0.5, 0.25, 0.0, 0.0))
+        n = len(rig.sent(0x21))
+        rig.panel.stick(x=0.5, y=0.25)                   # unchanged: nothing sent
+        self.assertEqual(len(rig.sent(0x21)), n)
+        rig.panel.stick(z=-1.5)                          # clamped
+        self.assertEqual(struct.unpack("<4f", rig.sent(0x21)[-1]), (0.5, 0.25, -1.0, 0.0))
+        rig.panel.stick(x=0, y=0, z=0)                   # released: stop
+        self.assertEqual(struct.unpack("<4f", rig.sent(0x21)[-1]), (0.0, 0.0, 0.0, 0.0))
+        self.assertIsNone(rig.panel.stick_speeds())
+
+    def test_stick_ignores_a_without_rotary(self):
+        rig = Rig(homed=True)
+        rig.panel.stick(a=1.0)
+        self.assertEqual(rig.sent(0x21), [])
+
+    def test_unhomed_stick_capped_at_slow(self):
+        rig = Rig()
+        rig.panel.set_speed_level(2)
+        rig.panel.stick(x=1.0)
+        self.assertEqual(struct.unpack("<f", rig.sent(0x24)[-1])[0], rig.store.get("jog_speeds")[0])
+
+    def test_no_jog_in_estop(self):
+        rig = Rig(homed=True)
+        rig.fake.state = P.MachState.ESTOP
+        rig.run(2)
+        rig.clear()
+        self.assertIsNotNone(rig.panel.step(dx=1))
+        self.assertIsNotNone(rig.panel.stick(x=1))
+        self.assertEqual(rig.sent(0x20) + rig.sent(0x21), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

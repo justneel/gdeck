@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Headless tests for the communication layer: python3 redline/tests/test_redline.py"""
+import os
+import struct
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
+
+from redline import protocol as P                               # noqa: E402
+from redline.fake import FakeController                         # noqa: E402
+from redline.gcode import GcodeError, GcodeLayer, ModalState, parse   # noqa: E402
+from redline.gcode import dialect, extensions                   # noqa: E402
+from redline.gcode.actions import Command, Line, Sync           # noqa: E402
+from redline.machine import Machine                             # noqa: E402
+
+
+class Protocol(unittest.TestCase):
+    def test_frames_match_rtsx(self):
+        self.assertEqual(P.ident(), bytes([1, 5, 0, 1, 0xFF]))
+        # docs/protocol.md example: set Z to 15.0 mm
+        self.assertEqual(P.set_axis_position(2, 15.0).hex(" "), "01 0a 00 13 02 00 00 70 41 ff")
+        self.assertEqual(P.mdi("G53G0Z0"), b"\x01\x0d\x00\x40>G53G0Z0\xff")
+
+    def test_reader_resyncs(self):
+        r = P.FrameReader()
+        good = bytes([1, 5, 0xA1, 65, 0xFF])
+        out = r.feed(b"\x00\x01\x02junk" + good[:3])
+        self.assertEqual(out, [])
+        self.assertEqual(r.feed(good[3:] + good), [(0xA1, b"A"), (0xA1, b"A")])
+
+    def test_status_lite(self):
+        data = bytes([1, 1]) + struct.pack("<4f", 1, 2, 3, 4) + struct.pack("<2f", 5, 6) + b"\x01"
+        st = P.decode_status_lite(data)
+        self.assertEqual(st["state"], P.MachState.IDLE)
+        self.assertEqual(st["mpos"], (1, 2, 3, 4))
+        self.assertTrue(st["spindle_on"])
+
+
+class Parse(unittest.TestCase):
+    def test_words_comments(self):
+        b = parse("n10 g1 x1.5 (move) y-2 f300 ; trailing")
+        self.assertEqual(b.codes, ["G1"])
+        self.assertEqual(b.words, {"X": 1.5, "Y": -2.0, "F": 300.0})
+        self.assertEqual(b.clean, "G1X1.5Y-2F300")
+        self.assertEqual(b.comment, "trailing move")
+
+    def test_decimal_codes(self):
+        self.assertEqual(parse("G38.2 Z-10").codes, ["G38.2"])
+        self.assertEqual(parse("G59.1").codes, ["G59.1"])
+
+    def test_errors(self):
+        for bad in ["G1 X1 X2", "G1 (open", "#1=2", "G1 X[1+2]", "O100 sub", "G1 Q?"]:
+            with self.assertRaises(GcodeError, msg=bad):
+                parse(bad)
+
+    def test_empty(self):
+        self.assertTrue(parse("(just a comment)").empty)
+        self.assertTrue(parse("%").empty)
+
+
+class Layer(unittest.TestCase):
+    def setUp(self):
+        self.g = GcodeLayer()
+
+    def test_native_passthrough(self):
+        st = ModalState()
+        self.assertEqual(self.g.translate("g0 x10 (c)", st), [Line("G0X10")])
+        self.g.translate("G20 G91 G55", st)
+        self.assertEqual((st.units, st.distance, st.wcs), ("in", "inc", 1))
+
+    def test_unsupported_is_rejected_not_sent(self):
+        with self.assertRaisesRegex(GcodeError, "G38.2 not supported"):
+            self.g.translate("G38.2 Z-10 F100", ModalState())
+        with self.assertRaisesRegex(GcodeError, "word Q"):
+            self.g.translate("G1 X1 Q3", ModalState())
+
+    def test_g10_l20_active_wcs_mm(self):
+        acts = self.g.translate("G10 L20 P0 X0 Z1.5", ModalState())
+        self.assertIsInstance(acts[0], Sync)
+        self.assertEqual([a.build(None) for a in acts[1:]],
+                         [P.set_axis_position(0, 0.0), P.set_axis_position(2, 1.5)])
+        self.assertTrue(acts[-1].refresh_offsets)
+
+    def test_g10_l20_inches(self):
+        st = ModalState(units="in")
+        acts = self.g.translate("G10 L20 P1 Y1", st)     # P1 = G54 = active
+        self.assertEqual(acts[1].build(None), P.set_axis_position(1, 25.4))
+
+    def test_g10_l20_other_wcs_uses_mpos(self):
+        acts = self.g.translate("G10 L20 P2 X5", ModalState())   # G55, G54 active
+
+        class RT:
+            mpos_mm = (100.0, 0, 0, 0)
+        self.assertEqual(acts[1].build(RT), P.set_work_offset(1, 0, 95.0))
+
+    def test_g10_l2(self):
+        acts = self.g.translate("G10 L2 P3 X-12.5 A90", ModalState(units="in"))
+        self.assertEqual([a.build(None) for a in acts[1:]],
+                         [P.set_work_offset(2, 0, -12.5 * 25.4), P.set_work_offset(2, 3, 90.0)])
+
+    def test_g10_errors(self):
+        for bad in ["G10 L1 P1 Z5", "G10 L20 X0", "G10 L20 P7 X0", "G10 L20 P1",
+                    "G10 L20 P1 X0 G0", "G10 L20 P1 X0 F100"]:
+            with self.assertRaises(GcodeError, msg=bad):
+                self.g.translate(bad, ModalState())
+
+    def test_program_preflight_collects_all_errors(self):
+        prog = self.g.translate_program(["G21", "G38.2 Z-5", "G1 X1 F100", "G1 X1 X2"], ModalState())
+        self.assertEqual([e.line_no for e in prog.errors], [2, 4])
+        self.assertIn("line 2", str(prog.errors[0]))
+
+    def test_program_state_is_simulated(self):
+        st = ModalState()
+        prog = self.g.translate_program(["G20", "G10 L2 P1 X1"], st)
+        self.assertEqual(st.units, "mm")                     # caller's state untouched
+        self.assertEqual(prog.end_state.units, "in")
+        self.assertEqual(prog.steps[1][1][1].build(None), P.set_work_offset(0, 0, 25.4))
+
+
+class NativeWins(unittest.TestCase):
+    """The removal rule: once firmware does a code natively, the extension stops being used."""
+
+    def test_extension_switches_off_when_native(self):
+        base = dialect.load("1.6.3")
+        self.assertIn("G10", extensions.for_dialect(base))
+        newer = dialect.Dialect("9.9", base.native | {"G10"}, base.words | {"L"}, 127, 6)
+        self.assertNotIn("G10", extensions.for_dialect(newer))
+        acts = GcodeLayer(newer).translate("G10 L20 P0 X0", ModalState())
+        self.assertEqual(acts, [Line("G10L20P0X0")])
+
+    def test_every_extension_follows_contract(self):
+        for ext in extensions.load_all():
+            self.assertTrue(ext.CLAIMS and callable(ext.translate) and ext.__doc__, ext.__name__)
+
+    def test_describe(self):
+        self.assertEqual(GcodeLayer().describe(),
+                         {"firmware": "1.6.3", "extensions": {"g10_offsets": ["G10"]}})
+
+
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+def make(**kw):
+    fc, clock, events = FakeController(**kw), Clock(), []
+    m = Machine(fc, clock=clock, on_event=lambda k, **i: events.append((k, i)))
+    m.start()
+    m.poll()
+    return m, fc, clock, events
+
+
+def run_until(m, clock, cond, limit=500):
+    for _ in range(limit):
+        if cond():
+            return
+        clock.t += 0.02
+        m.poll()
+    raise AssertionError("timed out")
+
+
+class MachineTests(unittest.TestCase):
+    def test_mdi_native(self):
+        m, fc, clock, ev = make()
+        m.mdi("g53 g0 z0")
+        run_until(m, clock, lambda: not m.busy)
+        self.assertEqual(fc.sent(0x40), [b">G53G0Z0"])
+        self.assertEqual(ev[-1], ("done", {"job": "mdi"}))
+
+    def test_mdi_zero_axis_is_gcode_to_opcode(self):
+        m, fc, clock, _ = make()
+        m.mdi("G10 L20 P0 X0")
+        run_until(m, clock, lambda: not m.busy)
+        self.assertEqual(fc.sent(0x40), [])                 # never reaches the controller as text
+        self.assertEqual(fc.sent(0x13), [bytes([0]) + struct.pack("<f", 0.0)])
+        self.assertIn(0x17, fc.opcodes())                    # offsets refreshed
+
+    def test_mdi_rejects_unsupported_without_sending(self):
+        m, fc, clock, _ = make()
+        before = len(fc.rx)
+        with self.assertRaises(GcodeError):
+            m.mdi("G38.2 Z-10")
+        self.assertEqual(len(fc.rx), before)
+        self.assertFalse(m.busy)
+
+    def test_program_streams_and_finishes(self):
+        m, fc, clock, ev = make(nack_every=3)
+        prog = ["%", "G21 G90", "(roughing)", "G0 Z5"] + [f"G1 X{i} F500" for i in range(20)] + ["M30"]
+        m.run(prog)
+        run_until(m, clock, lambda: not m.busy)
+        native = [parse(l).clean for l in prog if not parse(l).empty]
+        self.assertEqual(fc.executed, native)               # every line once, in order, NACKs resent
+        self.assertIn(0x06, fc.opcodes())
+        self.assertEqual(ev[-1], ("done", {"job": "program"}))
+
+    def test_program_with_g10_waits_for_motion(self):
+        m, fc, clock, _ = make()
+        m.run(["G0 X10", "G0 Y10", "G10 L20 P0 X0 Y0", "G0 X5"])
+        run_until(m, clock, lambda: not m.busy)
+        ops = fc.opcodes()
+        i13 = ops.index(0x13)
+        # both moves were executed by the controller before the offset changed
+        idx_exec = [i for i, (op, _) in enumerate(fc.rx) if op == 0xB0]
+        self.assertTrue(any(i < i13 for i in idx_exec))
+        self.assertEqual(fc.executed, ["G0X10", "G0Y10", "G0X5"])
+        lines_before = [p for op, p in fc.rx[:i13] if op == 0x41]
+        self.assertEqual(lines_before, [b"G0X10", b"G0Y10"])
+        self.assertEqual(ops.count(0x06), 2)                 # cycle start before and after the sync
+
+    def test_program_with_errors_sends_nothing(self):
+        m, fc, clock, _ = make()
+        before = len(fc.rx)
+        with self.assertRaisesRegex(GcodeError, "line 2"):
+            m.run(["G0 X1", "G41 D1", "G0 X2"])
+        self.assertEqual(len(fc.rx), before)
+
+    def test_busy_and_not_ready(self):
+        m, fc, clock, _ = make()
+        m.run(["G0 X1"])
+        with self.assertRaises(RuntimeError):
+            m.mdi("G0 X2")
+        m.abort()
+        self.assertFalse(m.busy)
+        fc.state = P.MachState.ESTOP
+        clock.t += 1
+        m.poll()
+        m.poll()
+        with self.assertRaisesRegex(RuntimeError, "not ready"):
+            m.mdi("G0 X2")
+
+    def test_controller_error_stops_job(self):
+        m, fc, clock, ev = make()
+        m.run(["G0 X1", "G0 X2"])
+        m.poll()                                             # line 1 goes out
+        fc.out.clear()
+        fc._reply(P.Reply.ERROR_CODE, bytes([6]))
+        m.poll()
+        self.assertFalse(m.busy)
+        self.assertIn(("error", {"code": 6, "text": "unsupported G-code", "line": 1}), ev)
+
+    def test_realtime_controls_bypass_gcode(self):
+        m, fc, clock, _ = make()
+        m.jog_increment("Z", -1.0, 500)
+        m.feed_hold()
+        m.cycle_start()
+        m.home("X")
+        self.assertEqual(fc.sent(0x20), [struct.pack("<5f", 0, 0, -1, 0, 500)])
+        self.assertEqual(fc.sent(0x10), [b"\x00"])
+        self.assertEqual(fc.sent(0x40) + fc.sent(0x41), [])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

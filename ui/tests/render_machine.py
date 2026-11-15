@@ -1,0 +1,139 @@
+"""
+Render the Machine (home) screen offscreen at the Pi's 1080x1920, driven by the fake controller.
+Needs PyGObject + GTK 3 (macOS: brew install gtk+3 pygobject3, then Homebrew's python3.14).
+
+    python3.14 ui/tests/render_machine.py <out_dir>
+
+Writes one PNG per state and checks a few taps end up on the wire.
+"""
+import os
+import struct
+import sys
+import tempfile
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, ROOT)
+
+import gi  # noqa: E402
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk  # noqa: E402
+
+from redline import protocol as P  # noqa: E402
+from ui.app import App  # noqa: E402
+from ui.tests.render_settings import button_labelled, pump  # noqa: E402
+
+OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
+os.makedirs(OUT, exist_ok=True)
+
+
+TOO_TALL = []
+
+
+def snap(win, name):
+    pump()
+    path = os.path.join(OUT, name + ".png")
+    pix = win.get_pixbuf()
+    pix.savev(path, "png", [], [])
+    if pix.get_height() > 1920:
+        TOO_TALL.append("%s: %d px" % (name, pix.get_height()))
+    print(path)
+
+
+def settle(app, n=8):
+    for _ in range(n):
+        app.conn.machine.poll()
+        pump(2)
+    app.machine_screen.refresh()
+
+
+def main():
+    win = Gtk.OffscreenWindow()
+    win.set_size_request(1080, 1920)
+    app = App(fake=True, store_dir=tempfile.mkdtemp(), window=win, rtsx_conf="/nonexistent")
+    app.start()
+    pump()
+    fake = app.conn.link
+    scr = app.machine_screen
+    checks = []
+
+    settle(app)
+    snap(win, "00_powered_on_not_homed")
+
+    button_labelled(scr, "⌂  Home all").clicked()
+    snap(win, "01_home_not_built")
+    checks.append(("home sends nothing", fake.sent(0x10) == []))
+    app.popups.close()
+
+    fake.state = P.MachState.SPINDLE_ERROR
+    settle(app)
+    snap(win, "02_spindle_error")
+    scr.set_mode("joystick")
+    snap(win, "02b_spindle_error_joystick")      # worst case for height
+    scr.set_mode("step")
+    fake.state = P.MachState.IDLE
+
+    fake.homed = [True] * 4
+    fake.mpos = [312.4, 201.88, -28.3, 0.0]
+    fake.offset = [312.4, 201.88, -41.0, 0.0]
+    settle(app)
+    snap(win, "03_ready_step")
+
+    button_labelled(scr, "Zero XY").clicked()
+    snap(win, "04_confirm_zero")
+    button_labelled(app.popups.current, "Go").clicked()
+    settle(app)
+    checks.append(("zero sent 0x13", len(fake.sent(0x13)) == 2))
+
+    button_labelled(scr, "10").clicked()
+    pump()
+    button_labelled(scr, "X+").clicked()
+    settle(app)
+    last = struct.unpack("<5f", fake.sent(0x20)[-1])
+    checks.append(("step 10 mm", last[:4] == (10.0, 0.0, 0.0, 0.0)))
+    snap(win, "05_after_step")
+
+    scr.set_mode("joystick")
+    settle(app)
+    snap(win, "06_joystick_idle")
+    stick = scr.xy_stick
+    w, h = stick.get_allocated_width(), stick.get_allocated_height()
+    stick._press(w * 0.72, h * 0.32)
+    settle(app, 3)
+    snap(win, "07_joystick_dragging")
+    v = struct.unpack("<4f", fake.sent(0x21)[-1])
+    checks.append(("stick sends x+,y+", v[0] > 0.3 and v[1] > 0.3))
+    stick.release()
+    settle(app, 2)
+    checks.append(("release stops", struct.unpack("<4f", fake.sent(0x21)[-1]) == (0, 0, 0, 0)))
+
+    fake.state = P.MachState.ESTOP
+    settle(app)
+    snap(win, "08_estop")
+    fake.state = P.MachState.IDLE
+
+    app.conn.drop("test")
+    app.machine_screen.refresh()
+    snap(win, "09_disconnected")
+
+    # bottom nav: every tab switches the page and highlights itself
+    for name, (btn, _icon) in app.nav.tabs.items():
+        btn.clicked()
+        pump(3)
+        checks.append(("nav " + name, app.stack.get_visible_child_name() == name
+                       and btn.get_style_context().has_class("selected")))
+        if name != "settings":
+            snap(win, "10_nav_" + name)
+    app.nav.tabs["machine"][0].clicked()
+
+    checks.append(("fits 1080x1920", not TOO_TALL))
+    for t in TOO_TALL:
+        print("too tall:", t)
+    ok = all(v for _, v in checks)
+    for name, v in checks:
+        print("%-22s %s" % (name, "ok" if v else "FAIL"))
+    print("ALL OK" if ok else "FAILED")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
