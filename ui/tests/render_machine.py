@@ -15,6 +15,10 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
 
 import gi  # noqa: E402
+_TMP = tempfile.mkdtemp(prefix="rcnc-render-")
+os.environ.setdefault("RCNC_JOB_DIR", os.path.join(_TMP, "gcode"))
+os.environ.setdefault("RCNC_TRASH_DIR", os.path.join(_TMP, "trash"))
+os.environ.setdefault("RCNC_USB_DIRS", "")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
@@ -49,7 +53,8 @@ def settle(app, n=8):
 def main():
     win = Gtk.OffscreenWindow()
     win.set_size_request(1080, 1920)
-    app = App(fake=True, store_dir=tempfile.mkdtemp(), window=win, rtsx_conf="/nonexistent")
+    app = App(fake=True, store_dir=tempfile.mkdtemp(), window=win, rtsx_conf="/nonexistent",
+              web=False)
     app.start()
     pump()
     fake = app.conn.link
@@ -60,16 +65,25 @@ def main():
     snap(win, "00_powered_on_not_homed")
 
     button_labelled(scr, "⌂  Home all").clicked()
-    snap(win, "01_home_not_built")
-    checks.append(("home sends nothing", fake.sent(0x10) == []))
-    app.popups.close()
+    snap(win, "01_home_confirm")
+    button_labelled(app.popups.current, "Home").clicked()
+    settle(app, 3)
+    snap(win, "01b_homing")
+    checks.append(("homing locks jog", scr.jogpad.cover.get_visible()))
+    import time
+    end = time.monotonic() + 15
+    while app.conn.machine.routine is not None and time.monotonic() < end:
+        settle(app, 2)
+    checks.append(("home all homes", fake.homed[:3] == [True, True, True]))
+    fake.homed = [False] * 4
+    settle(app)
 
     fake.state = P.MachState.SPINDLE_ERROR
     settle(app)
     snap(win, "02_spindle_error")
-    scr.set_mode("joystick")
+    scr.jogpad.set_mode("joystick")
     snap(win, "02b_spindle_error_joystick")      # worst case for height
-    scr.set_mode("step")
+    scr.jogpad.set_mode("step")
     fake.state = P.MachState.IDLE
 
     fake.homed = [True] * 4
@@ -92,10 +106,10 @@ def main():
     checks.append(("step 10 mm", last[:4] == (10.0, 0.0, 0.0, 0.0)))
     snap(win, "05_after_step")
 
-    scr.set_mode("joystick")
+    scr.jogpad.set_mode("joystick")
     settle(app)
     snap(win, "06_joystick_idle")
-    stick = scr.xy_stick
+    stick = scr.jogpad.xy_stick
     w, h = stick.get_allocated_width(), stick.get_allocated_height()
     stick._press(w * 0.72, h * 0.32)
     settle(app, 3)
@@ -106,10 +120,11 @@ def main():
     settle(app, 2)
     checks.append(("release stops", struct.unpack("<4f", fake.sent(0x21)[-1]) == (0, 0, 0, 0)))
 
-    button_labelled(scr, "Macro 1").clicked()
-    snap(win, "07b_macros_placeholder")
-    checks.append(("macros placeholder", app.popups.current is not None))
+    button_labelled(scr, "+ Add macro").clicked()
+    snap(win, "07b_macros")
+    checks.append(("macro list opens", app.popups.current is not None))
     app.popups.close()
+    scr.jogpad.set_mode("step")
 
     fake.state = P.MachState.ESTOP
     settle(app)

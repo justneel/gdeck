@@ -66,6 +66,25 @@ SCHEMA = {
     "run_current": ("ints", [0, 0, 0, 0]),
     "stall_threshold_coarse": ("ints", [150, 150, 150, 150]),
     "stall_threshold_fine": ("ints", [100, 100, 100, 100]),
+    # Macros: RTS-X's format, 12 x [name, G-code file path or None]
+    "macros": ("json", [["Macro%d" % (i + 1), None] for i in range(12)]),
+    # ---- ours only (not in RTS-X) ----
+    "program_end_popup": ("bool", True),          # show "Program complete" when a job ends
+    "delete_after_run": ("bool", False),          # Run screen checkbox, remembered
+    "trash_days": ("int", 7),                     # empty the trash after this many days (0 = never)
+    "output_startup": ("bools", [False, False, False, False]),   # outputs to switch on at start-up
+    "jog_mode": ("str", "step"),                  # last movement method: 'step' | 'joystick'
+    "jog_speed_level": ("int", 1),                # last joystick top speed (0..2)
+    "jog_distance_index": ("int", 1),             # last step size (0..3)
+    "probe_mode": ("str", "XYZ"),                 # last probe choices
+    "probe_source": ("str", "block"),
+    "probe_corner": ("str", "FL"),
+    "spindle_reference": ("float", 0.0),          # mm, as sent with 0x77 (minus the setter reading)
+    "current_tool": ("int", 0),
+    "tools": ("json", []),                        # [{"number", "diameter", "name"}] (mm)
+    "files_sort": ("str", "name"),                # Files screen: 'name' | 'date'
+    "spindle_rpm": ("int", 12000),                # Tools screen manual spindle speed
+    "pad_config": ("json", {}),                    # ui/gamepad.py overrides of its DEFAULTS
 }
 
 # RapidChange ATC parameter defaults (as RTS-X).
@@ -114,6 +133,11 @@ def coerce(key, value):
             else:
                 out.append(conv(v))
         return out
+    if kind == "json":
+        json.dumps(value)                          # must be plain JSON data
+        if not isinstance(value, type(default)):
+            raise TypeError("%s: expected %s" % (key, type(default).__name__))
+        return copy.deepcopy(value)
     if kind == "dict":
         if not isinstance(value, dict):
             raise TypeError("%s: expected a dict" % key)

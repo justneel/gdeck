@@ -2,114 +2,193 @@
 
 Our touchscreen app, started by the launcher's "Custom UI" choice (`rcnc/ui/run.sh`). GTK 3 on the
 Pi's system Python 3.11 (no extra packages), full screen, portrait 1080×1920. Talks to the controller
-only through `redline/` (`docs/comm-layer.md`). Status 2026-11-15: Machine (home) screen + Settings
-screen, tested headless and rendered offscreen against the fake controller; **not run on the Pi yet**.
+only through `redline/` (`docs/comm-layer.md`).
+
+Status 2026-11-15: all six screens built (Machine, Run, Probe, Files, Tools, Setup), plus homing,
+macros, gamepad jogging and a web upload page. Tested headless and rendered offscreen against the
+fake controller only; **nothing has run on the Pi or the machine yet**.
 
 ```
 ui/
-  app.py              window, pages, Exit menu, controller connection (polls every 10 ms)
-  navbar.py           bottom nav: Machine, Run, Probe, Files, Tools, Setup, icons drawn with cairo
-                      (no icon theme needed on the Pi); placeholder page for screens not built yet
+  app.py              window, pages, Exit menu, controller connection (polls every 10 ms), routes
+                      machine events to every panel, switches to Run when a job needs the user
+  navbar.py           bottom nav: Machine, Run, Probe, Files, Tools, Setup (cairo icons)
+  topbar.py           state pill · WCS · units · tool · connection, on every screen
   widgets.py          CSS, number pad, keyboard, message/confirm popups (overlays in the window)
-  run.sh              launcher entry point: cd rcnc/ && python3 -m ui.app
-  settings/
-    store.py          ~/.config/rcnc/settings.json: RTS-X's keys, units and defaults
-    rtsx_import.py    reads RTS-X.conf (QSettings INI, @Variant blobs) without Qt, read-only
-    editor.py         what each control does: checks, unit conversion, which 0x82 it sends (no GTK)
-    presets.py        Load Defaults: RealTime's preset files, read from the installed RTS1/
-    screen.py         the GTK screen (layout only)
-  machine/
-    logic.py          Machine screen behaviour: readiness, positions, zero/go/park, jogging (no GTK)
-    screen.py         the GTK screen (layout, step pad, drag joystick and sliders)
-  tests/              test_settings.py, test_machine.py (headless); render_settings.py,
-                      render_machine.py (GTK offscreen, PNGs)
+  jogpad.py           the jog area (Step / Joystick) shared by Machine, Probe and tool change
+  prompt.py           full-screen step card (tool change, spindle on/off, job complete, errors)
+  macros.py           12 macros, RTS-X's format (name + G-code file)
+  gamepad.py          gamepad jogging via /dev/input/js* (Linux joystick API)
+  machine/ logic.py   readiness, positions, zero/go/park, homing, jogging (no GTK)  screen.py
+  run/     logic.py   load + preflight, start/hold/abort, progress, overrides, prompts  screen.py
+           preview.py 3D toolpath preview, multi-touch
+  probe/   logic.py   probe choices + run (redline.routines.Probing)                  screen.py
+  files/   logic.py   job files, USB, trash (no GTK)                                  screen.py
+  tools/   logic.py   tool, tool setter, tool change, tool table, spindle, outputs    screen.py
+  settings/ store.py, editor.py, rtsx_import.py, presets.py, network.py, screen.py
+  web/     server.py  upload page (stdlib http.server, port 80 via a redirect to 8000)
+  features.py         what this version leaves out (RapidChange ATC, rotary axis)
+  tests/   test_machine.py, test_screens.py, test_settings.py (headless);
+           render_machine.py, render_screens.py, render_settings.py (GTK offscreen, PNGs)
 ```
+
+Behaviour lives in the non-GTK `logic.py` modules (unit-tested); `screen.py` files only lay out.
+The Pi-driven machine routines (homing, probing, tool setter, manual tool change) are in
+`redline/routines/` (`docs/comm-layer.md`).
+
+## Not in this version (owner, 2026-11-16)
+
+**RapidChange ATC and the rotary (A) axis** are left out of the first version. `ui/features.py`
+(`ATC`, `ROTARY`) hides them: no RapidChange tool change mode or Easy ATC settings, no A axis in
+positions, jog, gamepad, homing (`Homing(..., rotary=False)`), Motor > A Axis, rotary probing
+settings or rotary presets. Settings imported from RTS-X are kept as they are (Stock RTS-X still
+uses them). A job with tool changes while Setup > Tool is RapidChange (set in RTS-X) is refused.
+
+## Owner's wishlist (2026-11-15) and where it is
+
+| Request | Done how |
+| --- | --- |
+| More interactive web interface | Owner chose **upload only** for now: `ui/web/`. The touchscreen stays the only thing that moves the machine. |
+| File list: bigger font, space between files | Files screen: 104 px rows, 34 px names, 10 px gaps |
+| Remember the movement method everywhere | Step / Joystick, step size and top speed are stored and shared by every jog panel (one `MachinePanel`) |
+| Setting for the "program ended" popup | Setup > General > Preferences |
+| Probe from any corner | Probe screen: 4 corners, probe block or the workpiece itself |
+| 3D view with multi-touch | Run screen preview: drag = orbit, pinch = zoom, two fingers = pan, double-tap = fit |
+| Delete file after running | Run screen checkbox (remembered); only after a job that finished normally; goes to the trash |
+| Trash empties itself | Setup > General > "Empty the trash after" (default 7 days, 0 = never) |
+| Web page on port 80 | `http://<pi>/` (2026-11-16, see the web section) |
+| Auto-load on upload | Per upload on the web page ("Load it..."); only if no program is running |
+| Output on at start-up | Setup > I/O > "Outputs on at start-up"; switched on once per connection; E-stop never touches outputs |
+| Move with a spindle comm error | `SPINDLE_ERROR` no longer blocks jogging, homing, probing, zero / go-to; starting a job warns |
+| RTS-X shows Fast but jogs slow after a run | the jog speed (0x24) is sent at the start of every joystick jog |
+| No speed changes / jogging during a job | the jog area is dimmed and covered by "Jogging disabled while a program is running"; `Machine` refuses jog and 0x24 while a program or routine runs |
 
 ## Navigation
 
-A bar of six tabs along the bottom of every screen: **Machine** (home), **Run**, **Probe**, **Files**,
-**Tools**, **Setup** (the Settings screen). The selected tab is lighter with a green top edge. Run, Probe,
-Files and Tools are placeholders ("Not built yet") for now. Switching away from Machine stops any jog.
+A bar of six tabs along the bottom: **Machine** (home), **Run**, **Probe**, **Files**, **Tools**,
+**Setup**. Every screen has the top bar (state, WCS, units, tool, connection). Leaving Machine or
+Probe stops any jog. When a running job needs the user (M6, manual spindle, an error, job complete)
+the UI switches to Run and shows a full-screen card.
 
 ## Machine screen (home)
 
-The screen the UI opens on. Design and the reasons for it: `docs/ui-research.md`.
+- **Before you can cut:** shown until everything is OK (connected, E-stop, motors, spindle, homed),
+  each failed check with its fix. **Home all** is the main button.
+- **Positions:** work and machine position per axis; Zero (`G10 L20 P0 X0`), Go 0, Home per axis;
+  Zero XY, Zero all, Go to XY 0, Park, Home all. Homing asks first, then runs
+  `redline.routines.Homing` (Z, X, Y, then A); the line under the buttons says what it is doing.
+- **Jog** (`ui/jogpad.py`): Step (arrows with diagonals, Stop, Z / A columns, step sizes from Setup)
+  or Joystick (drag stick and sliders, Slow / Medium / Fast). Before homing every jog is capped at
+  Slow. While a program or routine runs the area is covered (see the wishlist table).
+- **Macros:** the first 4 assigned macros, and All macros (12 slots: run, rename, choose a G-code
+  file, type G-code, clear). Running one asks first; it streams like a program (so the jog lock
+  applies). Imported from RTS-X's `macros` setting on first start.
 
-- **Top bar:** state (Ready / Not ready / Jogging / E-stop ...), work offset and units, connection, Exit
-  (back to the selector, or reboot).
-- **Before you can cut:** shown until everything is OK. Checks: controller connected, E-stop released,
-  motors OK, spindle answering (VFD), machine homed. Failed checks say how to fix them.
-- **Positions:** work and machine position per axis (A only with a rotary axis). Work = machine minus
-  the active offset (`0xB2`), "?" until that axis is homed (`0xBC`), as RTS-X shows it.
-  Zero = `G10 L20 P0 X0`, Go 0 = `G90 G0 X0`, Park = `G53 G0 Z0` then `G53 G0 X0 Y0`. These need the
-  machine homed and idle; the confirm prompts follow the Preferences settings.
-- **Jog, Step mode:** arrows with diagonals, Stop in the middle, Z column (A with rotary). Step sizes
-  are the jog distances from Settings; each tap moves one step. Speed: Settings jog speed 2.
-- **Jog, Joystick mode:** like RTS-X's analog jog. Drag the XY stick or the Z / A sliders; deflection
-  is sent as a -1..1 fraction (`0x21`) of the top speed (`0x24`): Slow / Medium / Fast = Settings jog
-  speeds 1-3. Letting go sends zero. Moves only start when the stick is touched on the pad itself.
-- Before homing, jogging works but every jog is capped at Slow.
-- **Macros** section under the jog area: placeholder buttons (Macro 1-3, + Add) for now; each says
-  macros aren't hooked up yet.
-- **Not done yet:** homing (RTS-X homes with its own Pi-side routine; the Home
-  buttons say so), macros behind the Macros button, the current tool in the top bar.
+## Run screen
 
-## Settings screen
+- File card: name, lines, size, lowest Z, estimated time, tools; problems (lines the controller
+  can't run) in red, and then Start is refused. Change file (Files), Delete file after it runs,
+  Start from line (warns that modal state isn't replayed yet).
+- **Preview:** cairo, no OpenGL needed (RTS-X uses vispy/OpenGL with mouse-only camera modes). Top /
+  Front / 3D / Fit buttons; rapids dashed, cuts blue, the part already run green, the tool orange.
+  Big files are thinned while a finger is down and redrawn in full after.
+- Progress (line from 0xD7, percent, elapsed, about how long is left: the estimate is scaled by how
+  the job is really going), live feed and spindle, feed and spindle overrides (large + / − buttons, Reset).
+- **Start / Hold / Abort** in a fixed row at the bottom. Start asks first, listing warnings
+  (spindle not answering, tool changes without a tool setter / with tool changes off). Hold → the
+  button becomes Resume; the streamer never sends Cycle Start while held.
+- **M6:** the controller stops with TOOLCHANGE_REQUEST; the card shows the steps (raise Z and spindle
+  off → "Machine is clear: move" → "Done: T3 is in" → measure → back to the job) and the job
+  continues on its own (`redline.routines.ManualToolChange`). Same tool or tool
+  changes off: carries on (RTS-X does the same). RapidChange ATC jobs are refused (not in this version).
+- Manual spindle (`SPINDLE_USER_ON/OFF`): card "Turn the spindle ON, then Continue" (0x70).
+- End: "Program complete" card (if on in Setup), then delete-after-run moves the file to the trash.
 
-Same tabs and fields as RTS-X 1.6.3, same validation messages:
+## Probe screen
 
-| Tab | Fields | Where it lives |
-| --- | --- | --- |
-| General > Preferences | confirm prompts (origin, WCS zero, delete), power-up units | Pi |
-| General > Probe | XYZ and rotary probe speeds, block dimensions | Pi |
-| General > Jogging | 4 jog speeds, metric and imperial jog distances | Pi |
-| I/O | input invert (8) | controller (`0x82` #28) |
-| I/O | output labels (4) | Pi |
-| Tool > General | tool change mode, tool setter enable | controller (#16, #19) |
-| Tool > General | tool setter position and speeds, manual change position | Pi |
-| Tool > Easy ATC | ATC 1-4: slot X/Y, heights, feed, RPMs, sensor input, third strike | Pi |
-| Spindle | mode, delay, PWM frequency / max | controller (#14, #15, #20, #21) |
-| Motor (X/Y/Z/A) | reversed, microstepping, resolution, velocity, acceleration, travel, home position, currents, rotary enable | controller |
-| Motor (X/Y/Z/A) | homing speeds, stall thresholds | Pi (used when homing) |
-| Defaults | 9 Onefinity presets | both |
+X, Y and Z / Z only; Probe block / On the workpiece; corner picked on a top-view drawing (tap near
+a corner). Tool diameter from the tool table (current tool) or typed in; X/Y probing refuses
+without it. Live probe test (0xB4 every refresh): touch the block to the bit, it lights up. Start
+asks first; Stop aborts. The shared jog pad (compact) to place the bit. Choices are remembered.
 
-- **Controller-held settings** are sent with `0x82` the moment they change (as RTS-X) and are read
-  back from the controller's JSON replies, which overwrite our copy. Both UIs see the same values.
-  Editing them needs a connected, idle controller; otherwise the controls are greyed out.
-- **Pi-side settings** are ours alone. On first start they are copied from RTS-X's
-  `~/.config/RealTime CNC/RTS-X.conf`; after that the two UIs keep separate copies. RTS-X's file is
-  never written.
-- Values are stored in mm (and mm/min, mm/min²); shown in the controller's G20/G21 units like RTS-X.
-  Motor "Toggle Time Units" switches per-minute / per-second.
-- Microstepping, driver currents and stall thresholds show only when IDENT reports stepper hardware.
-- Load Defaults asks first, checks the whole preset file before sending anything (RTS-X sends axis
-  by axis and can stop halfway), and skips stepper-only settings on other hardware.
+## Files screen
 
-Not here yet: RTS-X's **Network** and **Joystick** tabs, and the **tool setter / RapidChange setup
-wizards** (they move the machine; they need the jog and probing screens first).
+Job files (`~/gcode`, same folder as RTS-X), USB stick (`/media/usb`, plus other mounts), Trash.
+Folders, Up, sort A–Z / newest. Tap a file: the card shows size, lines, dimensions, time, tools
+(computed in a thread) and Load / Delete (to trash, asks if "Confirm Prompt on Delete") / Copy to
+job files (USB). Trash: Restore (to where it was), Delete forever, Empty trash. Trash lives in
+`~/.local/share/rcnc/trash` with an index of where each file came from.
+
+## Tools screen
+
+Tool in the spindle (number, name, diameter, length offset); Change tool (manual tool change routine,
+same card as in a job) and Set tool number (no motion). Tool setter: Measure tool, Spindle
+reference (no tool in the spindle; keeps work Z), Reset offset. Tool table (number, name, diameter;
+used for probing). Spindle on / off at a set RPM (not during a job). Outputs 0–3 with their labels,
+tap to toggle, "(start-up)" marks the ones switched on at start-up.
+
+## Setup screen
+
+Same tabs and fields as RTS-X 1.6.3, plus:
+
+| Tab | Added |
+| --- | --- |
+| General > Preferences | Show "Program complete" when a job ends; Empty the trash after N days |
+| I/O | Outputs on at start-up (4 checkboxes) |
+| Network | name, addresses, the upload page address; Wi-Fi scan / connect / forget (`sudo nmcli`, as RTS-X) |
+| Joystick | gamepad detect, live test, use for jogging, stick axes (tap, push the stick) with reverse, dead zone, buttons (tap, press): slower, faster, only X / Y / Z while held |
+
+Controller-held settings are sent with `0x82` as they change (as RTS-X) and read back from the
+controller; Pi-side settings are ours (`~/.config/rcnc/settings.json`, seeded once from RTS-X.conf).
+Not here: RTS-X's tool setter **setup wizard**; RapidChange and the A axis are hidden (see above).
+
+## Web upload page (`ui/web/server.py`)
+
+`http://<pi address>/` (port 80; Setup > Network shows it). The UI runs as `rtcnc`, which can't
+listen below 1024, and ufw only lets in 22/8000/8080, so the server listens on 8000 and at start-up
+adds `iptables -t nat PREROUTING --dport 80 -j REDIRECT --to-ports 8000` with `sudo -n` (not saved:
+gone after a reboot, added again at the next start; ufw needs no change). If that fails the page is
+on `:8000` and Setup > Network says so. Drop or choose G-code files; "Load it on
+the Run screen when it arrives" (remembered by the browser) loads the last uploaded file if no
+program is running, otherwise it is only saved. Lists the job files and the machine state. Nothing
+on the page moves the machine (owner's decision).
+
+## Gamepad (`ui/gamepad.py`)
+
+Layout: left stick X/Y, right stick Z (A with a rotary axis), L1/R1 slower/faster, X/Y/Z lock
+buttons. Speed ∝ deflection up to the joystick top speed. Same rules as the touchscreen jog (nothing
+moves during a job or routine); letting go or unplugging the pad stops.
 
 ## Unverified (needs the machine)
 
-- Machine screen: that `0xBC` / `0xB2` / `0xBB` / `0xC2` replies decode as RTS-X reads them; that the
-  controller allows jogging before homing; jog speeds in G20; how often RTS-X polls offsets / homed.
-- **Jogging, zero, go-to and park move the machine: air-cut test with the spindle unplugged first, and
-  check that letting go of the joystick (or the screen losing the touch) stops it.**
+Everything above runs against `redline/fake.py` only. In particular:
 
-- That the controller answers `0x80` with the JSON settings, and in what shape (`TODO(hw)` in
-  `redline/settings.py`). Until it does, the Motor tab shows our stored copy.
-- Which IDENT form firmware 1.6.3 sends (text or binary with hardware type).
-- Whether `0x82` changes survive a power cycle (RTS-X never sends `0x83`).
-- **Any change to motor settings or a preset changes how the machine moves: home it and air-cut test
-  with the spindle unplugged before real use.**
+- **Homing, probing, the tool setter and tool changes move the machine on their own. Air-cut test
+  each with the spindle unplugged, hand on the E-stop.** Which IDENT hardware type the Redline
+  reports decides whether homing uses home switches or the "homed" flag (`redline/routines/homing.py`).
+- That the controller resumes a program when we leave system mode after an M6, and that CURRENT_LINE
+  reports the N numbers we now put on streamed lines.
+- That jogging / MDI are accepted in `SPINDLE_ERROR` and in `STARVED` after a job.
+- That `0x30` outputs stay as set (and that E-stop really leaves them alone).
+- Machine screen items from before: `0xBC` / `0xB2` / `0xBB` / `0xC2` decoding, jog speeds in G20,
+  `0x80` settings replies, IDENT form, whether `0x82` changes survive a power cycle.
+- The port 80 redirect: that `sudo -n iptables` works on the factory image and ufw lets the
+  redirected traffic in.
+- Touch gestures in the preview (rendered offscreen only; the Redline's G2Touch panel reports
+  multi-touch, untested with GTK here). Gamepad: tested with synthetic events only.
 
 ## Run and test
 
 ```bash
-python3 ui/tests/test_settings.py
+python3 ui/tests/test_machine.py
 ```
 
 ```bash
-python3 ui/tests/test_machine.py
+python3 ui/tests/test_screens.py
+```
+
+```bash
+python3 ui/tests/test_settings.py
 ```
 
 ```bash
@@ -117,10 +196,12 @@ python3 ui/tests/test_machine.py
 ```
 
 ```bash
+/opt/homebrew/bin/python3.14 ui/tests/render_screens.py <out_dir>
+```
+
+```bash
 /opt/homebrew/bin/python3.14 ui/tests/render_settings.py <out_dir>
 ```
 
-The render script drives the screen offscreen with the fake controller (number pad, keyboard, a
-refused value, a preset, offline mode) and saves a PNG per tab. It uses `work/` (factory RTS-X.conf,
-unpacked RTS1 presets) when present. Desktop run: `python3.14 -m ui.app --fake --settings-dir /tmp/x`
-(needs `RCNC_RTS1_DIR=work/1.6.3/unpacked/RTS1` for presets).
+Desktop run: `RCNC_JOB_DIR=/tmp/jobs python3.14 -m ui.app --fake --settings-dir /tmp/x` (add
+`--no-web` to skip the upload page; `RCNC_RTS1_DIR=work/1.6.3/unpacked/RTS1` for presets).

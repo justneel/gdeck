@@ -1,0 +1,203 @@
+"""
+Render the Run, Files, Probe and Tools screens offscreen at 1080x1920 with the fake controller,
+walking through a job with an M6 tool change. Needs GTK 3 (macOS: Homebrew python3.14).
+
+    python3.14 ui/tests/render_screens.py <out_dir>
+"""
+import math
+import os
+import sys
+import tempfile
+import time
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, ROOT)
+_TMP = tempfile.mkdtemp(prefix="rcnc-render-")
+JOBS = os.path.join(_TMP, "gcode")
+USB = os.path.join(_TMP, "usb")
+os.environ["RCNC_JOB_DIR"] = JOBS
+os.environ["RCNC_TRASH_DIR"] = os.path.join(_TMP, "trash")
+os.environ["RCNC_USB_DIRS"] = USB
+
+import gi  # noqa: E402
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk  # noqa: E402
+
+from ui.app import App  # noqa: E402
+from ui.tests.render_machine import snap as _snap, TOO_TALL  # noqa: E402
+from ui.tests.render_settings import button_labelled, pump  # noqa: E402
+
+OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
+os.makedirs(OUT, exist_ok=True)
+import ui.tests.render_machine as RM  # noqa: E402
+RM.OUT = OUT
+
+
+def snap(win, name):
+    _snap(win, name)
+
+
+def settle(app, seconds=0.3):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.conn.machine.poll()
+        pump(1)
+    app._refresh()
+    pump(2)
+
+
+def wait(app, cond, seconds=20):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not cond():
+        settle(app, 0.05)
+    return cond()
+
+
+def sample_job():
+    """A pocket and a profile with a tool change, ~600 lines."""
+    out = ["(sample job)", "G21 G90 G17", "T1 M6", "M3 S18000", "G0 Z5"]
+    for depth in (-1, -2, -3):
+        out += ["G0 X20 Y20", "G1 Z%d F300" % depth]
+        for r in range(2, 30, 3):
+            out += ["G1 X%d Y20 F1500" % (20 + r), "G3 X%d Y20 I%d J0" % (20 - r, -r),
+                    "G3 X%d Y20 I%d J0" % (20 + r, r)]
+        out.append("G0 Z5")
+    out += ["T2 M6", "M3 S16000", "G0 X-15 Y-15 Z5"]
+    for depth in (-2, -4, -6):
+        out += ["G1 Z%d F300" % depth]
+        for i in range(0, 361, 6):
+            a = math.radians(i)
+            out.append("G1 X%.3f Y%.3f F1800" % (60 + 75 * math.cos(a), 20 + 45 * math.sin(a)))
+    out += ["G0 Z10", "M5", "M30"]
+    return out
+
+
+def main():
+    os.makedirs(JOBS)
+    os.makedirs(USB)
+    with open(os.path.join(JOBS, "sign_pocket_and_profile.nc"), "w") as f:
+        f.write("\n".join(sample_job()) + "\n")
+    for n in ("coaster_v_carve.nc", "shelf_bracket_left.gcode", "test_square_50mm.nc"):
+        with open(os.path.join(JOBS, n), "w") as f:
+            f.write("G21\nG0 Z5\nG1 Z-1 F300\nG1 X50 F1000\nG1 Y50\nG1 X0\nG1 Y0\nG0 Z5\nM30\n")
+    with open(os.path.join(USB, "from_laptop.nc"), "w") as f:
+        f.write("G0 X1\n")
+    win = Gtk.OffscreenWindow()
+    win.set_size_request(1080, 1920)
+    app = App(fake=True, store_dir=tempfile.mkdtemp(), window=win, rtsx_conf="/nonexistent", web=False)
+    st = app.store
+    st.set("toolchange_mode", 1)
+    st.set("toolset_enable", True)
+    st.set("toolset_location", [10.0, 20.0, -50.0])
+    st.set("manual_toolchange_location", [300.0, 10.0, -20.0])
+    st.set("spindle_reference", -70.0)
+    st.set("tools", [{"number": 1, "diameter": 6.35, "name": "1/4 downcut"},
+                     {"number": 2, "diameter": 3.175, "name": "1/8 upcut"}])
+    st.set("output_labels", ["Dust", "VFD power", "OUT2", "OUT3"])
+    st.set("output_startup", [False, True, False, False])
+    st.set("current_tool", 1)
+    app.start()
+    pump()
+    fake = app.conn.link
+    fake.homed = [True] * 4
+    fake.mpos = [300.0, 200.0, -10.0, 0.0]
+    fake.offset = [250.0, 180.0, -40.0, 0.0]
+    fake.contacts = {(2, -1): -95.0}
+    fake.lines_per_poll = 1
+    settle(app, 1.0)
+    checks = []
+    checks.append(("start-up output on", fake.outputs == [False, True, False, False]))
+
+    # Files
+    app.show("files")
+    snap(win, "20_files")
+    scr = app.files_screen
+    row = next(r for r in scr.rows if getattr(r.data, "name", "") == "sign_pocket_and_profile.nc")
+    scr._pick(row)
+    scr.list.select_row(row)
+    settle(app, 0.6)
+    snap(win, "21_files_selected")
+    scr.set_source("usb")
+    snap(win, "22_files_usb")
+    scr.set_source("jobs")
+    victim = next(r for r in scr.rows if getattr(r.data, "name", "") == "test_square_50mm.nc")
+    scr._pick(victim)
+    button_labelled(scr, "Delete").clicked()
+    button_labelled(app.popups.current, "Delete").clicked()
+    scr.set_source("trash")
+    snap(win, "23_files_trash")
+    checks.append(("delete goes to trash", len(app.trash.items()) == 1))
+    scr.set_source("jobs")
+    row = next(r for r in scr.rows if getattr(r.data, "name", "") == "sign_pocket_and_profile.nc")
+    scr._pick(row)
+    button_labelled(scr, "Load").clicked()
+    settle(app, 0.3)
+    checks.append(("load shows run", app.stack.get_visible_child_name() == "run"))
+    snap(win, "30_run_loaded")
+
+    # Run with the tool change
+    rs = app.run_screen
+    button_labelled(rs, "▶  Start").clicked()
+    snap(win, "31_run_confirm")
+    button_labelled(app.popups.current, "Start").clicked()
+    ok = wait(app, lambda: app.run.toolchange is None and app.run.running() and
+              (app.conn.machine.current_line or 0) > 60, 30)
+    if app.run.toolchange is not None:        # first M6 (T1 is already in: no card)
+        pass
+    snap(win, "32_run_running")
+    checks.append(("job runs", ok))
+    app.show("machine")
+    settle(app, 0.3)
+    snap(win, "33_machine_jog_locked")
+    checks.append(("jog locked in job", app.machine_screen.jogpad.cover.get_visible()))
+    ok = wait(app, lambda: app.run.toolchange is not None and app.run.toolchange.waiting == "clear", 60)
+    checks.append(("M6 shows card on Run", ok and app.stack.get_visible_child_name() == "run"))
+    snap(win, "34_run_toolchange_clear")
+    app.run.press("tc_ok")
+    ok = wait(app, lambda: app.run.toolchange is not None and app.run.toolchange.waiting == "change", 30)
+    snap(win, "35_run_toolchange_insert")
+    app.run.press("tc_ok")
+    settle(app, 0.5)
+    snap(win, "36_run_toolchange_measuring")
+    ok = wait(app, lambda: app.run.last_result == "complete", 120)
+    checks.append(("job completes", ok))
+    snap(win, "37_run_complete")
+    checks.append(("T2 is current", st.get("current_tool") == 2))
+    app.run.press("ok")
+
+    # Probe
+    app.show("probe")
+    app.probe.set_corner("BR")
+    app.probe.set_source("workpiece")
+    settle(app)
+    snap(win, "40_probe_workpiece_br")
+    fake.mpos = [300.0, 200.0, -10.0, 0.0]
+    fake.contacts = {(2, -1): -40.0, (0, -1): 290.0, (1, -1): 190.0}
+    app.probe.start()
+    settle(app, 0.4)
+    snap(win, "41_probe_running")
+    wait(app, lambda: app.probe.result is not None, 40)
+    settle(app)
+    snap(win, "42_probe_done")
+    checks.append(("probe ok", bool(app.probe.result and app.probe.result[0])))
+
+    # Tools
+    app.show("tools")
+    settle(app)
+    snap(win, "50_tools")
+    app.tools.change_tool(1)
+    wait(app, lambda: app.tools.waiting() == "clear", 20)
+    snap(win, "51_tools_change_card")
+    app.tools.stop()
+    settle(app)
+
+    checks.append(("fits 1080x1920", not TOO_TALL))
+    ok = all(v for _, v in checks)
+    for name, v in checks:
+        print("%-24s %s" % (name, "ok" if v else "FAIL"))
+    print("ALL OK" if ok else "FAILED")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

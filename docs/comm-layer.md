@@ -94,6 +94,41 @@ position = machine position - offset. UNITS_LITE and CURRENT_WCS update `Machine
 runs. Decoding: `docs/protocol.md`. Events: `offsets`, `homed`, `done` (`job=` 'mdi' or
 'program').
 
+## Pi-driven routines (`redline/routines/`)
+
+On the stock firmware, homing, probing, tool setting and manual tool changes run on the Pi: gDeck puts
+the controller in a system mode (`0x0A`), moves it step by step (`0x25` move to machine position, `0x20` move by a
+distance) and reads back STEPPERS_STARTED / STOPPED, probe and tool setter status codes, home
+switches (`0xBF`) and machine position (`0xD8`), with a timeout per step.
+The modules:
+
+| Module | Notes |
+| --- | --- |
+| `homing.py` | Z, X, Y (A); switch hardware checks switches, stepper hardware the homed flag; adds per-move timeouts |
+| `probing.py` | Z / XYZ from any corner, block or workpiece; no rotary modes |
+| `toolset.py` | tool length (0x52) or spindle reference (0x77, keeps work Z) |
+| `toolchange.py` | two user waits (`waiting`: clear / change); skips measuring without a tool setter |
+
+`Machine.run_routine(r)` starts one (idle required, except the M6 tool change during a job);
+`Machine.poll()` steps it every 100 ms; it ends with `routine_done(name, ok, message)` and leaves
+system mode (`0x0B`). `Machine.abort()` aborts it. All of them move the machine: air-cut test first.
+
+## Other Machine additions (2026-11-15)
+
+- Listeners (`add_listener`) besides `on_event`; events added: `state`, `outputs`, `home_switches`,
+  `mpos`, `tool_select`, `toolset_result`, `toolchange_request`, `probe`, `toolset`, `steppers`,
+  `routine_start`, `routine_done`.
+- Streamed lines carry `N<source line>` like RTS-X's preprocessed files; `current_line` (0xD7) is
+  polled during a program.
+- `feed_hold()` / `resume()`: while held, streaming never sends Cycle Start.
+- `set_jog_speed(force=True)` re-sends 0x24 even if unchanged; jog and 0x24 are refused while a
+  program or routine runs.
+- `MANUAL_OK` states (IDLE, SPINDLE_ERROR, STARVED with no job) allow MDI, jogging and routines:
+  the spindle not answering doesn't block moving the axes (owner's decision).
+- Outputs (`set_output`, 0x30 / 0xBA), spindle on/off/release (0x70-0x74), tool offset (0x52),
+  overrides (0xB1), spindle state / speed (0xD2 / 0xD3).
+- G-code layer: `T3 M6` is sent as `T3` then `M6`; the last F word is re-sent after an M6 (RTS-X does this); `redline/gcode/toolpath.py` builds the preview / size / time estimate.
+
 ## Unverified (TODO(hw) in the code)
 
 - That `0x13` changes the stored active offset and `0x18` uses LinuxCNC's sign convention.

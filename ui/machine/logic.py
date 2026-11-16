@@ -14,8 +14,13 @@ speed + 0x21 fractions (-1..1) for the joystick (as RTS-X).
 Positions follow RTS-X StatusWidget: machine position is mm, work = machine - active offset, and an
 axis that isn't homed shows "?".
 
-Homing is NOT done here yet: RTS-X homes with a Pi-side state machine (sensor
-check, coarse and fine passes, stall thresholds) that hasn't been ported. Home buttons say so.
+Homing runs redline.routines.Homing.
+
+The jog settings (Step / Joystick, step size, top speed) are remembered in the store and shared
+by every screen that jogs (Machine, Probe, tool change): this one panel is used everywhere.
+The jog speed (0x24) is sent again at the start of every joystick jog, so the speed shown is the
+speed used (RTS-X can show Fast and jog slow after a run). Nothing jogs, and no jog speed is
+sent, while a program or routine runs.
 
 Every action returns None on success or a message for the user. Anything that moves the machine
 gets an air-cut test with the spindle unplugged before real use.
@@ -24,6 +29,10 @@ from dataclasses import dataclass, field
 
 from redline import protocol as P
 from redline.gcode import GcodeError
+from redline.machine import MANUAL_OK
+from redline.routines import Homing
+
+from .. import features
 
 MM_PER_IN = 25.4
 SPEED_NAMES = ("Slow", "Medium", "Fast")   # joystick top speed -> store jog_speeds[0..2]
@@ -31,9 +40,7 @@ STEP_SPEED_INDEX = 1                       # step jogs use jog_speeds[1] ("Mediu
 UNHOMED_SPEED_INDEX = 0                    # before homing every jog is capped at jog_speeds[0]
 MOVING_SYSMODES = (P.SysMode.JOG_DISTANCE, P.SysMode.JOG_SPEED)
 
-HOMING_NOT_BUILT = ("Homing isn't built into this UI yet. RTS-X homes with its own routine "
-                    "(sensor check, coarse and fine passes), which still has to be ported. "
-                    "Home with Stock RTS-X for now; the controller keeps the homed state.")
+JOG_LOCKED_JOB = "Jogging disabled while a program is running"
 
 
 @dataclass
@@ -65,9 +72,18 @@ class View:
     move_reason: str = ""
     can_jog: bool = False
     jog_note: str = ""       # e.g. "Not homed: jogging is capped at Slow"
+    jog_locked: str = ""     # overlay text over the jog area ("" = not locked)
+    routine: str = ""        # what a running routine is doing (homing ...)
     distances: list = field(default_factory=list)   # labels for the step buttons
     speed_level: int = 1
     speed_names: tuple = SPEED_NAMES
+
+
+def _clamp(v, lo, hi):
+    try:
+        return max(lo, min(hi, int(v)))
+    except (TypeError, ValueError):
+        return lo
 
 
 class MachinePanel:
@@ -76,9 +92,9 @@ class MachinePanel:
     def __init__(self, machine, store):
         self._machine = machine
         self.store = store
-        self.speed_level = 1           # joystick cap: index into SPEED_NAMES
-        self.distance_index = 1        # step size: index into the store's distances
-        self.mode = "step"             # 'step' | 'joystick'
+        self.speed_level = _clamp(store.get("jog_speed_level"), 0, len(SPEED_NAMES) - 1)
+        self.distance_index = _clamp(store.get("jog_distance_index"), 0, 3)
+        self.mode = store.get("jog_mode") if store.get("jog_mode") in ("step", "joystick") else "step"
         self._queue = []               # MDI lines still to send (park)
         self._stick = (0.0, 0.0, 0.0, 0.0)
 
@@ -95,7 +111,7 @@ class MachinePanel:
         return "in" if self.store.get("imperial_units") else "mm"
 
     def axes(self):
-        return "XYZA" if self.store.get("rotary_enable") else "XYZ"
+        return "XYZA" if features.ROTARY and self.store.get("rotary_enable") else "XYZ"
 
     def homed(self, axis):
         m = self.machine
@@ -112,7 +128,19 @@ class MachinePanel:
 
     def _idle(self):
         m = self.machine
-        return m is not None and not m.busy and self._state() == P.MachState.IDLE
+        return m is not None and not m.busy and self._state() in MANUAL_OK \
+            and self._state() is not None
+
+    def jog_locked(self):
+        """Overlay text for the jog area, or "" when jogging isn't locked by a job / routine."""
+        m = self.machine
+        if m is None:
+            return ""
+        if m.job is not None and m.job.kind == "program":
+            return JOG_LOCKED_JOB
+        if m.routine is not None:
+            return "Jogging disabled while %s runs" % m.routine.NAME.replace("toolchange", "the tool change")
+        return ""
 
     def jogging(self):
         m = self.machine
@@ -151,9 +179,11 @@ class MachinePanel:
             conn = "USB"
             if st is None:
                 state, tone = "Connecting", "warn"
+            elif m.routine is not None:
+                state, tone = m.routine.NAME.capitalize().replace("Toolchange", "Tool change"), "busy"
             elif not ready:
                 state, tone = "Not ready", "warn"
-            elif st == P.MachState.IDLE and not m.busy:
+            elif st in MANUAL_OK and not m.busy:
                 state, tone = ("Jogging", "busy") if self.jogging() else ("Ready", "ready")
             else:
                 state, tone = st.name.replace("_", " ").capitalize() if hasattr(st, "name") \
@@ -166,10 +196,13 @@ class MachinePanel:
         v.rows = [self._row(a, units) for a in self.axes()]
         v.can_move, v.move_reason = self._can_move()
         v.can_jog = m is not None and st is not None and (
-            st == P.MachState.IDLE or self.jogging()) and not m.busy
+            st in MANUAL_OK or self.jogging()) and not m.busy
+        v.jog_locked = self.jog_locked()
+        if m is not None and m.routine is not None:
+            v.routine = m.routine.status
         if v.can_jog and not self.all_homed():
             v.jog_note = "Not homed: jogging is capped at Slow and soft limits don't apply."
-        elif not v.can_jog and m is not None and st is not None:
+        elif not v.can_jog and m is not None and st is not None and not v.jog_locked:
             v.jog_note = "Jogging needs the machine idle."
         v.distances = [self._fmt_dist(d, units) for d in self._distances(units)]
         return v
@@ -225,7 +258,17 @@ class MachinePanel:
         return self._mdi("G53 G0 Z0")
 
     def home(self, axis="all"):
-        return HOMING_NOT_BUILT
+        """Start homing (redline.routines.Homing). Moves the machine: air-cut test first."""
+        m = self.machine
+        if m is None or self._state() is None:
+            return "Not connected"
+        if not self._idle():
+            return "Machine not idle"
+        try:
+            m.run_routine(Homing(self.store, axis, rotary=features.ROTARY))
+        except RuntimeError as e:
+            return str(e)
+        return None
 
     def confirm_text(self, action, axes=""):
         """Text for a confirm popup if the user's preferences ask for one, else None."""
@@ -273,13 +316,23 @@ class MachinePanel:
         m = self.machine
         if m is None or self._state() is None:
             return "Not connected"
-        if m.busy or not (self._state() == P.MachState.IDLE or self.jogging()):
+        locked = self.jog_locked()
+        if locked:
+            return locked
+        if m.busy or not (self._state() in MANUAL_OK or self.jogging()):
             return "Jogging needs the machine idle"
         return None
 
+    def set_mode(self, mode):
+        """'step' | 'joystick': remembered, and used by every jog panel."""
+        self.stop()
+        self.mode = mode
+        self.store.set("jog_mode", mode)
+
     def set_distance(self, index):
-        """index into the step distances."""
+        """index into the step distances (remembered)."""
         self.distance_index = index
+        self.store.set("jog_distance_index", index)
 
     def step(self, dx=0, dy=0, dz=0, da=0):
         """An arrow tapped in Step mode (directions -1/0/1; diagonals move both axes)."""
@@ -302,7 +355,12 @@ class MachinePanel:
             m.jog_stop()
 
     def set_speed_level(self, level):
+        """Joystick top speed (remembered). Takes effect at once, also mid-jog."""
         self.speed_level = level
+        self.store.set("jog_speed_level", level)
+        m = self.machine
+        if any(self._stick) and m is not None and not self._jog_ready():
+            m.set_jog_speed(self._speed(level), force=True)
 
     def stick(self, x=None, y=None, z=None, a=None):
         """Joystick / slider deflection, each -1..1 (None = unchanged). Sends only on change."""
@@ -322,8 +380,13 @@ class MachinePanel:
         if why:
             return why
         m = self.machine
-        m.set_jog_speed(self._speed(self.speed_level))
-        m.jog_continuous(*new)
+        try:
+            if not any(self._stick):
+                # A new jog: always send the speed, the controller may have changed it since.
+                m.set_jog_speed(self._speed(self.speed_level), force=True)
+            m.jog_continuous(*new)
+        except RuntimeError as e:
+            return str(e)
         self._stick = new
         return None
 

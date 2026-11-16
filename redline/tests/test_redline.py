@@ -208,7 +208,7 @@ class MachineTests(unittest.TestCase):
         self.assertTrue(any(i < i13 for i in idx_exec))
         self.assertEqual(fc.executed, ["G0X10", "G0Y10", "G0X5"])
         lines_before = [p for op, p in fc.rx[:i13] if op == 0x41]
-        self.assertEqual(lines_before, [b"G0X10", b"G0Y10"])
+        self.assertEqual(lines_before, [b"N1G0X10", b"N2G0Y10"])
         self.assertEqual(ops.count(0x06), 2)                 # cycle start before and after the sync
 
     def test_program_with_errors_sends_nothing(self):

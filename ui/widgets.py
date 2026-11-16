@@ -52,7 +52,74 @@ combobox cellview, combobox label, menuitem label, menu menuitem { font-size: 32
 .display label, label.display { font-size: 48px; }
 .banner { background-color: #2a2f35; padding: 10px 16px; }
 .banner.warn { background-color: #5a3d16; }
+.pill { padding: 6px 18px; border-radius: 6px; font-weight: bold; font-size: 30px; }
+.pill.ready { background-color: #138a6a; color: #ffffff; }
+.pill.busy { background-color: #305578; color: #ffffff; }
+.pill.warn { background-color: #c98a1b; color: #2b1d03; }
+.pill.bad { background-color: #b3362c; color: #ffffff; }
+.topbar { background-color: #1d2227; padding: 10px 16px; }
+.section { border: 2px solid #2f3840; border-radius: 8px; padding: 12px; }
+.section.attention { border-color: #c98a1b; background-color: #221d14; }
+.check-ok { color: #6fd58a; }
+.check-bad { color: #ffb547; }
+.axis { font-size: 44px; font-weight: bold; color: #9aa7b2; }
+.pos { font-size: 48px; font-family: monospace; }
+.mpos { font-size: 30px; font-family: monospace; color: #9aa7b2; }
+.colhead { font-size: 24px; color: #9aa7b2; }
+button.cell { min-height: 62px; padding: 4px; }
+button.cell label { font-size: 28px; }
+button.ovr { min-width: 128px; min-height: 104px; padding: 0; }
+button.ovr label { font-size: 56px; font-weight: bold; }
+button:disabled { background-color: #1f252b; border-color: #262d34; }
+button:disabled label { color: #5f6b75; }
+button.jog { min-width: 190px; min-height: 116px; background-color: #2a3036; border-color: #2a3036; }
+button.jog label { font-size: 44px; }
+button.jog.compact { min-width: 150px; min-height: 92px; }
+button.jog.compact label { font-size: 38px; }
+button.stop { background-color: #b3362c; border-color: #b3362c; }
+button.stop label { font-size: 32px; font-weight: bold; }
+button.seg { min-height: 64px; padding: 6px 28px; }
+button.seg label { font-size: 28px; }
+button.home-all { background-color: #138a6a; border-color: #138a6a; min-height: 76px; }
+button.home-all label { font-size: 38px; font-weight: bold; }
+button.go { background-color: #138a6a; border-color: #138a6a; min-height: 120px; }
+button.go label { font-size: 40px; font-weight: bold; }
+button.hold { background-color: #c98a1b; border-color: #c98a1b; min-height: 120px; }
+button.hold label { font-size: 40px; font-weight: bold; color: #2b1d03; }
+button.abort { background-color: #b3362c; border-color: #b3362c; min-height: 120px; }
+button.abort label { font-size: 40px; font-weight: bold; }
+button.go:disabled, button.hold:disabled, button.abort:disabled { background-color: #1f252b;
+    border-color: #262d34; }
+.jog-cover { background-color: rgba(10, 12, 14, 0.82); border-radius: 8px; }
+.jog-cover-text { font-size: 38px; font-weight: bold; color: #ffb547; }
+.big-num { font-size: 64px; font-weight: bold; font-family: monospace; }
+.card { background-color: #1d2227; border: 2px solid #3a4b59; border-radius: 10px; }
+.card.active { border-color: #6fd58a; }
+.step-done { color: #6fd58a; }
+.step-now { color: #ffffff; font-weight: bold; }
+.step-todo { color: #6f7b86; }
+progressbar trough { min-height: 28px; background-color: #0d0f12; border-radius: 6px; }
+progressbar progress { min-height: 28px; background-color: #138a6a; border-radius: 6px; }
 """
+
+
+def section(child, *classes):
+    """A bordered box around `child` (margins inside)."""
+    box = style(Gtk.EventBox(), "section", *classes)
+    for m in ("top", "bottom", "start", "end"):
+        getattr(child, "set_margin_" + m)(14)
+    box.add(child)
+    return box
+
+
+def vbox(spacing=10):
+    return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
+
+
+def margins(widget, n=16, sides=("start", "end")):
+    for m in sides:
+        getattr(widget, "set_margin_" + m)(n)
+    return widget
 
 
 def install_css():

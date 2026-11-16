@@ -15,7 +15,7 @@ sys.path.insert(0, ROOT)
 from redline import protocol as P                       # noqa: E402
 from redline.fake import FakeController                 # noqa: E402
 from redline.machine import Machine                     # noqa: E402
-from ui.machine.logic import HOMING_NOT_BUILT, MachinePanel   # noqa: E402
+from ui.machine.logic import JOG_LOCKED_JOB, MachinePanel   # noqa: E402
 from ui.settings.store import Store                     # noqa: E402
 
 
@@ -126,15 +126,38 @@ class Readiness(unittest.TestCase):
         self.assertEqual(bad[0].title, "Spindle answering")
         self.assertIn("VFD", bad[0].fix)
 
-    def test_home_is_not_built_yet(self):
+    def test_home_all_runs_the_homing_routine(self):
         rig = Rig()
         rig.clear()
-        self.assertEqual(rig.panel.home("all"), HOMING_NOT_BUILT)
-        self.assertEqual(rig.sent(0x10), [])             # nothing homes the machine yet
+        self.assertIsNone(rig.panel.home("all"))
+        self.assertEqual(rig.panel.view().state, "Homing")
+        self.assertEqual(rig.panel.jog_locked(), "Jogging disabled while homing runs")
+        rig.run(200)
+        self.assertEqual([p[0] for p in rig.sent(0x10)], [2, 2, 0, 0, 1, 1])
+        self.assertTrue(rig.panel.view().ready)
+        self.assertEqual(rig.panel.jog_locked(), "")
 
-    def test_rotary_adds_a(self):
+    def test_spindle_error_does_not_block_manual_moves(self):
+        rig = Rig(homed=True)
+        rig.fake.state = P.MachState.SPINDLE_ERROR
+        rig.run(2)
+        v = rig.panel.view()
+        self.assertTrue(v.can_jog)
+        self.assertTrue(v.can_move)
+        self.assertIsNone(rig.panel.step(dx=1))
+
+    def test_no_a_axis_in_this_version(self):
+        rig = Rig(homed=True, rotary_enable=True)       # e.g. imported from RTS-X
+        self.assertEqual([r.axis for r in rig.panel.view().rows], ["X", "Y", "Z"])
+
+    def test_rotary_adds_a_when_supported(self):
+        from ui import features
         rig = Rig(homed=True, rotary_enable=True)
-        self.assertEqual([r.axis for r in rig.panel.view().rows], ["X", "Y", "Z", "A"])
+        features.ROTARY = True
+        try:
+            self.assertEqual([r.axis for r in rig.panel.view().rows], ["X", "Y", "Z", "A"])
+        finally:
+            features.ROTARY = False
 
 
 class Positions(unittest.TestCase):
@@ -235,6 +258,35 @@ class Jogging(unittest.TestCase):
         rig.panel.set_speed_level(2)
         rig.panel.stick(x=1.0)
         self.assertEqual(struct.unpack("<f", rig.sent(0x24)[-1])[0], rig.store.get("jog_speeds")[0])
+
+    def test_jog_choices_are_remembered(self):
+        rig = Rig(homed=True)
+        rig.panel.set_mode("joystick")
+        rig.panel.set_speed_level(2)
+        rig.panel.set_distance(3)
+        again = MachinePanel(lambda: rig.machine, rig.store)
+        self.assertEqual((again.mode, again.speed_level, again.distance_index), ("joystick", 2, 3))
+
+    def test_every_stick_jog_resends_the_speed(self):
+        rig = Rig(homed=True)
+        rig.panel.set_speed_level(2)
+        rig.panel.stick(x=1.0)
+        rig.panel.stick(x=0.0)
+        rig.machine.jog_speed = rig.store.get("jog_speeds")[2]      # what we think it is
+        rig.fake.jog_speed = 123.0                                  # what a job left behind
+        rig.panel.stick(x=1.0)
+        self.assertEqual(rig.fake.jog_speed, rig.store.get("jog_speeds")[2])
+
+    def test_no_jog_or_speed_change_while_program_runs(self):
+        rig = Rig(homed=True)
+        rig.machine.run(["G1 X%d F100" % i for i in range(200)])
+        rig.run(3)
+        rig.clear()
+        self.assertEqual(rig.panel.view().jog_locked, JOG_LOCKED_JOB)
+        self.assertEqual(rig.panel.step(dx=1), JOG_LOCKED_JOB)
+        self.assertEqual(rig.panel.stick(x=1), JOG_LOCKED_JOB)
+        rig.panel.set_speed_level(0)
+        self.assertEqual(rig.sent(0x20) + rig.sent(0x21) + rig.sent(0x24), [])
 
     def test_no_jog_in_estop(self):
         rig = Rig(homed=True)

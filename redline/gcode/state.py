@@ -15,6 +15,8 @@ class ModalState:
     wcs: int = 0                 # 0 = G54
     plane: str = "XY"            # G17/G18/G19
     feed_mode: str = "per_min"   # G94 / G93
+    feed: float = None           # last F word (program units)
+    tool: int = None             # last T word
 
     def copy(self):
         return replace(self)
@@ -24,6 +26,10 @@ class ModalState:
         return value * 25.4 if self.units == "in" and axis in "XYZ" else value
 
     def apply(self, block):
+        if "F" in block.words:
+            self.feed = block.words["F"]
+        if "T" in block.words:
+            self.tool = int(block.words["T"])
         for c in block.codes:
             if c == "G20":
                 self.units = "in"

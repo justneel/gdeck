@@ -5,7 +5,12 @@ Two kinds of input, as in LinuxCNC:
     (zero / touch off = G10 L20, offsets = G10 L2, WCS = G54.., spindle = M3/M5, go-to = G53 G0 ...).
     It goes through redline.gcode, which turns it into native lines and opcode commands.
   - Real-time controls that aren't G-code in LinuxCNC either: cycle start / feed hold / abort,
-    jog, home, overrides. These map straight to opcodes and never touch the G-code layer.
+    jog, overrides, outputs, spindle on/off. These map straight to opcodes and never touch the
+    G-code layer.
+
+Plus Pi-driven routines (redline.routines: homing, probing, tool setter, manual tool change).
+RTS-X runs these on the Pi too: it puts the controller in a "system mode" (0x0A) and moves it
+step by step with 0x25 / 0x20, reading status codes back. run_routine() hands one control.
 
 Single-threaded and non-blocking: call poll() often (e.g. a 10 ms GLib timeout). No threads.
 
@@ -23,10 +28,16 @@ from .gcode.actions import Command, Line, Sync
 
 POLL_S = 0.1          # STATUS_LITE request interval (RTS-X: 100 ms)
 SLOW_POLL_S = 0.5     # TODO(hw): RTS-X's rate for offsets / homed queries not yet read
+IO_POLL_S = 1.0       # outputs, inputs, spindle connection
 PREBUFFER = 8         # TODO(hw): lines acked before Cycle Start; RTS-X's value not yet read
 NACK_RETRY_S = 0.05
 DRAINED = (P.MachState.IDLE, P.MachState.STARVED)
 DRAINED_REPORTS = 2   # TODO(hw): consecutive idle/starved reports that mean "all motion done"
+# States in which manual motion (jog, MDI, homing, probing) is allowed. SPINDLE_ERROR is here on
+# purpose: the spindle not answering has nothing to do with moving the axes (owner's decision).
+# STARVED with no job running means the planner ran empty after a program: as good as idle.
+# TODO(hw): that the controller accepts motion commands in SPINDLE_ERROR and STARVED.
+MANUAL_OK = (P.MachState.IDLE, P.MachState.SPINDLE_ERROR, P.MachState.STARVED, None)
 
 
 @dataclass
@@ -47,6 +58,7 @@ class _Job:
     started: bool = False                       # Cycle Start sent for the current batch
     pending_motion: bool = False                # something sent that may still be executing
     line_no: int = None
+    total: int = 0                              # program: source line count
 
 
 class Machine:
@@ -55,18 +67,54 @@ class Machine:
         self.gcode = gcode or GcodeLayer()
         self.reader = P.FrameReader()
         self.modal = ModalState()          # what the controller's modal state should be
-        self.status = {"state": None, "sysmode": None, "mpos": (0.0,) * 4}
+        self.status = {"state": None, "sysmode": None, "mpos": (0.0,) * 4, "feed": 0.0,
+                       "target_feed": 0.0, "spindle_on": False}
         self.homed = None                  # (x, y, z, a) bools from HOMED_LITE, None until known
         self.work_offset = None            # active offset, mm, from WCS_OFFSETS_LITE
         self.jog_speed = None              # last speed sent with 0x24
         self.ident = None
         self.hardware = None               # redline.settings.Hardware value from IDENT, if sent
         self.controller_settings = {}      # store key -> value, from the controller's JSON replies
+        self.outputs = None                # 4 bools (OUTPUTS_LITE)
+        self.inputs = None                 # 8 bools (INPUTS_LITE)
+        self.home_switches = None          # 5 bools (X, Y1, Y2, Z, A)
+        self.motor_errors = None
+        self.probe_input = None            # probe touching (PROBE_LITE)
+        self.overrides = (100, 100)        # feed %, spindle %
+        self.current_line = None           # executing source line (CURRENT_LINE), program only
+        self.next_tool = 0                 # TOOL_SELECT: tool the program asked for (T word)
+        self.tool_offset = None            # TOOL_OFFSET, mm
+        self.tool_diameter = None
+        self.spindle_offset = None         # SPINDLE_OFFSET (spindle reference), mm
+        self.spindle = {"connected": None, "rpm": 0, "target": 0}
         self.job = None
+        self.routine = None
+        self.held = False
+        self.listeners = []
         self._drained = 0
         self._next_poll = 0.0
         self._next_slow_poll = 0.0
+        self._next_io_poll = 0.0
         self.on_event = on_event or (lambda kind, **info: None)
+
+    # ------------------------------------------------------------ events
+
+    def add_listener(self, fn):
+        if fn not in self.listeners:
+            self.listeners.append(fn)
+
+    def remove_listener(self, fn):
+        if fn in self.listeners:
+            self.listeners.remove(fn)
+
+    def _emit(self, kind, **info):
+        self.on_event(kind, **info)
+        for fn in list(self.listeners):
+            fn(kind, **info)
+
+    def send(self, frame):
+        """Raw frame, for routines (redline.routines). Never the bootloader or factory opcodes."""
+        self.link.write(frame)
 
     # ------------------------------------------------------------ connection
 
@@ -78,6 +126,8 @@ class Machine:
         self.link.write(P.request_offsets())
         self.link.write(P.request_wcs_offsets())
         self.link.write(P.request_homed())
+        self.link.write(P.request_outputs())
+        self.link.write(P.request_tool_offset())
         self.request_settings()
 
     # ------------------------------------------------------------ controller settings (not G-code)
@@ -92,7 +142,7 @@ class Machine:
         moves. Changes motion behaviour: air-cut test after changing motor settings."""
         self._require_idle()
         self.link.write(P.modify_setting(number, axis, value))
-        self.on_event("setting_sent", number=int(number), axis=axis, value=value)
+        self._emit("setting_sent", number=int(number), axis=axis, value=value)
 
     # ------------------------------------------------------------ G-code in
 
@@ -102,7 +152,12 @@ class Machine:
         acts = self.gcode.translate(line, self.modal)
         if acts:
             self.job = _Job("mdi", deque((None, a) for a in acts))
-            self.on_event("mdi", line=line)
+            self._emit("mdi", line=line)
+
+    def check_program(self, lines):
+        """Translate without running: Program (steps, errors, end_state). For the Run screen's
+        preflight; run() does the same check again."""
+        return self.gcode.translate_program(lines, self.modal)
 
     def run(self, lines, start_line=1):
         """Run a program (list of lines). Translates it all first; raises GcodeError listing every
@@ -117,59 +172,128 @@ class Machine:
             if n >= start_line:
                 q.extend((n, a) for a in acts)
             # TODO: for start_line > 1, replay modal codes (units, WCS, F, S/M3) before the first line.
-        self.job = _Job("program", q)
+        self.job = _Job("program", q, total=len(lines))
+        self.held = False
+        self.current_line = start_line - 1 if start_line > 1 else 0
+        self.jog_speed = None
         self.modal = prog.end_state
-        self.on_event("program_start", lines=len(lines))
+        self._emit("program_start", lines=len(lines))
 
     # ------------------------------------------------------------ real-time controls (not G-code)
 
     def cycle_start(self):          self.link.write(P.cycle_start())
-    def feed_hold(self):            self.link.write(P.feed_hold())
+
+    def feed_hold(self):
+        """0x04. While held, streaming never sends Cycle Start (it would resume the job)."""
+        self.held = True
+        self.link.write(P.feed_hold())
     def feed_override_up(self):     self.link.write(P.feed_override_up())
     def feed_override_down(self):   self.link.write(P.feed_override_down())
     def spindle_override_up(self):  self.link.write(P.spindle_override_up())
     def spindle_override_down(self): self.link.write(P.spindle_override_down())
-    def reset_overrides(self):      self.link.write(P.reset_overrides())
+
+    def reset_overrides(self):
+        self.link.write(P.reset_overrides())
+
+    def resume(self):
+        """Cycle Start after a feed hold."""
+        self.held = False
+        if self.job and self.job.lines_since_start:
+            self.job.started = True
+        self.link.write(P.cycle_start())
 
     def abort(self):
+        self.held = False
         self.link.write(P.abort())
+        if self.routine is not None:
+            r, self.routine = self.routine, None
+            r.abort("Aborted")
+            self._emit("routine_done", name=r.NAME, ok=False, message=r.message)
         if self.job:
             self.job = None
-            self.on_event("aborted")
+            self._emit("aborted")
 
     def home(self, axis):
+        """0x10: tell the controller which axis is being homed (RTS-X requestHoming). The homing
+        itself is redline.routines.homing; this alone doesn't move anything."""
         self._require_idle()
         self.link.write(P.home_axis(P.AXES.index(axis)))
 
     def jog_by(self, x, y, z, a, speed):
         """0x20: one step on several axes at once (diagonals), distances in controller units."""
-        self._require_idle()
+        self._require_manual()
         self.link.write(P.jog_distance(float(x), float(y), float(z), float(a), float(speed)))
 
     def jog_increment(self, axis, distance, speed):
-        self._require_idle()
         d = [0.0] * 4
         d[P.AXES.index(axis)] = distance
-        self.link.write(P.jog_distance(*d, speed))
+        self.jog_by(*d, speed)
 
-    def set_jog_speed(self, speed):
-        """0x24: the speed jog_continuous fractions scale (controller units / min)."""
-        if speed != self.jog_speed:
+    def set_jog_speed(self, speed, force=False):
+        """0x24: the speed jog_continuous fractions scale (controller units / min). Refused while a
+        program or routine runs, so a jog setting can never change the speed of a job.
+        force=True sends it even if it's the last value we sent: the controller may have changed
+        it since (RTS-X shows Fast but jogs slow after a run until Fast is tapped again)."""
+        self._require_manual()
+        if force or speed != self.jog_speed:
             self.link.write(P.set_jog_speed(float(speed)))
             self.jog_speed = speed
 
     def jog_continuous(self, x=0.0, y=0.0, z=0.0, a=0.0):
         """0x21: each axis -1..1 as a fraction of set_jog_speed(); all zero stops (jog_stop)."""
+        if any((x, y, z, a)):
+            self._require_manual()
         self.link.write(P.jog_velocity(x, y, z, a))
 
     def jog_stop(self):
         self.link.write(P.jog_velocity(0.0, 0.0, 0.0, 0.0))
 
+    def set_output(self, n, on):
+        """0x30: output n (0..3). Allowed any time, as RTS-X's I/O toggles are."""
+        self.link.write(P.set_output(n, on))
+        self.link.write(P.request_outputs())
+
+    def spindle_on(self, rpm, reverse=False):
+        """Manual spindle (as RTS-X: frequency, then forward/reverse)."""
+        self._require_manual()
+        self.link.write(P.spindle_frequency(float(rpm)))
+        self.link.write(P.spindle_reverse() if reverse else P.spindle_forward())
+
+    def spindle_off(self):
+        self.link.write(P.spindle_off())
+
+    def spindle_release(self):
+        """Program asked the user to switch a manual spindle on/off; the user did: carry on."""
+        self.link.write(P.spindle_release())
+
+    def set_tool_offset(self, mm):
+        self.link.write(P.set_tool_offset(float(mm)))
+        self.link.write(P.request_tool_offset())
+
+    # ------------------------------------------------------------ routines (Pi-driven, system mode)
+
+    def run_routine(self, routine, during_job=False):
+        """Start a redline.routines routine. Only one at a time; needs the machine idle unless
+        during_job (the tool change a program asks for with M6)."""
+        if self.routine is not None:
+            raise RuntimeError("%s is still running" % self.routine.NAME)
+        if not during_job:
+            self._require_idle()
+        self.jog_speed = None
+        self.routine = routine
+        routine.attach(self)
+        self._emit("routine_start", name=routine.NAME)
+        routine.step(self.clock())
+
     # ------------------------------------------------------------ driving
 
     @property
     def busy(self):
-        return self.job is not None
+        return self.job is not None or self.routine is not None
+
+    @property
+    def program_running(self):
+        return self.job is not None and self.job.kind == "program"
 
     def poll(self):
         now = self.clock()
@@ -180,18 +304,40 @@ class Machine:
         if now >= self._next_poll:
             self._next_poll = now + POLL_S
             self.link.write(P.request_status_lite())
+            if self.program_running:
+                self.link.write(P.request_current_line())
         if now >= self._next_slow_poll:
             self._next_slow_poll = now + SLOW_POLL_S
             self.link.write(P.request_wcs_offsets())
             self.link.write(P.request_homed())
+            self.link.write(P.request_overrides())
+        if now >= self._next_io_poll:
+            self._next_io_poll = now + IO_POLL_S
+            self.link.write(P.request_outputs())
+            self.link.write(P.request_spindle_state())
         if self.job:
             self._advance(now)
+        if self.routine is not None:
+            r = self.routine
+            r.step(now)
+            if r.finished and self.routine is r:
+                self.routine = None
+                self._emit("routine_done", name=r.NAME, ok=r.ok, message=r.message)
 
     def _require_idle(self):
-        if self.job:
+        if self.job or self.routine is not None:
             raise RuntimeError("machine is busy")
-        if self.status["state"] not in (P.MachState.IDLE, None):
+        if self.status["state"] not in MANUAL_OK:
             raise RuntimeError(f"machine not ready ({self.status['state']})")
+
+    def _require_manual(self):
+        """Jogging: like _require_idle, but a jog already in progress is fine."""
+        if self.job or self.routine is not None:
+            raise RuntimeError("jogging is disabled while a program is running")
+        st = self.status["state"]
+        if st not in MANUAL_OK and self.status.get("sysmode") not in (
+                P.SysMode.JOG_DISTANCE, P.SysMode.JOG_SPEED):
+            raise RuntimeError(f"machine not ready ({st})")
 
     def _runtime(self):
         mpos = tuple(self.modal.to_mm(a, v) for a, v in zip(P.AXES, self.status["mpos"]))
@@ -220,7 +366,9 @@ class Machine:
                     self.link.write(P.mdi(act.text))
                     self._wait_drain(job)
                     return
-                job.sent_line = P.program_line(act.text)
+                # RTS-X streams preprocessed lines as "N<source line><code>", so the
+                # controller's CURRENT_LINE reply is the source line. TODO(hw): confirm.
+                job.sent_line = P.program_line("N%d%s" % (line_no, act.text))
                 self.link.write(job.sent_line)
                 job.waiting, job.retry_at = "ack", 0.0
                 return
@@ -234,7 +382,7 @@ class Machine:
             if isinstance(act, Command):
                 job.queue.popleft()
                 self.link.write(act.build(self._runtime()))
-                self.on_event("command", line=line_no, what=act.describe)
+                self._emit("command", line=line_no, what=act.describe)
                 if act.refresh_offsets:
                     self.link.write(P.request_offsets())
                     self.link.write(P.request_wcs_offsets())
@@ -246,9 +394,11 @@ class Machine:
             job.pending_motion = False
             return
         self.job = None
-        self.on_event("done", job=job.kind)
+        self._emit("done", job=job.kind)
 
     def _kick(self, job):
+        if self.held:
+            return
         if not job.started and job.lines_since_start:
             self.link.write(P.cycle_start())
             job.started = True
@@ -260,19 +410,21 @@ class Machine:
     # ------------------------------------------------------------ replies
 
     def _on_frame(self, kind, data):
-        if kind == P.Reply.IDENT:
+        R = P.Reply
+        if kind == R.IDENT:
             info = P.decode_ident(data)
             self.ident = info["text"]
             if info["hardware"] is not None:
                 self.hardware = info["hardware"]
-            self.on_event("ident", text=self.ident, hardware=self.hardware)
-        elif kind == P.Reply.JSON:
+            self._emit("ident", text=self.ident, hardware=self.hardware)
+        elif kind == R.JSON:
             msg = P.decode_json(data)
             if msg and msg.get("msgType") == "settings":
                 self._on_setting(msg.get("parameter"), msg.get("value"))
-        elif kind == P.Reply.STATUS_LITE:
+        elif kind == R.STATUS_LITE:
             st = P.decode_status_lite(data)
             if st:
+                prev = self.status.get("state")
                 self.status.update(st)
                 self._drained = self._drained + 1 if st["state"] in DRAINED else 0
                 job = self.job
@@ -280,32 +432,86 @@ class Machine:
                         and st["state"] == P.MachState.STARVED):
                     # Ran dry mid-stream (RTS-X: back to pre-buffering, then Cycle Start again).
                     job.started, job.lines_since_start = False, 0
-        elif kind == P.Reply.STATUS_CODE and data:
+                if st["state"] != prev:
+                    self._emit("state", state=st["state"], previous=prev)
+        elif kind == R.STATUS_CODE and data:
             self._on_status_code(data[0])
-        elif kind == P.Reply.ERROR_CODE and data:
-            code = data[0]
-            line = self.job.line_no if self.job else None
-            self.on_event("error", code=code, text=P.ERRORS.get(code, f"error {code}"), line=line)
+        elif kind == R.ERROR_CODE and data:
+            code, err_line = P.decode_error(data)
+            line = self.job.line_no if self.job else err_line
+            self._emit("error", code=code, text=P.ERRORS.get(code, f"error {code}"), line=line)
             if self.job:
                 self.job = None          # stop sending; the controller decides what it stops
-        elif kind == P.Reply.WCS_OFFSETS_LITE:
+        elif kind == R.WCS_OFFSETS_LITE:
             off = P.decode_wcs_offsets(data)
             if off is not None and off != self.work_offset:
                 self.work_offset = off
-                self.on_event("offsets", offset=off)
-        elif kind == P.Reply.HOMED_LITE:
+                self._emit("offsets", offset=off)
+        elif kind == R.HOMED_LITE:
             homed = P.decode_homed(data)
             if homed is not None and homed != self.homed:
                 self.homed = homed
-                self.on_event("homed", homed=homed)
-        elif kind == P.Reply.UNITS_LITE:
+                self._emit("homed", homed=homed)
+        elif kind == R.UNITS_LITE:
             units = P.decode_units(data)      # decoding from RTS-X; TODO(hw): confirm on the wire
             if units and not self.job:
                 self.modal.units = units
-        elif kind == P.Reply.CURRENT_WCS:
+        elif kind == R.CURRENT_WCS:
             wcs = P.decode_current_wcs(data)  # decoding from RTS-X; TODO(hw): confirm on the wire
             if wcs is not None and wcs < 6 and not self.job:
                 self.modal.wcs = wcs
+        elif kind == R.OUTPUTS_LITE:
+            out = P.decode_outputs(data)
+            if out is not None and out != self.outputs:
+                self.outputs = out
+                self._emit("outputs", outputs=out)
+        elif kind == R.INPUTS_LITE:
+            self.inputs = P.decode_inputs(data)
+        elif kind == R.HOME_SWITCHES:
+            sw = P.decode_home_switches(data)
+            if sw is not None:
+                self.home_switches = sw
+                self._emit("home_switches", switches=sw)
+        elif kind == R.MOTOR_ERRORS_LITE:
+            self.motor_errors = P.decode_motor_errors(data)
+        elif kind == R.PROBE_LITE:
+            self.probe_input = bool(data[0]) if data else None
+        elif kind == R.OVERRIDES_LITE:
+            ov = P.decode_overrides(data)
+            if ov:
+                self.overrides = ov
+        elif kind == R.CURRENT_LINE:
+            n = P.decode_i32(data)
+            if n is not None and n >= 0:
+                self.current_line = n
+        elif kind == R.MPOS_LITE:
+            mpos = P.decode_mpos(data)
+            if mpos is not None:
+                self.status["mpos"] = mpos
+                self._emit("mpos", mpos=mpos)
+        elif kind == R.TOOL_SELECT:
+            n = P.decode_i32(data)
+            if n is not None:
+                self.next_tool = n
+                self._emit("tool_select", tool=n)
+        elif kind == R.TOOL_OFFSET:
+            self.tool_offset = P.decode_f32(data)
+        elif kind == R.SPINDLE_OFFSET:
+            self.spindle_offset = P.decode_f32(data)
+        elif kind == R.TOOLSET_RESULT:
+            self._emit("toolset_result", z=P.decode_f32(data))
+        elif kind == R.SPINDLE_STATE and data:
+            self.spindle["connected"] = bool(data[0])
+        elif kind == R.TOOL_DIAMETER:
+            self.tool_diameter = P.decode_f32(data)
+        elif kind == R.SPINDLE_CURRENT:
+            rpm = P.decode_spindle_current(data)
+            if rpm is not None:
+                self.spindle["rpm"] = rpm
+        elif kind == R.SPINDLE_TARGET:
+            t = P.decode_spindle_target(data)
+            if t is not None:
+                self.spindle["target"] = t
 
     def _on_setting(self, parameter, value):
         spec = S.JSON_PARAMS.get(parameter)
@@ -315,14 +521,15 @@ class Machine:
         try:
             value = S.convert_json(kind, value)
         except (TypeError, ValueError):
-            self.on_event("bad_setting", parameter=parameter, value=value)
+            self._emit("bad_setting", parameter=parameter, value=value)
             return
         self.controller_settings[key] = value
-        self.on_event("setting", key=key, value=value)
+        self._emit("setting", key=key, value=value)
 
     def _on_status_code(self, code):
         job = self.job
-        if code == P.Status.PLANNER_ACK and job and job.waiting == "ack":
+        St = P.Status
+        if code == St.PLANNER_ACK and job and job.waiting == "ack":
             job.queue.popleft()
             job.waiting = None
             job.pending_motion = True
@@ -330,7 +537,23 @@ class Machine:
             nxt = job.queue[0][1] if job.queue else None
             if not job.started and (job.lines_since_start >= PREBUFFER or not isinstance(nxt, Line)):
                 self._kick(job)
-        elif code == P.Status.PLANNER_NACK and job and job.waiting == "ack":
+        elif code == St.PLANNER_NACK and job and job.waiting == "ack":
             job.retry_at = self.clock() + NACK_RETRY_S
-        elif code == P.Status.PROGRAM_END:
-            self.on_event("program_end")
+        elif code == St.PROGRAM_END:
+            self._emit("program_end")
+        elif code == St.TOOLCHANGE_REQUEST:
+            self._emit("toolchange_request", tool=self.next_tool)
+        elif code == St.PROBE_SUCCESS:
+            self._emit("probe", ok=True)
+        elif code == St.PROBE_FAIL:
+            self._emit("probe", ok=False)
+        elif code == St.TOOLSET_SUCCESS:
+            self._emit("toolset", ok=True)
+        elif code == St.TOOLSET_FAIL:
+            self._emit("toolset", ok=False)
+        elif code == St.STEPPERS_STARTED:
+            self._emit("steppers", running=True)
+        elif code == St.STEPPERS_STOPPED:
+            self._emit("steppers", running=False)
+        elif code == St.STEPPERS_ERROR:
+            self._emit("steppers", running=False, error=True)

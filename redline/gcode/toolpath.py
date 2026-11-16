@@ -1,0 +1,186 @@
+"""Toolpath of a program, for the preview, the file info (size, run time) and progress.
+
+Work coordinates, mm. Moves are straight segments; G2/G3 arcs (G17, I/J or R) are split into
+short chords; helical Z is spread over the arc. G53 / G28 moves (machine coordinates) are left
+out of the drawing. Time is distance / feed for cutting moves and distance / rapid speed for
+G0 (no acceleration, so real jobs take somewhat longer: shown as "about").
+"""
+import math
+from array import array
+
+from .block import GcodeError, parse
+
+ARC_CHORD_MM = 0.5
+MAX_ARC_SEGMENTS = 128
+
+
+class Toolpath:
+    def __init__(self):
+        self.pts = array("f")         # x0 y0 z0 x1 y1 z1 per segment
+        self.kind = bytearray()       # 0 rapid, 1 cut
+        self.line = array("i")        # source line number per segment
+        self.lo = [math.inf] * 3      # bounds of cutting moves
+        self.hi = [-math.inf] * 3
+        self.cut_mm = 0.0
+        self.rapid_mm = 0.0
+        self.seconds = 0.0
+        self.line_seconds = None      # cumulative estimated seconds at the end of each line
+        self.tools = []
+        self.errors = 0
+        self.lines = 0
+        self.units_seen = set()
+
+    def __len__(self):
+        return len(self.kind)
+
+    @property
+    def has_cuts(self):
+        return self.lo[0] != math.inf
+
+    def size(self):
+        if not self.has_cuts:
+            return (0.0, 0.0, 0.0)
+        return tuple(self.hi[i] - self.lo[i] for i in range(3))
+
+    def seconds_until(self, line_no):
+        """Estimated seconds from the start to the end of `line_no`."""
+        if not self.line_seconds or line_no is None or line_no <= 0:
+            return 0.0
+        i = min(line_no, len(self.line_seconds)) - 1
+        return self.line_seconds[i]
+
+
+def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0)):
+    """lines: program text lines. Returns a Toolpath (never raises on bad lines; counts them)."""
+    tp = Toolpath()
+    tp.lines = len(lines)
+    pos = list(start)
+    units, absolute, motion, feed, plane = 1.0, True, 0, 1000.0, "XY"
+    secs = 0.0
+    tp.line_seconds = array("f")
+    rapid = max(float(rapid_mm_min), 1.0)
+
+    def seg(a, b, cut, n):
+        nonlocal secs
+        d = math.dist(a, b)
+        if d <= 0:
+            return
+        tp.pts.extend((a[0], a[1], a[2], b[0], b[1], b[2]))
+        tp.kind.append(1 if cut else 0)
+        tp.line.append(n)
+        if cut:
+            tp.cut_mm += d
+            secs += d / max(feed, 1e-6) * 60.0
+            for i in range(3):
+                for v in (a[i], b[i]):
+                    if v < tp.lo[i]:
+                        tp.lo[i] = v
+                    if v > tp.hi[i]:
+                        tp.hi[i] = v
+        else:
+            tp.rapid_mm += d
+            secs += d / rapid * 60.0
+
+    for n, text in enumerate(lines, 1):
+        try:
+            b = parse(text.rstrip("\r\n"), n)
+        except GcodeError:
+            tp.errors += 1
+            tp.line_seconds.append(secs)
+            continue
+        if b.empty:
+            tp.line_seconds.append(secs)
+            continue
+        codes = b.codes
+        if "G20" in codes:
+            units = 25.4
+            tp.units_seen.add("in")
+        if "G21" in codes:
+            units = 1.0
+            tp.units_seen.add("mm")
+        if "G90" in codes:
+            absolute = True
+        if "G91" in codes:
+            absolute = False
+        for c, p in (("G17", "XY"), ("G18", "XZ"), ("G19", "YZ")):
+            if c in codes:
+                plane = p
+        if "F" in b.words:
+            feed = b.words["F"] * units
+        if "T" in b.words and int(b.words["T"]) not in tp.tools:
+            tp.tools.append(int(b.words["T"]))
+        for c in codes:
+            if c in ("G0", "G1", "G2", "G3"):
+                motion = int(c[1:])
+        if "G53" in codes or "G28" in codes:
+            tp.line_seconds.append(secs)
+            continue
+        if not any(k in b.words for k in "XYZ"):
+            tp.line_seconds.append(secs)
+            continue
+        new = list(pos)
+        for i, k in enumerate("XYZ"):
+            if k in b.words:
+                v = b.words[k] * units
+                new[i] = v if absolute else pos[i] + v
+        if motion in (2, 3) and plane == "XY":
+            _arc(pos, new, b.words, units, motion == 2, lambda a, c: seg(a, c, True, n))
+        else:
+            seg(pos, new, motion != 0, n)
+        pos = new
+        tp.line_seconds.append(secs)
+    tp.seconds = secs
+    return tp
+
+
+def _arc(p0, p1, words, units, cw, emit):
+    """G2/G3 in the XY plane: I/J centre offsets (incremental) or R."""
+    x0, y0, z0 = p0
+    x1, y1, z1 = p1
+    if "I" in words or "J" in words:
+        cx = x0 + words.get("I", 0.0) * units
+        cy = y0 + words.get("J", 0.0) * units
+    elif "R" in words:
+        r = words["R"] * units
+        dx, dy = x1 - x0, y1 - y0
+        d = math.hypot(dx, dy)
+        if d == 0 or abs(r) < d / 2:
+            emit(p0, p1)
+            return
+        h = math.sqrt(max(r * r - d * d / 4, 0.0))
+        mx, my = x0 + dx / 2, y0 + dy / 2
+        # centre on the left of the chord for (G3, r>0) / (G2, r<0)
+        s = (1 if cw else -1) * (1 if r > 0 else -1)
+        cx, cy = mx + s * h * dy / d, my - s * h * dx / d
+    else:
+        emit(p0, p1)
+        return
+    r = math.hypot(x0 - cx, y0 - cy)
+    a0 = math.atan2(y0 - cy, x0 - cx)
+    a1 = math.atan2(y1 - cy, x1 - cx)
+    sweep = a1 - a0
+    if cw:
+        if sweep >= 0:
+            sweep -= 2 * math.pi
+    elif sweep <= 0:
+        sweep += 2 * math.pi
+    if abs(x1 - x0) < 1e-9 and abs(y1 - y0) < 1e-9:      # full circle
+        sweep = -2 * math.pi if cw else 2 * math.pi
+    n = int(min(MAX_ARC_SEGMENTS, max(2, math.ceil(abs(sweep) * r / ARC_CHORD_MM))))
+    prev = p0
+    for k in range(1, n + 1):
+        t = k / n
+        a = a0 + sweep * t
+        pt = (cx + r * math.cos(a), cy + r * math.sin(a), z0 + (z1 - z0) * t)
+        if k == n:
+            pt = (x1, y1, z1)
+        emit(prev, pt)
+        prev = pt
+
+
+def fmt_duration(seconds):
+    s = int(round(seconds))
+    if s < 60:
+        return "%d s" % s
+    h, m = divmod(s // 60, 60)
+    return "%d h %02d min" % (h, m) if h else "%d min" % m

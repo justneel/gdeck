@@ -24,6 +24,29 @@ class Program:
         return not self.errors
 
 
+def _has_m6(text):
+    import re
+    return re.search(r"M0*6(?![\d.])", text) is not None
+
+
+def _fmt(v):
+    s = f"{v:.4f}".rstrip("0").rstrip(".")
+    return s or "0"
+
+
+def tools_used(lines):
+    """T numbers that come with an M6, in order (for the Run screen and file info)."""
+    out = []
+    for text in lines:
+        try:
+            b = parse(text)
+        except GcodeError:
+            continue
+        if "T" in b.words and int(b.words["T"]) not in out:
+            out.append(int(b.words["T"]))
+    return out
+
+
 class GcodeLayer:
     def __init__(self, dialect=None):
         self.dialect = dialect or dialect_mod.load()
@@ -68,6 +91,10 @@ class GcodeLayer:
         if len(block.clean) > self.dialect.max_line:
             raise GcodeError(f"line longer than {self.dialect.max_line} characters")
         state.apply(block)
+        if "M6" in block.codes and "T" in block.words and len(block.words) == 1 and \
+                len(block.codes) == 1:
+            # "T3 M6" on one line breaks RTS-X tool changes (forum); send T, then M6.
+            return [actions.Line("T%d" % int(block.words["T"])), actions.Line("M6")]
         return [actions.Line(block.clean)]
 
     def translate_program(self, lines, state):
@@ -82,6 +109,11 @@ class GcodeLayer:
                 prog.errors.append(e)
                 continue
             if acts:
+                if any(isinstance(a, actions.Line) and _has_m6(a.text) for a in acts) \
+                        and st.feed is not None:
+                    # RTS-X re-sends the last F word after an M6 line (the controller
+                    # forgets it over a tool change).
+                    acts = acts + [actions.Line("F" + _fmt(st.feed))]
                 prog.steps.append((n, acts))
         prog.end_state = st
         return prog

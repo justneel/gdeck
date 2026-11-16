@@ -1,0 +1,372 @@
+"""The Files screen: job files, USB stick and trash. GTK layout; file operations are logic.py.
+
+Owner's request: bigger text and more space between files than RTS-X (one finger covered two rows
+there). Rows here are 104 px tall, 34 px names, with a gap between them. Tap a row to select it:
+the card at the bottom shows its size, lines, run time and tools, and what you can do with it.
+"""
+import os
+import threading
+import time
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import GLib, Gdk, Gtk  # noqa: E402
+
+from redline.gcode.toolpath import build, fmt_duration  # noqa: E402
+
+from .. import widgets as W  # noqa: E402
+from ..topbar import TopBar  # noqa: E402
+from . import logic as F  # noqa: E402
+
+CSS = b"""
+list.files { background-color: #16191d; }
+list.files row { background-color: #1f252b; border: 2px solid #2a3036; border-radius: 8px;
+                 margin: 0 0 10px 0; min-height: 104px; padding: 6px 18px; }
+list.files row:selected { background-color: #1f4b3e; border-color: #6fd58a; }
+.fname { font-size: 34px; }
+.fmeta { font-size: 24px; color: #9aa7b2; }
+.ficon { font-size: 40px; color: #9aa7b2; }
+"""
+
+SOURCES = (("jobs", "Job files"), ("usb", "USB stick"), ("trash", "Trash"))
+MAX_INFO_LINES = 400000          # bigger files: no toolpath scan for the info card
+
+
+def install_css():
+    css = Gtk.CssProvider()
+    css.load_from_data(CSS)
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css,
+                                             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 3)
+
+
+class FilesScreen(Gtk.Box):
+    def __init__(self, store, popups, panel, trash, on_load, tool_text=None):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        install_css()
+        W.style(self, "screen")
+        self.store, self.popups, self.panel, self.trash = store, popups, panel, trash
+        self.on_load = on_load            # on_load(path) -> None or message
+        self.tool_text = tool_text or (lambda: "")
+        self.source = "jobs"
+        self.folder = None
+        self.selected = None              # Entry or trash item dict
+        self._info_for = None
+        self.topbar = TopBar("Files")
+        self.pack_start(self.topbar, False, False, 0)
+        body = W.margins(W.vbox(12))
+        self.pack_start(body, True, True, 0)
+
+        seg = Gtk.Box(spacing=0, homogeneous=True)
+        self.src_btns = {}
+        for key, text in SOURCES:
+            b = W.button(text, lambda k=key: self.set_source(k), "seg")
+            self.src_btns[key] = b
+            seg.pack_start(b, True, True, 0)
+        body.pack_start(seg, False, False, 0)
+
+        nav = Gtk.Box(spacing=12)
+        self.up_btn = W.button("↑ Up", self._up, "seg")
+        nav.pack_start(self.up_btn, False, False, 0)
+        self.where = W.label("", "hint")
+        self.where.set_ellipsize(1)        # start
+        self.where.set_hexpand(True)
+        nav.pack_start(self.where, True, True, 0)
+        self.sort_btn = W.button("", self._toggle_sort, "seg")
+        nav.pack_end(self.sort_btn, False, False, 0)
+        body.pack_start(nav, False, False, 0)
+
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.set_kinetic_scrolling(True)
+        self.list = W.style(Gtk.ListBox(), "files")
+        self.list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.list.connect("row-activated", lambda _l, row: self._pick(row))
+        self.list.set_activate_on_single_click(True)
+        sw.add(self.list)
+        body.pack_start(sw, True, True, 0)
+        self.empty = W.label("", "hint", xalign=0.5, wrap=True)
+        body.pack_start(self.empty, False, False, 0)
+
+        self.card = W.vbox(8)
+        self.card_title = W.label("", "title")
+        self.card_title.set_ellipsize(3)
+        self.card.pack_start(self.card_title, False, False, 0)
+        self.card_info = W.label("", "small", wrap=True)
+        self.card.pack_start(self.card_info, False, False, 0)
+        self.actions = Gtk.Box(spacing=12, homogeneous=True)
+        self.card.pack_start(self.actions, False, False, 0)
+        self.card_box = W.section(self.card)
+        body.pack_start(self.card_box, False, False, 0)
+        body.set_margin_bottom(8)
+        self.set_source("jobs")
+
+    # ------------------------------------------------------------ navigation
+
+    def set_source(self, key):
+        self.source = key
+        for k, b in self.src_btns.items():
+            W.set_class(b, "selected", k == key)
+        if key == "jobs":
+            self.folder = F.job_dir()
+            os.makedirs(self.folder, exist_ok=True)
+        elif key == "usb":
+            dirs = F.usb_dirs()
+            self.folder = dirs[0] if dirs else None
+        else:
+            self.folder = None
+        self.selected = None
+        self.reload()
+
+    def _root(self):
+        if self.source == "jobs":
+            return F.job_dir()
+        dirs = F.usb_dirs()
+        return dirs[0] if dirs else None
+
+    def _up(self):
+        root = self._root()
+        if self.folder and root and os.path.abspath(self.folder) != os.path.abspath(root):
+            self.folder = os.path.dirname(self.folder)
+            self.selected = None
+            self.reload()
+
+    def _toggle_sort(self):
+        self.store.set("files_sort", "date" if self.store.get("files_sort") == "name" else "name")
+        self.reload()
+
+    # ------------------------------------------------------------ list
+
+    def reload(self):
+        for c in self.list.get_children():
+            self.list.remove(c)
+        sort = self.store.get("files_sort")
+        self.sort_btn.set_label("Sort: newest" if sort == "date" else "Sort: A–Z")
+        self.rows = []
+        if self.source == "trash":
+            items = self.trash.items()
+            days = self.store.get("trash_days")
+            self.where.set_text("Deleted files%s" % (" (emptied after %d days)" % days if days else ""))
+            for it in items:
+                when = time.strftime("%d %b %H:%M", time.localtime(it["deleted"]))
+                self._add_row("✕", it["name"], "deleted %s · from %s · %s" % (
+                    when, _short(it["from"]), F.human_size(it.get("size", 0))), it)
+            self.empty.set_text("" if items else "The trash is empty.")
+            self.up_btn.set_sensitive(False)
+            self.sort_btn.set_visible(False)
+        else:
+            self.sort_btn.set_visible(True)
+            if not self.folder:
+                self.where.set_text("")
+                self.empty.set_text("No USB stick found. Plug one in, then tap USB stick again.")
+                self.up_btn.set_sensitive(False)
+            else:
+                root = self._root()
+                rel = os.path.relpath(self.folder, root) if root else self.folder
+                self.where.set_text(("Job files" if self.source == "jobs" else "USB") +
+                                    ("" if rel == "." else " / " + rel.replace(os.sep, " / ")))
+                entries = F.list_dir(self.folder, sort)
+                for e in entries:
+                    if e.is_dir:
+                        self._add_row("▣", e.name, "folder", e)
+                    else:
+                        meta = "%s · %s" % (F.human_size(e.size),
+                                            time.strftime("%d %b %Y %H:%M", time.localtime(e.mtime)))
+                        self._add_row("▤", e.name, meta, e)
+                self.empty.set_text("" if entries else "No G-code files here.")
+                self.up_btn.set_sensitive(bool(root) and os.path.abspath(self.folder) !=
+                                          os.path.abspath(root))
+        self.list.show_all()
+        self._refresh_card()
+
+    def _add_row(self, icon, name, meta, data):
+        row = Gtk.ListBoxRow()
+        box = Gtk.Box(spacing=18)
+        box.pack_start(W.label(icon, "ficon"), False, False, 0)
+        text = W.vbox(2)
+        n = W.label(name, "fname")
+        n.set_ellipsize(2)              # middle: keeps the extension visible
+        text.pack_start(n, False, False, 0)
+        text.pack_start(W.label(meta, "fmeta"), False, False, 0)
+        box.pack_start(text, True, True, 0)
+        row.add(box)
+        row.data = data
+        self.list.add(row)
+        self.rows.append(row)
+
+    def _pick(self, row):
+        d = row.data
+        if isinstance(d, F.Entry) and d.is_dir:
+            self.folder = d.path
+            self.selected = None
+            self.reload()
+            return
+        self.selected = d
+        self._refresh_card()
+
+    # ------------------------------------------------------------ selection card
+
+    def _refresh_card(self):
+        for c in self.actions.get_children():
+            self.actions.remove(c)
+        d = self.selected
+        if self.source == "trash":
+            if d is None:
+                self.card_title.set_text("Trash")
+                self.card_info.set_text("Tap a file to restore it or delete it for good.")
+                if self.trash.items():
+                    self._action("Empty trash", self._empty_trash, "abort")
+            else:
+                self.card_title.set_text(d["name"])
+                self.card_info.set_text("From %s" % d["from"])
+                self._action("Restore", lambda: self._restore(d), "value")
+                self._action("Delete forever", lambda: self._purge(d), "abort")
+        elif d is None:
+            self.card_title.set_text("No file selected")
+            self.card_info.set_text("Tap a file to see its size and run time.")
+        else:
+            self.card_title.set_text(d.name)
+            self.card_info.set_text("%s · reading…" % F.human_size(d.size))
+            self._load_info(d)
+            self._action("Load", lambda: self._load(d), "go")
+            if self.source == "usb":
+                self._action("Copy to job files", lambda: self._copy(d), "value")
+            else:
+                self._action("Delete", lambda: self._delete(d), "abort")
+        self.actions.show_all()
+
+    def _action(self, text, fn, style):
+        b = W.button(text, fn, "big", style)
+        b.set_size_request(-1, 96)
+        self.actions.pack_start(b, True, True, 0)
+
+    def _load_info(self, e):
+        """File size, lines, toolpath size and time, in a thread (big files take a while)."""
+        self._info_for = e.path
+        vel = self.store.get("axis_velocity")
+        imperial = self.panel.units() == "in"
+
+        def work():
+            try:
+                with open(e.path, errors="replace") as f:
+                    lines = f.read().splitlines()
+                parts = ["%s" % F.human_size(e.size), "%d lines" % len(lines)]
+                if len(lines) <= MAX_INFO_LINES:
+                    tp = build(lines, rapid_mm_min=min(vel[0], vel[1]))
+                    if tp.has_cuts:
+                        k, u = (25.4, "in") if imperial else (1.0, "mm")
+                        sx, sy, sz = tp.size()
+                        parts.append("%.*f x %.*f x %.*f %s" % (3 if imperial else 1, sx / k,
+                                     3 if imperial else 1, sy / k, 3 if imperial else 1, sz / k, u))
+                    parts.append("about %s" % fmt_duration(tp.seconds))
+                    if tp.tools:
+                        parts.append("tools " + ", ".join("T%d" % t for t in tp.tools))
+                text = " · ".join(parts)
+            except OSError as err:
+                text = "Can't read: %s" % err
+            GLib.idle_add(self._show_info, e.path, text)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_info(self, path, text):
+        if self._info_for == path and isinstance(self.selected, F.Entry) and \
+                self.selected.path == path:
+            self.card_info.set_text(text)
+        return False
+
+    # ------------------------------------------------------------ actions
+
+    def _load(self, e):
+        msg = self.on_load(e.path)
+        if msg:
+            self.popups.message("Can't load", msg)
+
+    def _copy(self, e):
+        try:
+            dst = F.copy_to_jobs(e.path)
+        except OSError as err:
+            self.popups.message("Copy failed", str(err))
+            return
+        self.popups.message("Copied", "%s is in the job files." % os.path.basename(dst))
+
+    def _delete(self, e):
+        def go():
+            try:
+                self.trash.put(e.path)
+            except OSError as err:
+                self.popups.message("Delete failed", str(err))
+                return
+            self.selected = None
+            self.reload()
+        if self.store.get("delete_prompt"):
+            days = self.store.get("trash_days")
+            self.popups.confirm("Delete", "Move %s to the trash?%s" % (
+                e.name, " It is deleted for good after %d days." % days if days else ""),
+                go, yes="Delete")
+        else:
+            go()
+
+    def _restore(self, item):
+        try:
+            dst = self.trash.restore(item["id"])
+        except (OSError, StopIteration) as err:
+            self.popups.message("Restore failed", str(err))
+            return
+        self.selected = None
+        self.reload()
+        self.popups.message("Restored", "%s is back in %s." % (os.path.basename(dst),
+                                                                _short(os.path.dirname(dst))))
+
+    def _purge(self, item):
+        self.popups.confirm("Delete forever", "Delete %s for good? This can't be undone."
+                            % item["name"], lambda: (self.trash.purge(item["id"]),
+                                                     setattr(self, "selected", None),
+                                                     self.reload()), yes="Delete")
+
+    def _empty_trash(self):
+        n = len(self.trash.items())
+        self.popups.confirm("Empty trash", "Delete all %d file(s) in the trash for good? This "
+                            "can't be undone." % n, lambda: (self.trash.empty(), self.reload()),
+                            yes="Empty")
+
+    # ------------------------------------------------------------ refresh
+
+    def refresh(self):
+        self.topbar.refresh(self.panel.view(), self.tool_text())
+
+
+def _short(path):
+    home = os.path.expanduser("~")
+    return path.replace(home, "~", 1) if path.startswith(home) else path
+
+
+def pick_file(popups, title, on_path, folder=None):
+    """A simple file chooser popup over the job files (macros)."""
+    folder = folder or F.job_dir()
+    v = W.vbox(12)
+    v.pack_start(W.label(title, "title"), False, False, 0)
+    sw = Gtk.ScrolledWindow()
+    sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    sw.set_min_content_height(900)
+    lst = W.style(Gtk.ListBox(), "files")
+    install_css()
+    paths = []
+    for base in (folder, os.path.join(folder, "macros")):
+        for e in F.list_dir(base):
+            if not e.is_dir:
+                paths.append(e.path)
+    for p in paths:
+        row = Gtk.ListBoxRow()
+        row.add(W.label(os.path.relpath(p, folder), "fname"))
+        row.data = p
+        lst.add(row)
+
+    def chosen(_l, row):
+        popups.close()
+        on_path(row.data)
+    lst.connect("row-activated", chosen)
+    sw.add(lst)
+    v.pack_start(sw, True, True, 0)
+    if not paths:
+        v.pack_start(W.label("No G-code files in the job files yet.", "hint"), False, False, 0)
+    v.pack_start(W.button("Cancel", popups.close, "big"), False, False, 0)
+    popups._show(v)

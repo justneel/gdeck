@@ -56,3 +56,10 @@ Target screen: the Redline HMI is 15", portrait 1080×1920 (~140 ppi), so screen
 - A macro row.
 - Not on this screen: probe, spindle, file and preview, Start / Hold / Abort (those live on Run and Probe).
 - No on-screen Abort here: the physical E-stop is the stop (owner's decision).
+
+## Built (2026-11-15)
+
+All six screens exist (`docs/custom-ui.md`). From "What we should do": 1 (state-driven cards: M6,
+manual spindle, job end, errors), 2, 3 (Start / Hold / Abort fixed on Run), 4, 5 (`T M6` split, F
+re-sent after M6), 7 (gamepad, remappable), 8 (web, upload only by the owner's choice), 9. Not yet:
+6's outline/frame, job queue and surfacing/squaring wizards.

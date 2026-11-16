@@ -1,0 +1,241 @@
+"""The Run screen: GTK layout only; behaviour is in logic.py (RunPanel).
+
+Top to bottom: file card (name, size / time / tools, Change file, Delete after run, Start from
+line), the 3D preview, progress, live feed / spindle with overrides, and Start / Hold / Abort in
+a fixed row at the bottom. When the job needs the user (M6, manual spindle, the end, an error) a
+full-screen card covers the screen (ui/prompt.py).
+"""
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk  # noqa: E402
+
+from redline.gcode.toolpath import fmt_duration  # noqa: E402
+
+from .. import widgets as W  # noqa: E402
+from ..prompt import PromptCover  # noqa: E402
+from ..topbar import TopBar  # noqa: E402
+from .preview import Preview  # noqa: E402
+
+MM_PER_IN = 25.4
+
+
+class RunScreen(Gtk.Overlay):
+    def __init__(self, run, panel, popups, on_files=None, tool_text=None):
+        super().__init__()
+        self.run, self.panel, self.popups = run, panel, popups
+        self.on_files = on_files
+        self.tool_text = tool_text or (lambda: "")
+        self._file_key = None
+        root = W.style(W.vbox(12), "screen")
+        self.add(root)
+        self.topbar = TopBar("Run")
+        root.pack_start(self.topbar, False, False, 0)
+        body = W.margins(W.vbox(12))
+        root.pack_start(body, True, True, 0)
+        body.pack_start(self._file_card(), False, False, 0)
+        body.pack_start(self._preview(), True, True, 0)
+        body.pack_start(self._progress(), False, False, 0)
+        body.pack_start(self._live(), False, False, 0)
+        body.pack_start(self._controls(), False, False, 0)
+        self.cover = PromptCover(self._press)
+        self.add_overlay(self.cover)
+        run.on_change = self._file_changed
+
+    # ------------------------------------------------------------ building
+
+    def _file_card(self):
+        v = W.vbox(8)
+        head = Gtk.Box(spacing=12)
+        self.name = W.label("No file loaded", "title")
+        self.name.set_ellipsize(3)            # end
+        self.name.set_hexpand(True)
+        head.pack_start(self.name, True, True, 0)
+        head.pack_end(W.button("Change file", self._files, "seg"), False, False, 0)
+        v.pack_start(head, False, False, 0)
+        self.info = W.label("Load a file from Files (or upload one from a laptop).", "hint",
+                            wrap=True)
+        v.pack_start(self.info, False, False, 0)
+        self.problems = W.label("", "danger", wrap=True)
+        self.problems.set_no_show_all(True)
+        v.pack_start(self.problems, False, False, 0)
+        row = Gtk.Box(spacing=16)
+        self.delete_box = Gtk.CheckButton(label="Delete file after it runs")
+        self.delete_box.set_active(self.run.delete_after_run)
+        self.delete_box.connect("toggled", lambda b: self.run.set_delete_after_run(b.get_active()))
+        row.pack_start(self.delete_box, False, False, 0)
+        self.from_line_btn = W.button("Start from line…", self._start_from, "seg")
+        row.pack_end(self.from_line_btn, False, False, 0)
+        v.pack_start(row, False, False, 0)
+        return W.section(v)
+
+    def _preview(self):
+        ov = Gtk.Overlay()
+        self.view = Preview()
+        ov.add(self.view)
+        bar = Gtk.Box(spacing=8)
+        bar.set_halign(Gtk.Align.END)
+        bar.set_valign(Gtk.Align.START)
+        bar.set_margin_top(10)
+        bar.set_margin_end(10)
+        for name, text in (("top", "Top"), ("front", "Front"), ("iso", "3D"), ("fit", "Fit")):
+            bar.pack_start(W.button(text, lambda n=name: self.view.set_view(n), "seg"), False, False, 0)
+        ov.add_overlay(bar)
+        hint = W.label("Drag to turn · pinch to zoom · two fingers to move · double-tap to fit",
+                       "hint", xalign=0.5)
+        hint.set_valign(Gtk.Align.END)
+        hint.set_margin_bottom(8)
+        ov.add_overlay(hint)
+        return ov
+
+    def _progress(self):
+        v = W.vbox(6)
+        self.bar = Gtk.ProgressBar()
+        v.pack_start(self.bar, False, False, 0)
+        self.prog_text = W.label("", "small")
+        v.pack_start(self.prog_text, False, False, 0)
+        return v
+
+    def _live(self):
+        g = Gtk.Grid(column_spacing=14, row_spacing=14)
+        self.feed_lbl = W.label("", "small")
+        self.spindle_lbl = W.label("", "small")
+        self.feed_ov = W.label("100 %", "title", xalign=0.5)
+        self.spin_ov = W.label("100 %", "title", xalign=0.5)
+        for r, (name, lbl, ov, fn) in enumerate((("Feed", self.feed_lbl, self.feed_ov, self.run.feed),
+                                                  ("Spindle", self.spindle_lbl, self.spin_ov,
+                                                   self.run.spindle))):
+            g.attach(W.label(name, "colhead"), 0, r, 1, 1)
+            lbl.set_hexpand(True)
+            g.attach(lbl, 1, r, 1, 1)
+            g.attach(W.button("−", lambda f=fn: f(-1), "ovr"), 2, r, 1, 1)
+            ov.set_size_request(150, -1)
+            g.attach(ov, 3, r, 1, 1)
+            g.attach(W.button("+", lambda f=fn: f(1), "ovr"), 4, r, 1, 1)
+        g.attach(W.button("Reset", lambda: self.run.feed(0), "cell"), 5, 0, 1, 2)
+        return W.section(g)
+
+    def _controls(self):
+        row = Gtk.Box(spacing=14, homogeneous=True)
+        self.start_btn = W.button("▶  Start", self._start, "go")
+        self.hold_btn = W.button("❚❚  Hold", self.run.hold, "hold")
+        self.abort_btn = W.button("■  Abort", self._abort, "abort")
+        for b in (self.start_btn, self.hold_btn, self.abort_btn):
+            row.pack_start(b, True, True, 0)
+        self.why = W.label("", "hint", xalign=0.5)
+        v = W.vbox(6)
+        v.pack_start(row, False, False, 0)
+        v.pack_start(self.why, False, False, 0)
+        v.set_margin_bottom(8)
+        return v
+
+    # ------------------------------------------------------------ actions
+
+    def _files(self):
+        if self.on_files:
+            self.on_files()
+
+    def _report(self, msg):
+        if msg:
+            self.popups.message("Can't start", msg)
+
+    def _start(self, from_line=1):
+        if self.run.paused():
+            self.run.resume()
+            return
+        ok, why = self.run.can_start()
+        if not ok:
+            self._report(why)
+            return
+        warn = self.run.start_warnings()
+        text = "\n\n".join(warn + ["Start %s%s? Check the bit is clear and the spindle is ready."
+                                   % (self.run.file.name, "" if from_line == 1 else
+                                      " from line %d" % from_line)])
+        self.popups.confirm("Start job", text, lambda: self._report(self.run.start(from_line)),
+                            yes="Start")
+
+    def _start_from(self):
+        if self.run.file is None:
+            return
+        n = len(self.run.file.lines)
+        self.popups.number("Start from line", "Line 1 to %d. Earlier lines are skipped; units, "
+                           "work offset and spindle are NOT replayed, so check them." % n,
+                           lambda v: self._start(max(1, min(int(v), n))), integer=True,
+                           negative=False)
+
+    def _abort(self):
+        if not self.run.running():
+            return
+        self.popups.confirm("Abort", "Stop the job now? It can't be resumed.", self.run.abort,
+                            yes="Abort")
+
+    def _press(self, ident):
+        if ident == "abort":
+            self.popups.confirm("Abort", "Stop the job now?", self.run.abort, yes="Abort")
+            return
+        self.run.press(ident)
+        self.refresh()
+
+    def _file_changed(self):
+        f = self.run.file
+        self.view.set_toolpath(f.toolpath if f else None)
+        self._file_key = None
+
+    # ------------------------------------------------------------ refresh
+
+    def refresh(self):
+        v = self.panel.view()
+        self.topbar.refresh(v, self.tool_text())
+        run, f = self.run, self.run.file
+        key = (f.path if f else None, id(f))
+        if key != self._file_key:
+            self._file_key = key
+            self.name.set_text(f.name if f else "No file loaded")
+            self.info.set_text(" · ".join(run.info()) if f else
+                               "Load a file from Files (or upload one from a laptop).")
+            if f and f.errors:
+                first = "\n".join(str(e) for e in f.errors[:4])
+                more = "" if len(f.errors) <= 4 else "\n… and %d more" % (len(f.errors) - 4)
+                self.problems.set_text("Can't run this file:\n" + first + more)
+                self.problems.show()
+            else:
+                self.problems.hide()
+            if self.view.tp is not (f.toolpath if f else None):
+                self.view.set_toolpath(f.toolpath if f else None)
+        line, total, frac, elapsed, left = run.progress()
+        self.bar.set_fraction(frac)
+        parts = []
+        if total:
+            parts.append("Line %d / %d" % (line, total))
+            parts.append("%d %%" % round(frac * 100))
+        if elapsed:
+            parts.append("%s elapsed" % fmt_duration(elapsed))
+        if left is not None:
+            parts.append("about %s left" % fmt_duration(left))
+        if run.paused():
+            parts.append("HOLD")
+        self.prog_text.set_text(" · ".join(parts) or " ")
+        m = run.machine
+        tool_pos = None
+        if m is not None and m.work_offset is not None and f is not None:
+            tool_pos = tuple(m.status["mpos"][i] - m.work_offset[i] for i in range(3))
+        self.view.set_progress(line if (run.running() or run.last_result) else 0, tool_pos)
+        imperial = v.units == "in"
+        if m is not None:
+            k, u = (MM_PER_IN, "in/min") if imperial else (1.0, "mm/min")
+            self.feed_lbl.set_text("%.0f / %.0f %s" % (m.status.get("feed", 0) / k,
+                                                       m.status.get("target_feed", 0) / k, u))
+            rpm = m.spindle.get("rpm") or 0
+            self.spindle_lbl.set_text(("%d rpm" % rpm) if m.status.get("spindle_on") or rpm else "off")
+            self.feed_ov.set_text("%d %%" % m.overrides[0])
+            self.spin_ov.set_text("%d %%" % m.overrides[1])
+        running, paused = run.running(), run.paused()
+        ok, why = run.can_start()
+        self.start_btn.set_label("▶  Resume" if paused else "▶  Start")
+        self.start_btn.set_sensitive(paused or ok)
+        self.hold_btn.set_sensitive(running and not paused)
+        self.abort_btn.set_sensitive(running)
+        self.from_line_btn.set_sensitive(ok)
+        self.delete_box.set_sensitive(not running)
+        self.why.set_text("" if ok or running else why)
+        self.cover.show_prompt(run.current_prompt())

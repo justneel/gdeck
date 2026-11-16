@@ -1,8 +1,19 @@
 """A fake controller for tests and for running the UI on a desktop. Speaks the wire protocol
-(redline.protocol) well enough to exercise the Machine executor; it does not move anything or
-interpret G-code beyond recording it.
+(redline.protocol) well enough to exercise the Machine executor and the Pi-side routines; it
+does not interpret G-code beyond the bits below.
+
+What it models (all instant or per status poll, none of it is the real firmware's behaviour):
+  - streaming (0x41 ACK/NACK, Cycle Start, STARVED), MDI absolute G0 moves, feed hold / resume,
+    CURRENT_LINE from the N number of the executing line, T words (TOOL_SELECT), M6 (stops with
+    TOOLCHANGE_REQUEST until system mode is left), M2/M30 (PROGRAM_END);
+  - system mode (0x0A / 0x0B), 0x25 / 0x20 moves with STEPPERS_STARTED / STOPPED;
+  - homing: after 0x10 the next move toward the switch "hits" it (homed, home switch on);
+  - probe / tool setter: when armed (0x60 / 0x61), a move along one axis stops at the contact
+    from `contacts` (machine coordinate per axis and direction), or `probe_travel` mm in;
+  - outputs (0x30 / 0xBA), overrides, spindle state.
 """
 import json
+import re
 import struct
 
 from . import protocol as P
@@ -27,6 +38,8 @@ _PER_AXIS = {S.Num.AXIS_REVERSED: "inverted", S.Num.MAX_VELOCITY: "max_v", S.Num
              S.Num.HOME_POSITION: "home_pos"}
 _SINGLE = {S.Num.SPINDLE_MODE: "spindle_mode", S.Num.SPINDLE_DELAY: "spindle_delay",
            S.Num.PWM_FREQUENCY: "pwm_freq", S.Num.PWM_MAX: "pwm_max"}
+# Home switch bits per axis (RTS-X: 0 X, 1 Y1, 2 Y2, 3 Z, 4 A).
+_SWITCH_BITS = {0: (0,), 1: (1, 2), 2: (3,), 3: (4,)}
 
 
 class FakeController:
@@ -36,9 +49,10 @@ class FakeController:
         self.rx = []                 # (opcode, payload) in arrival order
         self.out = bytearray()
         self.state = P.MachState.IDLE
+        self.sysmode = P.SysMode.IDLE
         self.mpos = [0.0, 0.0, 0.0, 0.0]
         self.buffer = []             # program lines accepted, not yet "executed"
-        self.executed = []
+        self.executed = []           # executed program / MDI lines, without the N number
         self.mdi_busy = 0
         self.nack_every, self._n = nack_every, 0
         self.lines_per_poll = lines_per_poll
@@ -49,6 +63,19 @@ class FakeController:
         self.jog_speed = 0.0         # 0x24, mm/min
         self.jog_vel = [0.0] * 4     # 0x21 fractions
         self.units = 0               # UNITS_LITE byte (0 = mm)
+        self.outputs = [False] * 4
+        self.inputs = 0
+        self.overrides = [100, 100]
+        self.current_line = 0
+        self.spindle_connected = True
+        self.spindle_rpm = 0
+        self.tool_offset = 0.0
+        self.homing_axis = None
+        self.switches = [False] * 5
+        self.armed = None            # None | 'probe' | 'toolset'
+        self.contacts = {}           # (axis index, direction) -> machine coordinate of contact
+        self.probe_travel = 10.0     # contact this far into an armed move when no contact is set
+        self.waiting_toolchange = False
         self._acc = bytearray()
 
     # link interface
@@ -76,6 +103,9 @@ class FakeController:
     def _reply(self, kind, data=b""):
         self.out += bytes([P.START, len(data) + 4, kind]) + data + bytes([P.END])
 
+    def _status(self, code):
+        self._reply(P.Reply.STATUS_CODE, bytes([code]))
+
     def _handle(self, op, payload):
         self.rx.append((op, payload))
         if op == 0x01:
@@ -98,54 +128,154 @@ class FakeController:
         elif op == 0x41:
             self._n += 1
             if self.nack_every and self._n % self.nack_every == 0:
-                self._reply(P.Reply.STATUS_CODE, bytes([P.Status.PLANNER_NACK]))
+                self._status(P.Status.PLANNER_NACK)
             else:
                 self.buffer.append(payload.decode())
-                self._reply(P.Reply.STATUS_CODE, bytes([P.Status.PLANNER_ACK]))
+                self._status(P.Status.PLANNER_ACK)
         elif op == 0x06:
-            if self.buffer:
+            if self.state == P.MachState.HOLD:
                 self.state = P.MachState.CYCLE
+            elif self.buffer and not self.waiting_toolchange:
+                self.state = P.MachState.CYCLE
+        elif op == 0x04:
+            if self.state in (P.MachState.CYCLE, P.MachState.STARVED):
+                self.state = P.MachState.HOLD
+        elif op == 0x0A:
+            self.state = P.MachState.SYSTEM_CTRL
+            self.sysmode = P.SysMode(payload[0] + 1) if payload[0] + 1 in P.SysMode._value2member_map_ \
+                else P.SysMode.UNDEFINED
+        elif op == 0x0B:
+            self.sysmode = P.SysMode.IDLE
+            self.armed = None
+            if self.waiting_toolchange:
+                self.waiting_toolchange = False
+                self.state = P.MachState.CYCLE if self.buffer else P.MachState.STARVED
+            else:
+                self.state = P.MachState.IDLE
         elif op == 0x10:
-            self.homed[payload[0]] = True          # homes instantly, to machine 0
-            self.mpos[payload[0]] = 0.0
+            self.homing_axis = payload[0]
         elif op == 0x13:
             axis, = payload[:1]
             self.offset[axis] = self.mpos[axis] - struct.unpack("<f", payload[1:5])[0]
+        elif op == 0x14:
+            self.overrides[0] = min(200, self.overrides[0] + 10)
+        elif op == 0x15:
+            self.overrides[0] = max(10, self.overrides[0] - 10)
+        elif op == 0x16:
+            self.overrides = [100, 100]
+        elif op == 0x1A:
+            self.overrides[1] = min(200, self.overrides[1] + 10)
+        elif op == 0x1B:
+            self.overrides[1] = max(10, self.overrides[1] - 10)
         elif op == 0x18:
             index, axis = payload[0], payload[1]
             if index == 0:
                 self.offset[axis] = struct.unpack("<f", payload[2:6])[0]
         elif op == 0x20:
             d = struct.unpack("<5f", payload)
-            for i in range(4):
-                self.mpos[i] += d[i]
+            self._move([self.mpos[i] + d[i] for i in range(4)])
+        elif op == 0x25:
+            t = struct.unpack("<5f", payload)
+            self._move(list(t[:4]))
         elif op == 0x21:
             self.jog_vel = list(struct.unpack("<4f", payload))
         elif op == 0x24:
             self.jog_speed = struct.unpack("<f", payload)[0]
+        elif op == 0x30:
+            self.outputs[payload[0]] = bool(payload[1])
+        elif op == 0x52:
+            self.tool_offset = struct.unpack("<f", payload)[0]
+        elif op == 0x60:
+            self.armed = "probe"
+        elif op == 0x61:
+            self.armed = "toolset"
+        elif op in (0x71, 0x72):
+            self.spindle_rpm = 18000
+        elif op == 0x73:
+            self.spindle_rpm = 0
+        elif op == 0x70:
+            if self.state in (P.MachState.SPINDLE_USER_ON, P.MachState.SPINDLE_USER_OFF):
+                self.state = P.MachState.CYCLE
+        elif op == 0xB1:
+            self._reply(P.Reply.OVERRIDES_LITE, bytes(self.overrides))
         elif op == 0xB2:
             self._reply(P.Reply.WCS_OFFSETS_LITE, struct.pack("<4f", *self.offset))
+        elif op == 0xB4:
+            self._reply(P.Reply.PROBE_LITE, b"\x00")
+        elif op == 0xB8:
+            self._reply(P.Reply.INPUTS_LITE, bytes([self.inputs]))
+        elif op == 0xBA:
+            self._reply(P.Reply.OUTPUTS_LITE, bytes([sum(1 << i for i, o in enumerate(self.outputs) if o)]))
         elif op == 0xBC:
             self._reply(P.Reply.HOMED_LITE, bytes(int(h) for h in self.homed))
         elif op == 0xBB:
             self._reply(P.Reply.UNITS_LITE, bytes([self.units]))
+        elif op == 0xBF:
+            self._reply(P.Reply.HOME_SWITCHES, bytes([sum(1 << i for i, s in enumerate(self.switches) if s)]))
+        elif op == 0xD1:
+            self._reply(P.Reply.TOOL_OFFSET, struct.pack("<f", self.tool_offset))
+        elif op == 0xD2:
+            self._reply(P.Reply.SPINDLE_STATE, bytes([int(self.spindle_connected)]))
+        elif op == 0xD7:
+            self._reply(P.Reply.CURRENT_LINE, struct.pack("<i", self.current_line))
+        elif op == 0xD8:
+            self._reply(P.Reply.MPOS_LITE, struct.pack("<4f", *self.mpos))
         elif op == 0x40:
-            self._fake_move(payload.decode())
-            self.executed.append(payload.decode())
+            text = payload.decode()
+            self._fake_move(text)
+            self.executed.append(text)
             self.mdi_busy = 2
             self.state = P.MachState.MDI_EXECUTING
         elif op == 0x03:
             self.buffer.clear()
+            self.waiting_toolchange = False
+            self.armed = None
+            self.sysmode = P.SysMode.IDLE
             self.state = P.MachState.IDLE
         elif op == 0xB0:
             self._tick()
-            data = bytes([self.state, P.SysMode.IDLE]) + struct.pack("<4f", *self.mpos) \
-                + struct.pack("<2f", 0, 0) + b"\x00"
+            data = bytes([self.state, self.sysmode]) + struct.pack("<4f", *self.mpos) \
+                + struct.pack("<2f", 0, 0) + bytes([1 if self.spindle_rpm else 0])
             self._reply(P.Reply.STATUS_LITE, data)
+
+    # ------------------------------------------------------------ motion
+
+    def _move(self, target):
+        """A point-to-point move (0x20 / 0x25). Homing and armed probes stop early."""
+        start = list(self.mpos)
+        moving = [i for i in range(4) if abs(target[i] - start[i]) > 1e-9]
+        if self.sysmode != P.SysMode.IDLE or self.state == P.MachState.SYSTEM_CTRL:
+            self._status(P.Status.STEPPERS_STARTED)
+        stop = list(target)
+        hit = None
+        if self.homing_axis is not None and self.homing_axis in moving:
+            hit = ax = self.homing_axis
+            stop[ax] = float(self.settings["home_pos"][ax])
+            self.homed[ax] = True
+            self.homing_axis = None
+        elif self.armed and len(moving) == 1:
+            ax = moving[0]
+            d = 1 if target[ax] > start[ax] else -1
+            contact = self.contacts.get((ax, d), start[ax] + d * self.probe_travel)
+            kind, self.armed = self.armed, None
+            if (contact - start[ax]) * d >= 0 and (target[ax] - contact) * d >= 0:
+                stop[ax] = contact
+                if kind == "probe":
+                    self._status(P.Status.PROBE_SUCCESS)
+                else:
+                    self._reply(P.Reply.TOOLSET_RESULT, struct.pack("<f", contact))
+                    self._status(P.Status.TOOLSET_SUCCESS)
+            else:
+                self._status(P.Status.PROBE_FAIL if kind == "probe" else P.Status.TOOLSET_FAIL)
+        for i in moving:
+            for b in _SWITCH_BITS[i]:
+                self.switches[b] = i == hit
+        self.mpos = stop
+        if self.sysmode != P.SysMode.IDLE or self.state == P.MachState.SYSTEM_CTRL:
+            self._status(P.Status.STEPPERS_STOPPED)
 
     def _fake_move(self, line):
         """MDI: only absolute G0 moves are acted on (G53 = machine coordinates), enough for the UI."""
-        import re
         text = line.lstrip(">").upper()
         if not re.search(r"G0(?!\d)", text):
             return
@@ -154,6 +284,25 @@ class FakeController:
             i = "XYZA".index(letter)
             self.mpos[i] = float(value) + (0.0 if machine else self.offset[i])
 
+    def _execute(self, raw):
+        m = re.match(r"N(\d+)", raw)
+        text = raw[m.end():] if m else raw
+        if m:
+            self.current_line = int(m.group(1))
+        self.executed.append(text)
+        t = re.search(r"T(\d+)", text)
+        if t:
+            self._reply(P.Reply.TOOL_SELECT, struct.pack("<i", int(t.group(1))))
+        if re.search(r"M0?6(?!\d)", text):
+            self.waiting_toolchange = True
+            self.state = P.MachState.TOOLCHANGE_START
+            self._status(P.Status.TOOLCHANGE_REQUEST)
+            return False
+        if re.search(r"M(0?2|30)(?!\d)", text):
+            self._status(P.Status.PROGRAM_END)
+            self.program_ended = True
+        return True
+
     def _tick(self):
         """One status poll = some time passes (0.1 s)."""
         if any(self.jog_vel):
@@ -161,9 +310,12 @@ class FakeController:
                 self.mpos[i] += self.jog_vel[i] * self.jog_speed / 600.0
         if self.state == P.MachState.CYCLE:
             for _ in range(min(self.lines_per_poll, len(self.buffer))):
-                self.executed.append(self.buffer.pop(0))
+                if not self._execute(self.buffer.pop(0)):
+                    return
             if not self.buffer:
-                self.state = P.MachState.STARVED
+                self.state = P.MachState.IDLE if getattr(self, "program_ended", False) \
+                    else P.MachState.STARVED
+                self.program_ended = False
         elif self.state == P.MachState.MDI_EXECUTING:
             self.mdi_busy -= 1
             if self.mdi_busy <= 0:

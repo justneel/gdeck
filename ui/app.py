@@ -4,9 +4,13 @@
     python3 -m ui.app            on the Pi (finds the controller on /dev/ttyACM*)
     python3 -m ui.app --fake     desktop: redline.fake.FakeController instead of a serial port
 
-So far: the Machine screen (home: readiness, positions, jog; ui/machine/) and the Settings screen.
-Exit (Machine screen top bar) offers Back to selector (exit code 0) and Reboot.
+Screens (bottom tabs): Machine (home), Run, Probe, Files, Tools, Setup. A web upload page runs on
+port 80 (ui/web/). Exit (Machine screen top bar) offers Back to selector (exit code 0) and Reboot.
+
+The machine state drives the screen: when a running job needs the user (M6 tool change, manual
+spindle, an error) the UI switches to Run, where a full-screen card says what to do.
 """
+import os
 import argparse
 import subprocess
 import sys
@@ -20,23 +24,29 @@ from redline import link as L  # noqa: E402
 from redline.machine import Machine  # noqa: E402
 
 from . import widgets as W  # noqa: E402
+from .files import logic as F  # noqa: E402
+from .files.screen import FilesScreen, pick_file  # noqa: E402
+from .gamepad import Gamepad  # noqa: E402
 from .machine.logic import MachinePanel  # noqa: E402
 from .machine.screen import MachineScreen  # noqa: E402
-from .navbar import NavBar, blank_page  # noqa: E402
+from .macros import Macros  # noqa: E402
+from .navbar import NavBar  # noqa: E402
+from .probe.logic import ProbePanel  # noqa: E402
+from .probe.screen import ProbeScreen  # noqa: E402
+from .run.logic import RunPanel  # noqa: E402
+from .run.screen import RunScreen  # noqa: E402
 from .settings.editor import Editor  # noqa: E402
+from .settings.network import Network  # noqa: E402
 from .settings.screen import SettingsScreen  # noqa: E402
 from .settings.store import Store  # noqa: E402
+from .tools.logic import ToolsPanel, startup_outputs  # noqa: E402
+from .tools.screen import ToolsScreen  # noqa: E402
+from .web.server import Bridge, UploadServer  # noqa: E402
 
 POLL_MS = 10
-BLANK_PAGES = [  # screens not built yet: (page, title, what it will hold)
-    ("run", "Run", "Not built yet. Will hold the job: preview, progress, Start / Hold / Abort, "
-                   "overrides and the tool-change steps."),
-    ("probe", "Probe", "Not built yet. Will hold Z plate, corner, center and tool setter probing."),
-    ("files", "Files", "Not built yet. Will hold the job files on the touchscreen and USB stick."),
-    ("tools", "Tools", "Not built yet. Will hold the tool list and tool lengths."),
-]
 REFRESH_MS = 100
 RECONNECT_MS = 2000
+TRASH_CHECK_MS = 3600 * 1000
 
 
 class Connection:
@@ -96,12 +106,15 @@ class Connection:
 
 
 class App:
-    def __init__(self, fake=False, store_dir=None, window=None, rtsx_conf=None):
+    def __init__(self, fake=False, store_dir=None, window=None, rtsx_conf=None, web=True):
         W.install_css()
         self.store = Store(store_dir, rtsx_conf=rtsx_conf)
         self.editor = Editor(self.store, None, units=self._units)
         self.conn = Connection(self._connection_changed, self._machine_event, fake=fake)
         self.exit_code = 0
+        self._outputs_done_for = None
+        os.makedirs(F.job_dir(), exist_ok=True)
+        self.trash = F.Trash()
 
         self.win = window or Gtk.Window(title="rcnc")
         self.win.set_decorated(False)
@@ -115,18 +128,42 @@ class App:
         overlay.add(root)
         self.stack = Gtk.Stack()
         root.pack_start(self.stack, True, True, 0)
-        self.panel = MachinePanel(lambda: self.conn.machine, self.store)
-        self.machine_screen = MachineScreen(self.panel, self.popups, on_system=self._system,
-                                            on_setup=lambda: self.show("settings"))
-        self.stack.add_named(self.machine_screen, "machine")
-        self.settings = SettingsScreen(self.editor, self.popups)
-        self.stack.add_named(self.settings, "settings")
+        machine = lambda: self.conn.machine          # noqa: E731
+        self.panel = MachinePanel(machine, self.store)
+        self.run = RunPanel(machine, self.store, self.trash, panel=self.panel)
+        self.tools = ToolsPanel(machine, self.store)
+        self.probe = ProbePanel(machine, self.store, self.tools)
+        self.macros = Macros(self.store, machine, F.job_dir())
 
-        for name, title, what in BLANK_PAGES:
-            self.stack.add_named(blank_page(title, what), name)
+        tool_text = self._tool_text
+        self.machine_screen = MachineScreen(
+            self.panel, self.popups, on_system=self._system, on_setup=lambda: self.show("settings"),
+            macros=self.macros, tool_text=tool_text,
+            pick_file=lambda title, fn: pick_file(self.popups, title, fn))
+        self.run_screen = RunScreen(self.run, self.panel, self.popups,
+                                    on_files=lambda: self.show("files"), tool_text=tool_text)
+        self.probe_screen = ProbeScreen(self.probe, self.panel, self.popups, tool_text=tool_text)
+        self.files_screen = FilesScreen(self.store, self.popups, self.panel, self.trash,
+                                        on_load=self._load_file, tool_text=tool_text)
+        self.tools_screen = ToolsScreen(self.tools, self.panel, self.popups, tool_text=tool_text)
+        self.gamepad = Gamepad(self.panel, self.store)
+        self._pad_watch = None
+        self.network = Network()
+        self.network.web_port = None
+        self.settings = SettingsScreen(self.editor, self.popups, network=self.network,
+                                       gamepad=self.gamepad)
+        self.screens = {"machine": self.machine_screen, "run": self.run_screen,
+                        "probe": self.probe_screen, "files": self.files_screen,
+                        "tools": self.tools_screen, "settings": self.settings}
+        for name, scr in self.screens.items():
+            self.stack.add_named(scr, name)
 
         self.nav = NavBar(self.show)
         root.pack_start(self.nav, False, False, 0)
+        self.web = None
+        if web:
+            self.web = UploadServer(Bridge(F.job_dir, self._web_status, self.run.upload,
+                                           in_main=GLib.idle_add))
 
     # ------------------------------------------------------------ pages
 
@@ -145,12 +182,31 @@ class App:
         self.popups._show(v)
 
     def show(self, name):
+        if self.stack.get_visible_child_name() in ("machine", "probe") and name != \
+                self.stack.get_visible_child_name():
+            self.panel.stop()            # never leave a jog running behind another screen
         self.stack.set_visible_child_name(name)
         self.nav.select(name)
         if name == "settings":
             self.settings.refresh()
-        if name != "machine":
-            self.panel.stop()
+        elif name == "files":
+            self.files_screen.reload()
+        self._refresh()
+
+    def _load_file(self, path):
+        msg = self.run.load(path)
+        if msg is None:
+            self.show("run")
+        return msg
+
+    def _tool_text(self):
+        n = self.store.get("current_tool")
+        return "T%d" % n if n else "no tool"
+
+    def _web_status(self):
+        v = self.panel.view()
+        return {"state": v.state, "file": self.run.file.name if self.run.file else None,
+                "running": self.run.running()}
 
     # ------------------------------------------------------------ machine
 
@@ -163,17 +219,36 @@ class App:
     def _connection_changed(self):
         m = self.conn.machine
         self.editor.machine = m
+        if m is None:
+            self._outputs_done_for = None
         self.settings.refresh()
         self.machine_screen.refresh()
 
     def _machine_event(self, kind, **info):
+        in_job = self.run.running()
         self.panel.on_event(kind, **info)
-        if kind == "error":
-            self.popups.message("Controller error", info.get("text", "error"))
+        self.run.on_event(kind, **info)
+        self.tools.on_event(kind, **info)
+        self.probe.on_event(kind, **info)
+        m = self.conn.machine
+        if kind == "error" and not in_job:          # in a job the Run card shows it
+            line = info.get("line")
+            self.popups.message("Controller error", info.get("text", "error") +
+                                (" (line %s)" % line if line else ""))
+        if kind == "routine_done" and not info.get("ok") and info.get("name") == "homing":
+            self.popups.message("Homing failed", info.get("message", ""))
         if kind == "setting":
             self.editor.from_controller(info["key"], info["value"])
         elif kind == "ident":
             self._connection_changed()
+        elif kind == "state" and m is not None and self._outputs_done_for is not m:
+            # First status from this controller: switch on the "on at start-up" outputs once.
+            self._outputs_done_for = m
+            startup_outputs(m, self.store)
+        if kind in ("toolchange_request", "state", "done", "error") and \
+                self.run.current_prompt() is not None and \
+                self.stack.get_visible_child_name() != "run":
+            self.show("run")             # the job needs the user: show its card
 
     def _reboot(self):
         self.popups.confirm("Reboot", "Reboot the touchscreen now?",
@@ -186,17 +261,58 @@ class App:
         self.show("machine")
         self.conn.start()
         GLib.timeout_add(REFRESH_MS, self._refresh)
+        self._empty_trash()
+        GLib.timeout_add(TRASH_CHECK_MS, self._empty_trash)
+        self._check_gamepad()
+        GLib.timeout_add(2000, self._check_gamepad)
+        if self.web is not None:
+            if self.web.start():
+                self.network.web_port = self.web.public_port
+            if self.web.error:
+                print("web upload page: %s" % self.web.error, file=sys.stderr)
         if self.store.problems:
             self.popups.message("Settings", "Some settings couldn't be read and use defaults:\n"
                                 + "\n".join(self.store.problems[:6]))
 
+    def _check_gamepad(self):
+        """Hot-plug: open a gamepad when one appears; reads go through a GLib fd watch."""
+        gp = self.gamepad
+        if gp.fd is None and gp.open():
+            self._pad_watch = GLib.io_add_watch(gp.fd, GLib.PRIORITY_DEFAULT,
+                                                GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR,
+                                                self._pad_input)
+        return True
+
+    def _pad_input(self, *_a):
+        ok = self.gamepad.read()
+        if not ok:
+            self._pad_watch = None
+        return ok
+
+    def _empty_trash(self):
+        try:
+            self.trash.auto_empty(self.store.get("trash_days"))
+        except OSError:
+            pass
+        return True
+
     def _refresh(self):
-        if self.stack.get_visible_child_name() == "machine":
-            self.machine_screen.refresh()
+        name = self.stack.get_visible_child_name()
+        scr = self.screens.get(name)
+        if scr is not None and name != "settings":
+            scr.refresh()
+        elif name == "settings":
+            self.settings._pad_refresh()
+        # a job card can be needed while another screen is shown
+        if name != "run" and self.run.current_prompt() is not None and \
+                self.run.current_prompt().kind == "toolchange":
+            self.show("run")
         return True
 
     def quit(self, code):
         self.exit_code = code
+        if self.web is not None:
+            self.web.stop()
         Gtk.main_quit()
 
 
@@ -204,8 +320,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--fake", action="store_true", help="use the fake controller (desktop)")
     ap.add_argument("--settings-dir", help="instead of ~/.config/rcnc")
+    ap.add_argument("--no-web", action="store_true", help="don't start the upload page")
     a = ap.parse_args(argv)
-    app = App(fake=a.fake, store_dir=a.settings_dir)
+    app = App(fake=a.fake, store_dir=a.settings_dir, web=not a.no_web)
     app.start()
     Gtk.main()
     return app.exit_code

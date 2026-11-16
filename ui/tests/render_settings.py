@@ -11,6 +11,10 @@ import os
 import struct
 import sys
 import tempfile
+_TMP = tempfile.mkdtemp(prefix="rcnc-render-")
+os.environ.setdefault("RCNC_JOB_DIR", os.path.join(_TMP, "gcode"))
+os.environ.setdefault("RCNC_TRASH_DIR", os.path.join(_TMP, "trash"))
+os.environ.setdefault("RCNC_USB_DIRS", "")
 import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -67,7 +71,7 @@ def main():
     win = Gtk.OffscreenWindow()
     win.set_size_request(1080, 1920)
     app = App(fake=True, store_dir=tempfile.mkdtemp(), window=win,
-              rtsx_conf=CONF if os.path.exists(CONF) else "/nonexistent")
+              rtsx_conf=CONF if os.path.exists(CONF) else "/nonexistent", web=False)
     app.start()
     pump()
     fake = app.conn.link
@@ -138,10 +142,10 @@ def main():
     checks.append(("label renamed", app.store.get("output_labels")[2] == "OUTVac"))
 
     # --- Defaults: confirm popup, then load
-    tabs.set_current_page(5)
+    tabs.set_current_page(7)
     pump()
     if os.path.isdir(RTS1):
-        button_labelled(tabs.get_nth_page(5), 'Journeyman 48"x32"').clicked()
+        button_labelled(tabs.get_nth_page(7), 'Journeyman 48"x32"').clicked()
         snap(win, "93_preset_confirm")
         button_labelled(app.popups.current, "Load").clicked()
         pump()

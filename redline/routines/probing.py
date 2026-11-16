@@ -1,0 +1,310 @@
+"""Probing: Z only, or X/Y/Z from any corner, with the probe block or directly on a conductive
+workpiece.
+
+Z: coarse search down at probe_coarse to the Z travel limit, back up 2 mm, fine search 2.5 mm at
+probe_fine, then 0x13 sets Z to the block thickness (workpiece: 0).
+X / Y (XYZ only): up 5, out 20 mm + tool radius, down `lower`, coarse search toward the block /
+workpiece face (to the travel limit), back 2, fine 2.5, 0x13 sets the axis so X0 / Y0 is the
+chosen corner of the workpiece; then the same for Y, and back to the start height.
+plan() holds the geometry.
+
+No rotary (A-axis) probing.
+CHANGES MOTION AND OFFSETS: air-cut test with the spindle unplugged before real use.
+"""
+from . import Routine
+from .. import protocol as P
+
+# Corner -> (ix, iy, name): direction from that corner into the workpiece (+X right, +Y back).
+CORNERS = {
+    "BL": (+1, -1, "Back left"),
+    "BR": (-1, -1, "Back right"),
+    "FL": (+1, +1, "Front left"),
+    "FR": (-1, +1, "Front right"),
+}
+DEFAULT_TOOL_DIAMETER = 6.35     # RTS-X: Probe Z with tool diameter 0 sends 1/4"
+
+
+def plan(source, corner, probe_dims):
+    """Geometry for one run.
+    dx, dy: direction of the X / Y probing moves; x_dim / y_dim: from the workpiece edge to the
+    touched face; z_set: Z at the touched top; lower: depth below the top for the X / Y touches."""
+    ix, iy, _ = CORNERS[corner]
+    if source == "workpiece":
+        return dict(dx=ix, dy=iy, x_dim=0.0, y_dim=0.0, z_set=0.0, lower=8)
+    swap = corner in ("FR", "BL")
+    x_dim, y_dim = (probe_dims[1], probe_dims[0]) if swap else (probe_dims[0], probe_dims[1])
+    return dict(dx=-ix, dy=-iy, x_dim=float(x_dim), y_dim=float(y_dim),
+                z_set=float(probe_dims[2]), lower=10)
+
+
+class Probing(Routine):
+    NAME = "probing"
+    SYSTEM_MODE = P.SystemMode.PROBING
+
+    def __init__(self, settings, mode="Z", source="block", corner="FL", tool_diameter=0.0):
+        super().__init__(settings)
+        self.mode = mode                      # 'Z' | 'XYZ'
+        self.source, self.corner = source, corner
+        self.tool_diameter = float(tool_diameter or 0.0)
+        self.p = plan(source, corner, settings.get("probe_dimensions"))
+        self.probe_result = None
+        self.start_height = None
+        self.results = {}                     # axis -> value set with 0x13
+
+    def on_event(self, kind, **info):
+        if kind == "probe":
+            self.probe_result = info["ok"]
+
+    def attach(self, machine):
+        super().attach(machine)
+        if machine.status["state"] not in (P.MachState.IDLE, P.MachState.SPINDLE_ERROR, None):
+            self.fail("Machine not ready")
+            return
+        self.state = "START_COARSE_Z"
+        self.status = "Probe search on Z axis"
+        self.stale_pos()
+        self.set_timeout(2, "Failed to read machine position")
+
+    # ------------------------------------------------------------ helpers
+
+    def td(self):
+        return self.tool_diameter
+
+    def limit(self, axis, d):
+        return self.cfg("axis_max_travel" if d > 0 else "axis_min_travel")[axis]
+
+    def arm(self):
+        self.probe_result = None
+        self.enter_mode()
+        self.m.send(P.probe_start())
+
+    def set_axis(self, axis, value):
+        value = round(float(value), 3)
+        self.m.send(P.set_axis_position(axis, value))
+        self.m.send(P.request_wcs_offsets())
+        self.results["XYZ"[axis]] = value
+
+    @staticmethod
+    def fine_timeout(start, search, fine):
+        # never
+        # less than the real 2.5 mm travel time + 2 s.
+        return max(abs((start + search) / (fine / 60.0)), abs(search / (fine / 60.0))) + 2
+
+    # ------------------------------------------------------------ state machine
+
+    def service(self):
+        st, mp = self.state, self.mpos
+        p = self.p
+        dx, dy, lower = p["dx"], p["dy"], p["lower"]
+        coarse, fine = abs(self.cfg("probe_coarse")) or 1.0, abs(self.cfg("probe_fine")) or 1.0
+
+        # ---------------------------------------------------------------- Z
+        if st == "START_COARSE_Z":
+            if not self.in_system_mode():
+                self.enter_mode()
+                return
+            if self.need_pos():
+                return
+            self.start_height = mp[2]
+            target = self.cfg("axis_max_travel")[2]
+            dia = self.td() if self.td() or self.mode != "Z" else DEFAULT_TOOL_DIAMETER
+            self.m.send(P.set_tool_diameter(dia))
+            self.arm()
+            self.move_to(mp[0], mp[1], target, mp[3], coarse)
+            self.set_timeout(abs((target - mp[2]) / (coarse / 60.0)) + 2, "Failed to detect probe block")
+            self.state = "WAIT_COARSE_Z"
+        elif st == "WAIT_COARSE_Z":
+            if self.probe_result is None:
+                return
+            if not self.probe_result:
+                self.fail("Failed to detect probe block")
+                return
+            self.status = "Probe block detected"
+            self.stale_pos()
+            self.state = "RAISE_FINE_Z"
+        elif st == "RAISE_FINE_Z":
+            if self.need_pos():
+                return
+            self.move_to(mp[0], mp[1], mp[2] + 2, mp[3])
+            self.stale_pos()
+            self.state = "WAIT_RAISE_FINE_Z"
+            self.set_timeout(5, "Failed to back off Z probe")
+        elif st == "WAIT_RAISE_FINE_Z":
+            if self.steppers_running or self.need_pos():
+                return
+            self.arm()
+            self.move_by(0, 0, -2.5, 0, fine)
+            self.set_timeout(self.fine_timeout(mp[2], -2.5, fine), "Failed to detect probe block")
+            self.state = "WAIT_FINE_Z"
+        elif st == "WAIT_FINE_Z":
+            if self.probe_result is None:
+                return
+            if not self.probe_result:
+                self.fail("Failed to detect probe block")
+                return
+            self.stale_pos()
+            self.state = "SET_POS_Z"
+            self.set_timeout(2, "Failed to set Z position")
+        elif st == "SET_POS_Z":
+            if self.need_pos():
+                return
+            self.set_axis(2, p["z_set"])
+            if self.mode == "Z":
+                self.state = "START_COMPLETE"
+            else:
+                self.state = "RAISE_X"
+                self.set_timeout(2, "Failed to raise Z axis")
+
+        # ---------------------------------------------------------------- X
+        elif st == "RAISE_X":
+            if self.need_pos():
+                return
+            self.status = "Probing X axis"
+            self.move_to(mp[0], mp[1], mp[2] + 5, mp[3])
+            self.stale_pos()
+            self.state = "POSITION_COARSE_X"
+            self.set_timeout(5, "Failed to raise Z axis")
+        elif st == "POSITION_COARSE_X":
+            if self.steppers_running or self.need_pos():
+                return
+            self.move_to(round(mp[0] - dx * (20 + self.td() / 2), 3), mp[1], mp[2], mp[3])
+            self.stale_pos()
+            self.state = "LOWER_X"
+            self.set_timeout(5, "Failed to position X axis")
+        elif st == "LOWER_X":
+            if self.steppers_running or self.need_pos():
+                return
+            self.move_to(mp[0], mp[1], mp[2] - lower, mp[3])
+            self.stale_pos()
+            self.state = "START_COARSE_X"
+            self.set_timeout(5, "Failed to probe X axis")
+        elif st == "START_COARSE_X":
+            if self.steppers_running or self.need_pos():
+                return
+            target = self.limit(0, dx)
+            self.arm()
+            self.move_to(target, mp[1], mp[2], mp[3], coarse)
+            self.set_timeout(abs((target - mp[0]) / (coarse / 60.0)) + 2, "Failed to detect probe block")
+            self.state = "WAIT_COARSE_X"
+        elif st == "WAIT_COARSE_X":
+            if self.probe_result is None:
+                return
+            if not self.probe_result:
+                self.fail("Failed to detect probe block (X)")
+                return
+            self.stale_pos()
+            self.state = "POSITION_FINE_X"
+        elif st == "POSITION_FINE_X":
+            if self.need_pos():
+                return
+            self.move_to(mp[0] - dx * 2, mp[1], mp[2], mp[3])
+            self.stale_pos()
+            self.state = "WAIT_POSITION_FINE_X"
+            self.set_timeout(5, "Failed to back off X probe")
+        elif st == "WAIT_POSITION_FINE_X":
+            if self.steppers_running or self.need_pos():
+                return
+            self.arm()
+            self.move_by(dx * 2.5, 0, 0, 0, fine)
+            self.set_timeout(self.fine_timeout(mp[0], dx * 2.5, fine), "Failed to detect probe block")
+            self.state = "WAIT_FINE_X"
+        elif st == "WAIT_FINE_X":
+            if self.probe_result is None:
+                return
+            if not self.probe_result:
+                self.fail("Failed to detect probe block (X)")
+                return
+            self.stale_pos()
+            self.state = "SET_POS_X"
+            self.set_timeout(2, "Failed to set X position")
+        elif st == "SET_POS_X":
+            if self.need_pos():
+                return
+            self.set_axis(0, -dx * (p["x_dim"] + self.td() / 2))
+            self.move_to(mp[0] - dx * 5, mp[1], mp[2], mp[3])
+            self.state = "RAISE_Y"
+            self.set_timeout(2, "Failed to back off X axis")
+
+        # ---------------------------------------------------------------- Y
+        elif st == "RAISE_Y":
+            if self.steppers_running or self.need_pos():
+                return
+            self.status = "Probing Y axis"
+            self.move_to(mp[0], mp[1], mp[2] + lower, mp[3])
+            self.stale_pos()
+            self.state = "POSITION_COARSE_Y"
+            self.set_timeout(5, "Failed to raise Z axis")
+        elif st == "POSITION_COARSE_Y":
+            if self.steppers_running or self.need_pos():
+                return
+            self.move_to(round(mp[0] + dx * (15 + self.td()), 3),
+                         round(mp[1] - dy * (20 + self.td() / 2), 3), mp[2], mp[3])
+            self.stale_pos()
+            self.state = "LOWER_Y"
+            self.set_timeout(5, "Failed to position for Y axis probe")
+        elif st == "LOWER_Y":
+            if self.steppers_running or self.need_pos():
+                return
+            self.move_to(mp[0], mp[1], mp[2] - lower, mp[3])
+            self.stale_pos()
+            self.state = "START_COARSE_Y"
+            self.set_timeout(5, "Failed to probe Y axis")
+        elif st == "START_COARSE_Y":
+            if self.steppers_running or self.need_pos():
+                return
+            target = self.limit(1, dy)
+            self.arm()
+            self.move_to(mp[0], target, mp[2], mp[3], coarse)
+            self.set_timeout(abs((target - mp[1]) / (coarse / 60.0)) + 2, "Failed to detect probe block")
+            self.state = "WAIT_COARSE_Y"
+        elif st == "WAIT_COARSE_Y":
+            if self.probe_result is None:
+                return
+            if not self.probe_result:
+                self.fail("Failed to detect probe block (Y)")
+                return
+            self.stale_pos()
+            self.state = "POSITION_FINE_Y"
+        elif st == "POSITION_FINE_Y":
+            if self.need_pos():
+                return
+            self.move_to(mp[0], mp[1] - dy * 2, mp[2], mp[3])
+            self.stale_pos()
+            self.state = "WAIT_POSITION_FINE_Y"
+            self.set_timeout(5, "Failed to back off Y probe")
+        elif st == "WAIT_POSITION_FINE_Y":
+            if self.steppers_running or self.need_pos():
+                return
+            self.arm()
+            self.move_by(0, dy * 2.5, 0, 0, fine)
+            self.set_timeout(self.fine_timeout(mp[1], dy * 2.5, fine), "Failed to detect probe block")
+            self.state = "WAIT_FINE_Y"
+        elif st == "WAIT_FINE_Y":
+            if self.probe_result is None:
+                return
+            if not self.probe_result:
+                self.fail("Failed to detect probe block (Y)")
+                return
+            self.stale_pos()
+            self.state = "SET_POS_Y"
+            self.set_timeout(2, "Failed to set Y position")
+        elif st == "SET_POS_Y":
+            if self.need_pos():
+                return
+            self.set_axis(1, -dy * (p["y_dim"] + self.td() / 2))
+            self.move_to(mp[0], mp[1] - dy * 5, mp[2], mp[3])
+            self.state = "START_COMPLETE"
+            self.set_timeout(2, "Failed to back off Y axis")
+
+        # ---------------------------------------------------------------- finish
+        elif st == "START_COMPLETE":
+            if self.steppers_running or self.need_pos():
+                return
+            self.status = "Returning to start height"
+            self.move_to(mp[0], mp[1], self.start_height, mp[3])
+            self.state = "WAIT_COMPLETE"
+            self.set_timeout(5, "Failed to return to start Z height")
+        elif st == "WAIT_COMPLETE":
+            if self.steppers_running:
+                return
+            self.finish(True, "Probing complete")

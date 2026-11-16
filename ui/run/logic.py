@@ -1,0 +1,418 @@
+"""The Run screen's behaviour, without GTK (unit-tested).
+
+What it does:
+  - load(path): reads the file, checks every line with the G-code layer (nothing can start with
+    a line the controller would reject), builds the toolpath for the preview, size and time.
+  - start / hold / resume / abort, start from a line, feed and spindle overrides.
+  - progress from CURRENT_LINE (0xD7): line, percent, elapsed, about how long is left.
+  - lets the machine state drive the screen (docs/ui-research.md, point 1): `prompt` is the card
+    the screen must show full-screen when the job needs the user:
+        tool change (M6), "turn the spindle on/off" (manual spindle), program complete, error.
+    Each prompt has a title, text and buttons; press(button) answers it.
+  - after a job that finished normally: optional "Program complete" popup (Setup > Preferences),
+    and, if "Delete file after run" is ticked, the file goes to the trash.
+  - upload(path, load): web uploads; loads the file only if nothing is running (owner's choice
+    per upload).
+"""
+import os
+import time
+from dataclasses import dataclass, field
+
+from redline import protocol as P
+from redline.machine import MANUAL_OK
+from redline.gcode import GcodeError
+from redline.gcode.toolpath import build, fmt_duration
+from redline.routines import ManualToolChange
+from redline.settings import ToolChangeMode
+
+MM_PER_IN = 25.4
+
+
+@dataclass
+class Prompt:
+    kind: str                     # 'toolchange' | 'spindle' | 'complete' | 'error' | 'confirm'
+    title: str
+    text: str
+    buttons: list = field(default_factory=list)    # [(id, label, style)]
+    steps: list = field(default_factory=list)      # tool change: [(text, 'done'|'now'|'todo')]
+
+
+@dataclass
+class Loaded:
+    path: str
+    name: str
+    lines: list
+    toolpath: object
+    errors: list
+    tools: list
+
+
+class RunPanel:
+    def __init__(self, machine, store, trash=None, clock=time.monotonic, panel=None):
+        self._machine = machine
+        self.store = store
+        self.trash = trash
+        self.clock = clock
+        self.panel = panel                 # MachinePanel (homed / units helpers)
+        self.file = None                   # Loaded
+        self.prompt = None
+        self.started_at = None
+        self.ended_at = None
+        self.paused_at = None
+        self.paused_total = 0.0
+        self.last_result = None            # 'complete' | 'aborted' | 'error'
+        self.toolchange = None             # ManualToolChange routine while one runs
+        self.delete_after_run = bool(store.get("delete_after_run"))
+        self.on_change = lambda: None      # the screen sets this (loaded file changed)
+        self._spindle_prompted = None
+
+    @property
+    def machine(self):
+        return self._machine()
+
+    # ------------------------------------------------------------ file
+
+    def load(self, path):
+        """Load a G-code file. Returns None or a message. Refused while a job runs."""
+        if self.running():
+            return "A program is running. Stop it before loading another file."
+        try:
+            with open(path, errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError as e:
+            return "Can't read %s: %s" % (os.path.basename(path), e)
+        self.file = self._check(path, lines)
+        self.last_result = None
+        self.prompt = None
+        self.on_change()
+        return None
+
+    def _check(self, path, lines):
+        m = self.machine
+        if m is not None:
+            prog = m.check_program(lines)
+        else:
+            from redline.gcode import GcodeLayer, ModalState
+            prog = GcodeLayer().translate_program(lines, ModalState())
+        vel = self.store.get("axis_velocity")
+        tp = build(lines, rapid_mm_min=min(vel[0], vel[1]))
+        return Loaded(path, os.path.basename(path), lines, tp, list(prog.errors), tp.tools)
+
+    def unload(self):
+        if not self.running():
+            self.file = None
+            self.on_change()
+
+    def set_delete_after_run(self, on):
+        self.delete_after_run = bool(on)
+        self.store.set("delete_after_run", self.delete_after_run)
+
+    def info(self):
+        """Lines for the file card: size, time, tools, problems."""
+        f = self.file
+        if f is None:
+            return []
+        tp = f.toolpath
+        imperial = self._units() == "in"
+        k, u = (MM_PER_IN, "in") if imperial else (1.0, "mm")
+        sx, sy, sz = tp.size()
+        out = ["%d lines" % len(f.lines)]
+        if tp.has_cuts:
+            out.append("%.*f x %.*f x %.*f %s" % (3 if imperial else 1, sx / k, 3 if imperial else 1,
+                                                  sy / k, 3 if imperial else 1, sz / k, u))
+            out.append("Lowest Z %.*f %s" % (3 if imperial else 2, tp.lo[2] / k, u))
+        out.append("About %s" % fmt_duration(tp.seconds))
+        if f.tools:
+            out.append("Tools: " + ", ".join("T%d" % t for t in f.tools))
+        return out
+
+    # ------------------------------------------------------------ state
+
+    def _units(self):
+        m = self.machine
+        if m is not None:
+            return m.modal.units
+        return "in" if self.store.get("imperial_units") else "mm"
+
+    def running(self):
+        m = self.machine
+        return m is not None and m.program_running
+
+    def paused(self):
+        m = self.machine
+        return self.running() and m.status["state"] == P.MachState.HOLD
+
+    def progress(self):
+        """(current line, total lines, fraction 0..1, elapsed s, left s or None)."""
+        m = self.machine
+        f = self.file
+        if f is None:
+            return 0, 0, 0.0, 0.0, None
+        total = len(f.lines)
+        line = (m.current_line or 0) if (m is not None and (self.running() or self.started_at)) else 0
+        if self.last_result == "complete":
+            line = total
+        frac = min(1.0, line / total) if total else 0.0
+        elapsed = self.elapsed()
+        left = None
+        tp = f.toolpath
+        if self.running() and tp.seconds > 0:
+            done_est = tp.seconds_until(line)
+            rest_est = max(tp.seconds - done_est, 0.0)
+            # scale the estimate by how the job is really going (accel, overrides)
+            ratio = (elapsed / done_est) if done_est > 30 and elapsed > 30 else 1.0
+            left = rest_est * max(0.5, min(ratio, 3.0))
+        return line, total, frac, elapsed, left
+
+    def elapsed(self):
+        if self.started_at is None:
+            return 0.0
+        end = self.ended_at if self.ended_at is not None else self.clock()
+        paused = self.paused_total + ((end - self.paused_at) if self.paused_at else 0.0)
+        return max(0.0, end - self.started_at - paused)
+
+    def can_start(self):
+        """(ok, why)."""
+        m = self.machine
+        if self.file is None:
+            return False, "Load a file first (Files)."
+        if self.file.errors:
+            return False, "The file has lines the controller can't run."
+        if m is None or m.status["state"] is None:
+            return False, "Not connected"
+        if self.running():
+            return False, "Already running"
+        if m.busy:
+            return False, "Machine busy"
+        st = m.status["state"]
+        if st not in MANUAL_OK:
+            return False, "Machine not ready (%s)" % getattr(st, "name", st)
+        if m.homed is None or not all(m.homed[:3]):
+            return False, "Home the machine first."
+        return True, ""
+
+    def start_warnings(self):
+        """Things to confirm before starting (empty = start right away)."""
+        m = self.machine
+        out = []
+        if m is not None and m.status["state"] == P.MachState.SPINDLE_ERROR:
+            out.append("The spindle (VFD) isn't answering. The job will run but the spindle may "
+                       "not turn.")
+        f = self.file
+        mode = self.store.get("toolchange_mode")
+        changes = bool(f and f.tools and (len(f.tools) > 1 or
+                                          f.tools[0] != self.store.get("current_tool")))
+        if changes:
+            if mode == ToolChangeMode.DISABLED:
+                out.append("The file changes tools (%s) but tool changes are off in Setup > Tool."
+                           % ", ".join("T%d" % t for t in f.tools))
+            elif not self.store.get("toolset_enable"):
+                out.append("The file changes tools; there is no tool setter, so you'll have to "
+                           "re-zero Z after each change.")
+        return out
+
+    def start(self, from_line=1):
+        """Returns None or a message. Moves the machine: air-cut test with the spindle unplugged."""
+        ok, why = self.can_start()
+        if not ok:
+            return why
+        if self.store.get("toolchange_mode") == ToolChangeMode.RAPID_CHANGE and self.file.tools:
+            return ("This file changes tools and Setup > Tool is set to RapidChange ATC, which this "
+                    "version doesn't support. Use Stock RTS-X for ATC jobs, or set tool changes to "
+                    "Manual.")
+        try:
+            self.machine.run(self.file.lines, start_line=from_line)
+        except (GcodeError, RuntimeError) as e:
+            return str(e)
+        self.started_at, self.ended_at = self.clock(), None
+        self.paused_at, self.paused_total = None, 0.0
+        self.last_result = None
+        self.prompt = None
+        return None
+
+    def hold(self):
+        if self.running():
+            self.machine.feed_hold()
+
+    def resume(self):
+        if self.running():
+            self.machine.resume()
+
+    def abort(self):
+        m = self.machine
+        if m is not None:
+            m.abort()
+        self.toolchange = None
+        self.prompt = None
+
+    def feed(self, d):
+        m = self.machine
+        if m is not None:
+            {1: m.feed_override_up, -1: m.feed_override_down, 0: m.reset_overrides}[d]()
+
+    def spindle(self, d):
+        m = self.machine
+        if m is not None:
+            {1: m.spindle_override_up, -1: m.spindle_override_down, 0: m.reset_overrides}[d]()
+
+    # ------------------------------------------------------------ machine events
+
+    def on_event(self, kind, **info):
+        m = self.machine
+        if kind == "program_start":
+            self.started_at = self.started_at or self.clock()
+        elif kind == "state":
+            st = info["state"]
+            if st == P.MachState.HOLD and self.running() and self.paused_at is None:
+                self.paused_at = self.clock()
+            elif self.paused_at is not None and st != P.MachState.HOLD:
+                self.paused_total += self.clock() - self.paused_at
+                self.paused_at = None
+            if self.running() and st in (P.MachState.SPINDLE_USER_ON, P.MachState.SPINDLE_USER_OFF):
+                on = st == P.MachState.SPINDLE_USER_ON
+                self.prompt = Prompt("spindle", "Spindle",
+                                     "Turn the spindle %s, then tap Continue." % ("ON" if on else "OFF"),
+                                     [("spindle_done", "Continue", "go")])
+            if st == P.MachState.ESTOP and self.running():
+                self.prompt = Prompt("error", "E-stop", "The E-stop was pressed. The job stopped.",
+                                     [("ok", "OK", "value")])
+        elif kind == "toolchange_request":
+            self._start_toolchange(info.get("tool", 0))
+        elif kind == "routine_done" and info.get("name") == "toolchange" and self.toolchange:
+            tc, self.toolchange = self.toolchange, None
+            if info["ok"]:
+                self.store.set("current_tool", tc.next_tool)
+                self.prompt = None
+                if tc.needs_z_reprobe:
+                    self.prompt = Prompt("error", "Tool changed",
+                                         "No tool setter: the new tool's length isn't known. The "
+                                         "job continues with the old Z zero.", [("ok", "OK", "value")])
+            else:
+                self.store.set("current_tool", 0)
+                if m is not None:
+                    m.set_tool_offset(0.0)
+                    m.abort()
+                self.prompt = Prompt("error", "Tool change failed",
+                                     "%s\n\nThe job was stopped." % info.get("message", ""),
+                                     [("ok", "OK", "value")])
+        elif kind == "program_end":
+            pass                                   # "done" follows once the queue has drained
+        elif kind == "done" and info.get("job") == "program":
+            self._finished()
+        elif kind == "aborted":
+            self.ended_at = self.clock()
+            self.last_result = "aborted"
+        elif kind == "error" and (self.running() or self.started_at and self.ended_at is None):
+            self.ended_at = self.clock()
+            self.last_result = "error"
+            line = info.get("line")
+            self.prompt = Prompt("error", "Controller error",
+                                 "%s%s\n\nThe job stopped." % (info.get("text", "error"),
+                                                               " (line %s)" % line if line else ""),
+                                 [("ok", "OK", "value")])
+
+    def _start_toolchange(self, tool):
+        m = self.machine
+        if m is None:
+            return
+        cur = self.store.get("current_tool")
+        if tool == 0:
+            m.abort()
+            self.prompt = Prompt("error", "Tool change", "The program asked for a tool change "
+                                 "without a tool number (T). The job was stopped.",
+                                 [("ok", "OK", "value")])
+            return
+        if self.store.get("toolchange_mode") == ToolChangeMode.DISABLED or tool == cur:
+            # RTS-X: same tool (or tool changes off) -> carry on without stopping.
+            m.send(P.exit_system_mode())
+            return
+        tc = ManualToolChange(self.store, next_tool=tool, current_tool=cur,
+                              return_to=m.status["mpos"], spindle_rpm=m.spindle.get("rpm", 0),
+                              spindle_target=m.spindle.get("target", 0),
+                              spindle_reference=self.store.get("spindle_reference"),
+                              old_tool_offset=m.tool_offset or 0.0)
+        self.toolchange = tc
+        try:
+            m.run_routine(tc, during_job=True)
+        except RuntimeError as e:
+            self.toolchange = None
+            m.abort()
+            self.prompt = Prompt("error", "Tool change", str(e), [("ok", "OK", "value")])
+
+    def toolchange_prompt(self):
+        """The tool-change card, built fresh from the routine's state."""
+        tc = self.toolchange
+        if tc is None:
+            return None
+        order = ["Raise Z, spindle off", "Move to the change position", "Change the tool",
+                 "Measure the tool", "Back to the job"]
+        st = tc.state
+        idx = {"IDLE": 0, "SAFE_Z": 0, "SPINDLE_SAFE": 0, "WAIT_CLEAR": 1, "GOTO_POS": 1,
+               "WAIT_POS": 1, "WAIT_LOWER": 1, "WAIT_USER": 2, "CHANGED": 3, "TOOLSET": 3}.get(st, 4)
+        steps = [(t, "done" if i < idx else "now" if i == idx else "todo") for i, t in enumerate(order)]
+        buttons = []
+        if tc.waiting == "clear":
+            buttons = [("tc_ok", "Machine is clear: move", "go")]
+        elif tc.waiting == "change":
+            buttons = [("tc_ok", "Done: T%d is in" % tc.next_tool, "go")]
+        buttons.append(("abort", "Abort job", "abort"))
+        return Prompt("toolchange", "Tool change: T%d" % tc.next_tool,
+                      tc.status or "Working...", buttons, steps)
+
+    def current_prompt(self):
+        return self.toolchange_prompt() or self.prompt
+
+    def press(self, button):
+        """Answer the current prompt."""
+        m = self.machine
+        if button == "tc_ok" and self.toolchange:
+            self.toolchange.confirm()
+        elif button == "spindle_done":
+            if m is not None:
+                m.spindle_release()
+            self.prompt = None
+        elif button == "abort":
+            self.abort()
+        else:
+            self.prompt = None
+
+    def _finished(self):
+        self.ended_at = self.clock()
+        self.last_result = "complete"
+        f = self.file
+        deleted = None
+        if self.delete_after_run and f is not None and self.trash is not None:
+            try:
+                self.trash.put(f.path)
+                deleted = f.name
+            except OSError as e:
+                deleted = "!" + str(e)
+        text = "%s finished in %s." % (f.name if f else "Program", fmt_duration(self.elapsed()))
+        if deleted and not deleted.startswith("!"):
+            text += "\n\n%s was moved to the trash (Files > Trash)." % deleted
+        elif deleted:
+            text += "\n\nCouldn't move the file to the trash: %s" % deleted[1:]
+        if self.store.get("program_end_popup") or (deleted and deleted.startswith("!")):
+            self.prompt = Prompt("complete", "Program complete", text, [("ok", "OK", "value")])
+        if deleted and not deleted.startswith("!"):
+            self.file = None
+            self.on_change()
+
+    # ------------------------------------------------------------ web uploads
+
+    def upload(self, path, load):
+        """A file arrived from the web page. Loads it only when asked and nothing is running.
+        Returns (loaded, message)."""
+        if not load:
+            return False, "Saved %s." % os.path.basename(path)
+        m = self.machine
+        busy = self.running() or (m is not None and m.busy)
+        if busy:
+            return False, "Saved %s. Not loaded: a program is running." % os.path.basename(path)
+        err = self.load(path)
+        if err:
+            return False, err
+        if self.file.errors:
+            return True, "Loaded %s, but it has %d line(s) the controller can't run." % (
+                self.file.name, len(self.file.errors))
+        return True, "Loaded %s." % self.file.name
