@@ -7,8 +7,9 @@ Port 80: the UI runs as rtcnc, which can't listen below 1024, and ufw on the fac
 lets in 22, 8000 and 8080. So the server listens on 8000 (as before; stock RTS-X uses 8000 for its
 own web UI, but the two never run at the same time) and at start-up we add a NAT redirect
 80 -> 8000 with `sudo -n iptables` (rtcnc has NOPASSWD sudo, as RTS-X uses for nmcli). The
-redirect happens before ufw's input filter sees the packet, so ufw needs no new rule, and it is
-not saved: it is gone after a reboot and added again when the UI starts. If it can't be added
+redirect happens before ufw's input filter sees the packet, so ufw needs no new rule. The factory
+image already has this rule (/etc/iptables/rules.v4, loaded at boot by netfilter-persistent, for
+RTS-X's web UI on 8000), so normally the check finds it; we only add it (not saved) if it's gone. If it can't be added
 (e.g. on a desktop) the page is still on :8000.
 
 Python stdlib only (http.server in a background thread). Files go into the job files (~/gcode).

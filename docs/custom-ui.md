@@ -146,8 +146,10 @@ Not here: RTS-X's tool setter **setup wizard**; RapidChange and the A axis are h
 
 `http://<pi address>/` (port 80; Setup > Network shows it). The UI runs as `rtcnc`, which can't
 listen below 1024, and ufw only lets in 22/8000/8080, so the server listens on 8000 and at start-up
-adds `iptables -t nat PREROUTING --dport 80 -j REDIRECT --to-ports 8000` with `sudo -n` (not saved:
-gone after a reboot, added again at the next start; ufw needs no change). If that fails the page is
+makes sure `iptables -t nat PREROUTING --dport 80 -j REDIRECT --to-ports 8000` is there (`sudo -n`;
+ufw needs no change). The factory image already has that rule: `/etc/iptables/rules.v4`, loaded at
+boot by netfilter-persistent, for RTS-X's own web UI on 8000. So normally our check just finds it;
+we only add it (not saved) if someone removed it. If that fails the page is
 on `:8000` and Setup > Network says so. Drop or choose G-code files; "Load it on
 the Run screen when it arrives" (remembered by the browser) loads the last uploaded file if no
 program is running, otherwise it is only saved. Lists the job files and the machine state. Nothing
