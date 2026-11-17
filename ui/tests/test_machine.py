@@ -229,8 +229,15 @@ class Jogging(unittest.TestCase):
         rig = Rig(homed=True)
         for i in range(4):
             rig.panel.set_distance(i)
-            rig.panel.step(dx=-1)
+            self.assertIsNone(rig.panel.step(dx=-1))
+        self.assertEqual(len(rig.sent(0x20)), 1)          # one at a time: the rest wait
+        v = rig.panel.view()
+        self.assertEqual(v.state, "Jogging")
+        self.assertIn("3 more steps queued", v.jog_note)
+        rig.run(60)
         self.assertEqual(len(rig.sent(0x20)), 4)          # four single steps
+        v = rig.panel.view()
+        self.assertEqual((v.state, v.jog_note), ("Ready", ""))
         self.assertEqual(rig.sent(0x21), [])              # no velocity jog from Step mode
 
     def test_stick_sends_fractions_on_change_only(self):

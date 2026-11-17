@@ -143,8 +143,11 @@ class MachinePanel:
         return ""
 
     def jogging(self):
+        """A jog is moving or step jogs are waiting. The real controller reports SYSTEM_CTRL with
+        sysmode JOG_DISTANCE / JOG_SPEED while jogging (USB capture 2026-11-16)."""
         m = self.machine
-        return m is not None and m.status.get("sysmode") in MOVING_SYSMODES
+        return m is not None and (m.status.get("sysmode") in MOVING_SYSMODES
+                                  or getattr(m, "steps_pending", 0) > 0)
 
     # ------------------------------------------------------------ view
 
@@ -183,8 +186,10 @@ class MachinePanel:
                 state, tone = m.routine.NAME.capitalize().replace("Toolchange", "Tool change"), "busy"
             elif not ready:
                 state, tone = "Not ready", "warn"
+            elif self.jogging() and not m.busy:
+                state, tone = "Jogging", "busy"
             elif st in MANUAL_OK and not m.busy:
-                state, tone = ("Jogging", "busy") if self.jogging() else ("Ready", "ready")
+                state, tone = "Ready", "ready"
             else:
                 state, tone = st.name.replace("_", " ").capitalize() if hasattr(st, "name") \
                     else str(st), "busy"
@@ -204,6 +209,9 @@ class MachinePanel:
             v.jog_note = "Not homed: jogging is capped at Slow and soft limits don't apply."
         elif not v.can_jog and m is not None and st is not None and not v.jog_locked:
             v.jog_note = "Jogging needs the machine idle."
+        queued = getattr(m, "steps_pending", 0) - 1 if m is not None else 0
+        if queued > 0 and not v.jog_note:
+            v.jog_note = "%d more step%s queued. Stop cancels them." % (queued, "" if queued == 1 else "s")
         v.distances = [self._fmt_dist(d, units) for d in self._distances(units)]
         return v
 

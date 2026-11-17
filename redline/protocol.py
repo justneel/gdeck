@@ -84,15 +84,18 @@ class MachState(enum.IntEnum):
 
 
 class SysMode(enum.IntEnum):
-    UNDEFINED = 0
-    IDLE = 1
-    HOMING = 2
-    PROBING = 3
-    TOOL_SET = 4
-    TOOL_CHANGE = 5
-    JOG_DISTANCE = 6
-    JOG_SPEED = 7
-    RESTORE = 8
+    """STATUS_LITE byte 1: what the controller is doing in system control. Same numbering as the 0x0A
+    argument (SystemMode). Seen in a USB capture (2026-11-16): 0 between moves, 1 right after 0x0A 01,
+    5 during 0x20 distance moves (homing seeks), 6 during 0x21 velocity jogs; 2-4 and 7 inferred.
+    RTS-X's own names for these are one off. Don't copy them."""
+    IDLE = 0
+    HOMING = 1
+    PROBING = 2
+    TOOL_SET = 3
+    TOOL_CHANGE = 4
+    JOG_DISTANCE = 5
+    JOG_SPEED = 6
+    RESTORE = 7
 
 
 class Reply(enum.IntEnum):
@@ -212,7 +215,7 @@ def spindle_off():           return frame(0x73)
 
 
 class SystemMode(enum.IntEnum):
-    """0x0A argument (STATUS_LITE reports these as SysMode + 1)."""
+    """0x0A argument. STATUS_LITE reports the same numbers (SysMode)."""
     GENERAL = 0
     HOMING = 1
     PROBING = 2

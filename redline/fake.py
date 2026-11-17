@@ -7,6 +7,10 @@ What it models (all instant or per status poll, none of it is the real firmware'
     CURRENT_LINE from the N number of the executing line, T words (TOOL_SELECT), M6 (stops with
     TOOLCHANGE_REQUEST until system mode is left), M2/M30 (PROGRAM_END);
   - system mode (0x0A / 0x0B), 0x25 / 0x20 moves with STEPPERS_STARTED / STOPPED;
+  - manual step jogs (0x20 outside system mode) as captured on the real controller (2026-11-16):
+    SYSTEM_CTRL / JOG_DISTANCE while moving (12.7 mm per poll, the 7620 mm/min rapid), then
+    STEPPERS_STOPPED (no STARTED), then IDLE one poll later. A 0x20 that arrives before that IDLE
+    is ignored without a reply, as the real one does;
   - homing: after 0x10 the next move toward the switch "hits" it (homed, home switch on);
   - probe / tool setter: when armed (0x60 / 0x61), a move along one axis stops at the contact
     from `contacts` (machine coordinate per axis and direction), or `probe_travel` mm in;
@@ -73,6 +77,7 @@ class FakeController:
         self.homing_axis = None
         self.switches = [False] * 5
         self.armed = None            # None | 'probe' | 'toolset'
+        self.step = None             # manual step jog in progress: [target mpos, polls left]
         self.contacts = {}           # (axis index, direction) -> machine coordinate of contact
         self.probe_travel = 10.0     # contact this far into an armed move when no contact is set
         self.waiting_toolchange = False
@@ -142,8 +147,8 @@ class FakeController:
                 self.state = P.MachState.HOLD
         elif op == 0x0A:
             self.state = P.MachState.SYSTEM_CTRL
-            self.sysmode = P.SysMode(payload[0] + 1) if payload[0] + 1 in P.SysMode._value2member_map_ \
-                else P.SysMode.UNDEFINED
+            self.sysmode = P.SysMode(payload[0]) if payload[0] in P.SysMode._value2member_map_ \
+                else P.SysMode.IDLE
         elif op == 0x0B:
             self.sysmode = P.SysMode.IDLE
             self.armed = None
@@ -173,7 +178,14 @@ class FakeController:
                 self.offset[axis] = struct.unpack("<f", payload[2:6])[0]
         elif op == 0x20:
             d = struct.unpack("<5f", payload)
-            self._move([self.mpos[i] + d[i] for i in range(4)])
+            target = [self.mpos[i] + d[i] for i in range(4)]
+            if self.sysmode != P.SysMode.IDLE or self.state == P.MachState.SYSTEM_CTRL:
+                if self.step is None:             # a routine's move in system mode
+                    self._move(target)
+            elif self.state == P.MachState.IDLE:  # manual step jog
+                dist = max(abs(x) for x in d[:4])
+                self.step = [target, 1 + int(dist // 12.7)]
+                self.state, self.sysmode = P.MachState.SYSTEM_CTRL, P.SysMode.JOG_DISTANCE
         elif op == 0x25:
             t = struct.unpack("<5f", payload)
             self._move(list(t[:4]))
@@ -305,6 +317,15 @@ class FakeController:
 
     def _tick(self):
         """One status poll = some time passes (0.1 s)."""
+        if self.step is not None:
+            self.step[1] -= 1
+            if self.step[1] == 0:                 # arrived: STOPPED now, IDLE on the next poll
+                self.mpos = list(self.step[0])
+                self.sysmode = P.SysMode.IDLE
+                self._status(P.Status.STEPPERS_STOPPED)
+            elif self.step[1] < 0:
+                self.step = None
+                self.state = P.MachState.IDLE
         if any(self.jog_vel):
             for i in range(4):
                 self.mpos[i] += self.jog_vel[i] * self.jog_speed / 600.0

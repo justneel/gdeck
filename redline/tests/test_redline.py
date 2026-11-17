@@ -36,6 +36,22 @@ class Protocol(unittest.TestCase):
         self.assertEqual(st["mpos"], (1, 2, 3, 4))
         self.assertTrue(st["spindle_on"])
 
+    def test_status_lite_from_capture(self):
+        # Real payloads, USB capture 2026-11-16 (docs/protocol.md "Seen in a USB capture").
+        seek = bytes.fromhex("0805 00000000 00000000 3d0ae7bf 00000000 00c02845 0020ee45 00")
+        st = P.decode_status_lite(seek)                       # Z homing seek (0x20)
+        self.assertEqual((st["state"], st["sysmode"]), (P.MachState.SYSTEM_CTRL, P.SysMode.JOG_DISTANCE))
+        self.assertAlmostEqual(st["mpos"][2], -1.805, places=3)
+        self.assertEqual(st["feed"], 2700.0)
+        jog = bytes.fromhex("0806 e3a51b3f 8fc2753d" + "00" * 8 + "00004843 00004843 00")
+        self.assertEqual(P.decode_status_lite(jog)["sysmode"], P.SysMode.JOG_SPEED)   # joystick (0x21)
+        homing = bytes([8, 1]) + bytes(25)                    # right after 0x0A 01
+        self.assertEqual(P.decode_status_lite(homing)["sysmode"], P.SysMode.HOMING)
+        self.assertEqual(int(P.SysMode.HOMING), int(P.SystemMode.HOMING))
+        estop = bytes([10, 0]) + bytes(25)
+        st = P.decode_status_lite(estop)
+        self.assertEqual((st["state"], st["sysmode"]), (P.MachState.ESTOP, P.SysMode.IDLE))
+
 
 class Parse(unittest.TestCase):
     def test_words_comments(self):
@@ -164,6 +180,63 @@ def run_until(m, clock, cond, limit=500):
 
 
 class MachineTests(unittest.TestCase):
+    # ---- step jogs (USB capture 2026-11-16: the controller ignores a step sent before it's IDLE)
+
+    def test_fake_drops_a_step_sent_while_moving(self):
+        fc = FakeController()
+        fc.write(P.jog_distance(10, 0, 0, 0, 0))
+        fc.write(P.jog_distance(10, 0, 0, 0, 0))      # too early: ignored, no reply
+        for _ in range(5):
+            fc.write(P.request_status_lite())
+        self.assertEqual(fc.mpos[0], 10.0)
+
+    def test_quick_steps_are_queued_not_lost(self):
+        m, fc, clock, ev = make()
+        for _ in range(7):
+            m.jog_by(10, 0, 0, 0, 0)                  # seven quick taps, as in the capture
+        self.assertEqual(len(fc.sent(0x20)), 1)
+        self.assertEqual(m.steps_pending, 7)
+        run_until(m, clock, lambda: m.steps_pending == 0)
+        self.assertEqual(len(fc.sent(0x20)), 7)
+        self.assertAlmostEqual(fc.mpos[0], 70.0)
+        self.assertIn(("steps_done", {}), ev)
+
+    def test_diagonal_and_long_steps_queue(self):
+        m, fc, clock, _ = make()
+        m.jog_by(100, 0, 0, 0, 0)                     # several polls of motion
+        m.jog_by(5, -5, 0, 0, 0)
+        run_until(m, clock, lambda: m.steps_pending == 0)
+        self.assertEqual((fc.mpos[0], fc.mpos[1]), (105.0, -5.0))
+
+    def test_stop_clears_queued_steps(self):
+        m, fc, clock, _ = make()
+        for _ in range(5):
+            m.jog_by(0, 0, 1, 0, 0)
+        m.jog_stop()                                  # Stop: the moving step finishes, no more
+        run_until(m, clock, lambda: m.steps_pending == 0)
+        self.assertEqual(len(fc.sent(0x20)), 1)
+        self.assertAlmostEqual(fc.mpos[2], 1.0)
+
+    def test_step_queue_is_bounded(self):
+        m, fc, clock, _ = make()
+        m.jog_by(1, 0, 0, 0, 0)
+        for _ in range(20):
+            m.jog_by(1, 0, 0, 0, 0)
+        with self.assertRaises(RuntimeError):
+            m.jog_by(1, 0, 0, 0, 0)
+
+    def test_step_that_never_moves_does_not_block(self):
+        m, fc, clock, _ = make()
+        fc.state = P.MachState.SPINDLE_ERROR          # manual motion allowed, but the fake won't step
+        m.poll()
+        clock.t += 0.2
+        m.poll()
+        m.jog_by(1, 0, 0, 0, 0)
+        m.jog_by(1, 0, 0, 0, 0)
+        fc.state = P.MachState.IDLE
+        run_until(m, clock, lambda: m.steps_pending == 0)
+        self.assertEqual(len(fc.sent(0x20)), 2)       # first counted done after STEP_NO_MOTION_S
+
     def test_mdi_native(self):
         m, fc, clock, ev = make()
         m.mdi("g53 g0 z0")

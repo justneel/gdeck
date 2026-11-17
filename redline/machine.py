@@ -38,6 +38,13 @@ DRAINED_REPORTS = 2   # TODO(hw): consecutive idle/starved reports that mean "al
 # STARVED with no job running means the planner ran empty after a program: as good as idle.
 # TODO(hw): that the controller accepts motion commands in SPINDLE_ERROR and STARVED.
 MANUAL_OK = (P.MachState.IDLE, P.MachState.SPINDLE_ERROR, P.MachState.STARVED, None)
+# Step jogs (0x20 outside system mode). The controller ignores one that arrives before it reports
+# IDLE after the previous step, with no reply (USB capture 2026-11-16: 7 of 33 quick taps lost in
+# RTS-X). So steps are sent one at a time: the next goes out after STEPPERS_STOPPED and then an
+# IDLE status. A step that never shows motion counts as done after STEP_NO_MOTION_S of IDLE.
+STEP_QUEUE_MAX = 20
+STEP_NO_MOTION_S = 0.5
+STEP_TIMEOUT_S = 60.0
 
 
 @dataclass
@@ -92,6 +99,8 @@ class Machine:
         self.held = False
         self.listeners = []
         self._drained = 0
+        self._steps = deque()              # queued step jogs (x, y, z, a, speed)
+        self._step = None                  # in flight: {"sent": t, "stopped": bool, "moved": bool}
         self._next_poll = 0.0
         self._next_slow_poll = 0.0
         self._next_io_poll = 0.0
@@ -204,6 +213,7 @@ class Machine:
 
     def abort(self):
         self.held = False
+        self._steps.clear()
         self.link.write(P.abort())
         if self.routine is not None:
             r, self.routine = self.routine, None
@@ -220,9 +230,58 @@ class Machine:
         self.link.write(P.home_axis(P.AXES.index(axis)))
 
     def jog_by(self, x, y, z, a, speed):
-        """0x20: one step on several axes at once (diagonals), distances in controller units."""
+        """0x20: one step on several axes at once (diagonals), distances in controller units.
+        Sent now if no step is moving, else queued and sent when the previous one has finished
+        (see STEP_QUEUE_MAX). Raises RuntimeError when manual motion isn't allowed or the queue
+        is full."""
         self._require_manual()
-        self.link.write(P.jog_distance(float(x), float(y), float(z), float(a), float(speed)))
+        step = (float(x), float(y), float(z), float(a), float(speed))
+        if self._step is None:
+            self._send_step(step)
+        elif len(self._steps) >= STEP_QUEUE_MAX:
+            raise RuntimeError("Too many steps queued")
+        else:
+            self._steps.append(step)
+
+    @property
+    def steps_pending(self):
+        """Step jogs not finished yet: the one moving plus the queued ones."""
+        return len(self._steps) + (self._step is not None)
+
+    def cancel_steps(self):
+        """Forget queued steps (the one already moving finishes)."""
+        self._steps.clear()
+
+    def _send_step(self, step):
+        self._step = {"sent": self.clock(), "stopped": False, "moved": False}
+        self.link.write(P.jog_distance(*step))
+
+    def _step_progress(self, st=None, stopped=False):
+        """Called on STEPPERS_STOPPED and on every STATUS_LITE while a step is in flight."""
+        s = self._step
+        if s is None:
+            return
+        if stopped:
+            s["stopped"] = True
+            return
+        if st["state"] == P.MachState.SYSTEM_CTRL or st["sysmode"] == P.SysMode.JOG_DISTANCE:
+            s["moved"] = True
+            return
+        age = self.clock() - s["sent"]
+        done = st["state"] in MANUAL_OK and (s["stopped"] or (not s["moved"] and age >= STEP_NO_MOTION_S))
+        if not done and age < STEP_TIMEOUT_S:
+            return
+        self._step = None
+        if self._steps:
+            try:
+                self._require_manual()
+            except RuntimeError:
+                self._steps.clear()           # e.g. a job or routine started, or an alarm
+                self._emit("steps_done")
+                return
+            self._send_step(self._steps.popleft())
+        else:
+            self._emit("steps_done")
 
     def jog_increment(self, axis, distance, speed):
         d = [0.0] * 4
@@ -246,6 +305,7 @@ class Machine:
         self.link.write(P.jog_velocity(x, y, z, a))
 
     def jog_stop(self):
+        self._steps.clear()
         self.link.write(P.jog_velocity(0.0, 0.0, 0.0, 0.0))
 
     def set_output(self, n, on):
@@ -367,7 +427,8 @@ class Machine:
                     self._wait_drain(job)
                     return
                 # RTS-X streams preprocessed lines as "N<source line><code>", so the
-                # controller's CURRENT_LINE reply is the source line. TODO(hw): confirm.
+                # controller's CURRENT_LINE reply is the source line. Confirmed by USB capture
+                # (2026-11-16): N = 1-based file line, 0xD7 counted 17 -> 840 through a job.
                 job.sent_line = P.program_line("N%d%s" % (line_no, act.text))
                 self.link.write(job.sent_line)
                 job.waiting, job.retry_at = "ack", 0.0
@@ -434,6 +495,7 @@ class Machine:
                     job.started, job.lines_since_start = False, 0
                 if st["state"] != prev:
                     self._emit("state", state=st["state"], previous=prev)
+                self._step_progress(st)
         elif kind == R.STATUS_CODE and data:
             self._on_status_code(data[0])
         elif kind == R.ERROR_CODE and data:
@@ -554,6 +616,7 @@ class Machine:
         elif code == St.STEPPERS_STARTED:
             self._emit("steppers", running=True)
         elif code == St.STEPPERS_STOPPED:
+            self._step_progress(stopped=True)
             self._emit("steppers", running=False)
         elif code == St.STEPPERS_ERROR:
             self._emit("steppers", running=False, error=True)
