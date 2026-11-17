@@ -263,6 +263,25 @@ class MachineTests(unittest.TestCase):
         run_until(m, clock, lambda: fc.sent(0x40))
         self.assertEqual(fc.sent(0x40), [b">G54"])
 
+    # ---- pre-buffering (RTS-X: lines until the first NACK, then Cycle Start)
+
+    def test_cycle_start_after_buffer_full(self):
+        m, fc, clock, _ = make()
+        m.run(["G1 X%d F500" % i for i in range(300)])
+        run_until(m, clock, lambda: fc.sent(0x06))
+        ops = [op for op, _ in fc.rx]
+        before = ops[:ops.index(0x06)].count(0x41)
+        self.assertEqual(before, fc.capacity + 1)       # 80 accepted + the NACKed one
+        run_until(m, clock, lambda: m.job is None, limit=5000)
+        self.assertEqual(len(fc.executed), 300)
+
+    def test_short_program_starts_when_lines_run_out(self):
+        m, fc, clock, _ = make()
+        m.run(["G1 X%d F500" % i for i in range(10)])
+        run_until(m, clock, lambda: fc.sent(0x06))
+        ops = [op for op, _ in fc.rx]
+        self.assertEqual(ops[:ops.index(0x06)].count(0x41), 10)
+
     def test_motion_block_refuses_motion(self):
         m, fc, clock, _ = make()
         m.motion_block = "settings not loaded"

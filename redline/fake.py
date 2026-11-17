@@ -60,6 +60,7 @@ class FakeController:
         self.mdi_busy = 0
         self.nack_every, self._n = nack_every, 0
         self.lines_per_poll = lines_per_poll
+        self.capacity = 80           # planner lines before NACK (captures: 68 and 90)
         self.settings = json.loads(json.dumps(FAKE_SETTINGS))
         self.hardware = None         # set to 1/2 to answer IDENT in the binary form
         self.homed = [False] * 4
@@ -133,8 +134,8 @@ class FakeController:
                 self.settings[_SINGLE[num]] = struct.unpack("<i", raw)[0]
         elif op == 0x41:
             self._n += 1
-            if self.nack_every and self._n % self.nack_every == 0:
-                self._status(P.Status.PLANNER_NACK)
+            if (self.nack_every and self._n % self.nack_every == 0) or len(self.buffer) >= self.capacity:
+                self._status(P.Status.PLANNER_NACK)    # full (the real one: 68-90 lines)
             else:
                 self.buffer.append(payload.decode())
                 self._status(P.Status.PLANNER_ACK)

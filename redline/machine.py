@@ -29,7 +29,10 @@ from .gcode.actions import Command, Line, Sync
 POLL_S = 0.1          # STATUS_LITE request interval (RTS-X: 100 ms)
 SLOW_POLL_S = 0.5     # TODO(hw): RTS-X's rate for offsets / homed queries not yet read
 IO_POLL_S = 1.0       # outputs, inputs, spindle connection
-PREBUFFER = 8         # TODO(hw): lines acked before Cycle Start; RTS-X's value not yet read
+# Pre-buffering before Cycle Start: like RTS-X (USB capture 2026-11-16), send lines until the
+# controller first answers NACK (buffer full: 68 / 90 lines in two jobs), then Cycle Start. Also
+# start when the program has no more plain lines, or after PREBUFFER_MAX lines if no NACK comes.
+PREBUFFER_MAX = 200
 NACK_RETRY_S = 0.05
 DRAINED = (P.MachState.IDLE, P.MachState.STARVED)
 DRAINED_REPORTS = 2   # TODO(hw): consecutive idle/starved reports that mean "all motion done"
@@ -653,10 +656,12 @@ class Machine:
             job.pending_motion = True
             job.lines_since_start += 1
             nxt = job.queue[0][1] if job.queue else None
-            if not job.started and (job.lines_since_start >= PREBUFFER or not isinstance(nxt, Line)):
+            if not job.started and (job.lines_since_start >= PREBUFFER_MAX or not isinstance(nxt, Line)):
                 self._kick(job)
         elif code == St.PLANNER_NACK and job and job.waiting == "ack":
             job.retry_at = self.clock() + NACK_RETRY_S
+            if not job.started and job.lines_since_start:
+                self._kick(job)                  # buffer full: start, as RTS-X does
         elif code == St.PROGRAM_END:
             self._emit("program_end")
         elif code == St.TOOLCHANGE_REQUEST:
