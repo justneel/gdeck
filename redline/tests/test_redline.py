@@ -230,6 +230,39 @@ class MachineTests(unittest.TestCase):
         self.assertIn(("controller_setup", {"frames": 3}), ev)
         m.jog_by(1, 0, 0, 0, 0)                      # now allowed
 
+    # ---- E-stop (RTS-X: cycle stop + abort on ESTOP; + '>G5x' when back to IDLE)
+
+    def test_estop_stops_the_job_and_recovery_reselects_wcs(self):
+        m, fc, clock, ev = make()
+        m.modal.wcs = 1                                 # G55 active
+        m.run(["G1 X10 F100"] * 50)
+        run_until(m, clock, lambda: m.job is not None and fc.buffer)
+        fc.rx.clear()
+        fc.state = P.MachState.ESTOP
+        run_until(m, clock, lambda: m.job is None)
+        ops = [op for op, _ in fc.rx]
+        self.assertIn(0x05, ops)
+        self.assertIn(0x03, ops)
+        self.assertIn(("estop", {}), ev)
+        self.assertIn(("aborted", {}), ev)
+        fc.rx.clear()
+        fc.state = P.MachState.IDLE                     # E-stop released
+        run_until(m, clock, lambda: fc.sent(0x40))
+        self.assertEqual(fc.sent(0x40), [b">G55"])
+        ops = [op for op, _ in fc.rx]
+        self.assertLess(ops.index(0x05), ops.index(0x40))
+        self.assertLess(ops.index(0x03), ops.index(0x40))
+        self.assertIn(("recovered", {"previous": P.MachState.ESTOP}), ev)
+
+    def test_spindle_error_to_idle_at_power_on_resyncs_like_rtsx(self):
+        m, fc, clock, ev = make()
+        fc.state = P.MachState.SPINDLE_ERROR             # state 20 until the VFD answers
+        run_until(m, clock, lambda: m.status["state"] == P.MachState.SPINDLE_ERROR)
+        fc.rx.clear()
+        fc.state = P.MachState.IDLE
+        run_until(m, clock, lambda: fc.sent(0x40))
+        self.assertEqual(fc.sent(0x40), [b">G54"])
+
     def test_motion_block_refuses_motion(self):
         m, fc, clock, _ = make()
         m.motion_block = "settings not loaded"

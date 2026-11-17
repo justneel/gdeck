@@ -249,7 +249,10 @@ class FakeController:
             self.waiting_toolchange = False
             self.armed = None
             self.sysmode = P.SysMode.IDLE
-            self.state = P.MachState.IDLE
+            # Abort doesn't clear an E-stop or a fault (capture: state stayed ESTOP after RTS-X's
+            # abort until the button was released).
+            if self.state not in (P.MachState.ESTOP, P.MachState.MOTOR_ERROR, P.MachState.SPINDLE_ERROR):
+                self.state = P.MachState.IDLE
         elif op == 0xB0:
             self._tick()
             data = bytes([self.state, self.sysmode]) + struct.pack("<4f", *self.mpos) \

@@ -246,6 +246,24 @@ class Machine:
             self.job = None
             self._emit("aborted")
 
+    # States the controller leaves for IDLE once the problem is cleared; RTS-X then re-syncs.
+    RECOVER_FROM = (P.MachState.ESTOP, P.MachState.MOTOR_ERROR, P.MachState.SPINDLE_ERROR)
+
+    def _recover(self, state, prev):
+        """What RTS-X 1.6.3 does around an E-stop (USB capture 2026-11-16):
+        on ESTOP: cycle stop + abort (stop streaming, drop the job, end any routine);
+        back to IDLE from ESTOP (and from the power-on SPINDLE_ERROR): cycle stop + abort + an MDI
+        re-selecting the active work coordinate system ('>G54')."""
+        if state == P.MachState.ESTOP:
+            self.link.write(P.cycle_stop())
+            self.abort()
+            self._emit("estop")
+        elif state == P.MachState.IDLE and prev in self.RECOVER_FROM:
+            self.link.write(P.cycle_stop())
+            self.link.write(P.abort())
+            self.link.write(P.mdi("G%d" % (54 + int(self.modal.wcs or 0))))
+            self._emit("recovered", previous=prev)
+
     def home(self, axis):
         """0x10: tell the controller which axis is being homed (RTS-X requestHoming). The homing
         itself is redline.routines.homing; this alone doesn't move anything."""
@@ -528,6 +546,7 @@ class Machine:
                     job.started, job.lines_since_start = False, 0
                 if st["state"] != prev:
                     self._emit("state", state=st["state"], previous=prev)
+                    self._recover(st["state"], prev)
                 self._step_progress(st)
         elif kind == R.STATUS_CODE and data:
             self._on_status_code(data[0])
