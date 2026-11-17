@@ -99,6 +99,8 @@ class Machine:
         self.held = False
         self.listeners = []
         self._drained = 0
+        self._setup = None                 # frames to send on IDENT (set_up_on_connect)
+        self.motion_block = None           # reason motion is refused (e.g. settings not loaded)
         self._steps = deque()              # queued step jogs (x, y, z, a, speed)
         self._step = None                  # in flight: {"sent": t, "stopped": bool, "moved": bool}
         self._next_poll = 0.0
@@ -136,8 +138,29 @@ class Machine:
         self.link.write(P.request_wcs_offsets())
         self.link.write(P.request_homed())
         self.link.write(P.request_outputs())
-        self.link.write(P.request_tool_offset())
+        if self._setup is None:
+            self.link.write(P.request_tool_offset())
+            self.link.write(P.request_spindle_offset())
         self.request_settings()
+
+    def set_up_on_connect(self, frames):
+        """Frames to send as soon as the controller answers IDENT (before start()): the controller
+        settings, tool offset and spindle reference, as RTS-X does on every connect. Until they
+        are sent, motion is refused and offset replies are ignored (a freshly powered controller
+        reports its defaults, which must not overwrite the saved values)."""
+        self._setup = list(frames)
+
+    @property
+    def setup_pending(self):
+        return self._setup is not None
+
+    def _send_setup(self):
+        frames, self._setup = self._setup, None
+        for f in frames:
+            self.link.write(f)
+        self.link.write(P.request_tool_offset())
+        self.link.write(P.request_spindle_offset())
+        self._emit("controller_setup", frames=len(frames))
 
     # ------------------------------------------------------------ controller settings (not G-code)
 
@@ -384,7 +407,14 @@ class Machine:
                 self.routine = None
                 self._emit("routine_done", name=r.NAME, ok=r.ok, message=r.message)
 
+    def _require_ready(self):
+        if self._setup is not None:
+            raise RuntimeError("controller not set up yet")
+        if self.motion_block:
+            raise RuntimeError(self.motion_block)
+
     def _require_idle(self):
+        self._require_ready()
         if self.job or self.routine is not None:
             raise RuntimeError("machine is busy")
         if self.status["state"] not in MANUAL_OK:
@@ -392,6 +422,7 @@ class Machine:
 
     def _require_manual(self):
         """Jogging: like _require_idle, but a jog already in progress is fine."""
+        self._require_ready()
         if self.job or self.routine is not None:
             raise RuntimeError("jogging is disabled while a program is running")
         st = self.status["state"]
@@ -478,6 +509,8 @@ class Machine:
             if info["hardware"] is not None:
                 self.hardware = info["hardware"]
             self._emit("ident", text=self.ident, hardware=self.hardware)
+            if self._setup is not None:
+                self._send_setup()
         elif kind == R.JSON:
             msg = P.decode_json(data)
             if msg and msg.get("msgType") == "settings":
@@ -557,9 +590,13 @@ class Machine:
                 self.next_tool = n
                 self._emit("tool_select", tool=n)
         elif kind == R.TOOL_OFFSET:
-            self.tool_offset = P.decode_f32(data)
+            if self._setup is None:
+                self.tool_offset = P.decode_f32(data)
+                self._emit("tool_offset", mm=self.tool_offset)
         elif kind == R.SPINDLE_OFFSET:
-            self.spindle_offset = P.decode_f32(data)
+            if self._setup is None:
+                self.spindle_offset = P.decode_f32(data)
+                self._emit("spindle_offset", mm=self.spindle_offset)
         elif kind == R.TOOLSET_RESULT:
             self._emit("toolset_result", z=P.decode_f32(data))
         elif kind == R.SPINDLE_STATE and data:

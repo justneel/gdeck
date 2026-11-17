@@ -3,8 +3,12 @@ in the controller's JSON settings replies (0xA0, msgType "settings").
 
 No G-code here; nothing in this module sends anything.
 
-TODO(hw): whether the controller keeps 0x82 changes across a power cycle on its own. RTS-X 1.6.3 never
-sends 0x83 (save to flash). Check on the machine before relying on either.
+The controller does NOT keep these settings: USB capture on the owner's machine (2026-11-16) shows
+its JSON echoes holding firmware defaults (steps Y 20 / Z 50, max travel Y 400 / Z -190, ...) until
+RTS-X pushed its own values. The RTS-X build that runs on the Pi (1.6.3, Python 3.11) pushes them on
+every connect (39 x 0x82), then the tool offset (0x52) and spindle reference
+(0x77) from its RTS-StateTracker.conf. connect_settings() reproduces that list.
+Work offsets were kept by the controller; RTS-X doesn't push them.
 """
 import enum
 
@@ -95,3 +99,35 @@ def convert_json(kind, value):
     if kind == "log2s":
         return [max(0, int(v).bit_length() - 1) for v in vals]
     raise ValueError(kind)
+
+
+# Store keys connect_settings() reads (all imported from RTS-X.conf by ui.settings.store).
+CONNECT_KEYS = ("probe_speed", "probe_dimensions", "toolchange_mode", "spindle_mode", "spindle_delay",
+                "pwm_frequency", "pwm_max", "axis_reversed", "axis_resolution", "axis_velocity",
+                "axis_acceleration", "axis_min_travel", "axis_max_travel", "axis_home_position",
+                "rotary_enable", "input_inverted")
+
+
+def connect_settings(v):
+    """What RTS-X sends with 0x82 on every connect, in its order: [(number, axis, value)].
+
+    `v` maps CONNECT_KEYS to values (mm units, as stored). Matches the capture of RTS-X 1.6.3
+    connecting to the owner's machine frame for frame (39 frames). Stepper-driver settings
+    (microsteps, currents) are left out, as RTS-X left them out for this machine."""
+    out = [(Num.PROBE_SPEED, 0, float(v["probe_speed"]))]
+    dims = v["probe_dimensions"]
+    out += [(Num.PROBE_X, 0, float(dims[0])), (Num.PROBE_Y, 0, float(dims[1])),
+            (Num.PROBE_Z, 0, float(dims[2]))]
+    out += [(Num.TOOLCHANGE_MODE, 0, int(v["toolchange_mode"])),
+            (Num.SPINDLE_MODE, 0, int(v["spindle_mode"])),
+            (Num.SPINDLE_DELAY, 0, int(v["spindle_delay"])),
+            (Num.PWM_FREQUENCY, 0, int(v["pwm_frequency"])),
+            (Num.PWM_MAX, 0, int(v["pwm_max"]))]
+    out += [(Num.AXIS_REVERSED, a, int(bool(v["axis_reversed"][a]))) for a in range(4)]
+    for num, key in ((Num.RESOLUTION, "axis_resolution"), (Num.MAX_VELOCITY, "axis_velocity"),
+                     (Num.ACCELERATION, "axis_acceleration"), (Num.MIN_TRAVEL, "axis_min_travel"),
+                     (Num.MAX_TRAVEL, "axis_max_travel"), (Num.HOME_POSITION, "axis_home_position")):
+        out += [(num, a, float(v[key][a])) for a in range(4)]
+    out += [(Num.ROTARY_ENABLE, 0, int(bool(v["rotary_enable"]))),
+            (Num.INPUT_INVERTED, 0, int(v["input_inverted"]))]
+    return out

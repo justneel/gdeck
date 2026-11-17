@@ -158,6 +158,10 @@ class MachinePanel:
                      "" if connected else "Check the USB cable and that the controller is on.")]
         if not connected:
             return out
+        setup_ok = not getattr(m, "setup_pending", False) and not getattr(m, "motion_block", None)
+        out.append(Check(setup_ok, "Controller set up",
+                         "" if setup_ok else (getattr(m, "motion_block", None)
+                                              or "Sending the machine settings to the controller.")))
         out.append(Check(st != P.MachState.ESTOP, "E-stop released",
                          "Twist the E-stop button to release it."))
         out.append(Check(st != P.MachState.MOTOR_ERROR, "Motors OK",

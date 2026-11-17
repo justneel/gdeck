@@ -180,6 +180,64 @@ def run_until(m, clock, cond, limit=500):
 
 
 class MachineTests(unittest.TestCase):
+    # ---- set-up on connect (what RTS-X pushes; USB capture 2026-11-16)
+
+    OWNER = {"probe_speed": 1000.0, "probe_dimensions": [54.0, 54.0, 15.0], "toolchange_mode": 0,
+             "spindle_mode": 2, "spindle_delay": 0, "pwm_frequency": 1000, "pwm_max": 1000,
+             "axis_reversed": [False, True, True, False],
+             "axis_resolution": [125.0, 200.0, 200.0, 38.889],
+             "axis_velocity": [15240.0, 9525.0, 7620.0, 21600.0],
+             "axis_acceleration": [1800000.0, 1800000.0, 1800000.0, 750000.0],
+             "axis_min_travel": [0.0, 0.0, 0.0, -720.0], "axis_max_travel": [816.0, 816.0, -160.0, 720.0],
+             "axis_home_position": [0.0] * 4, "rotary_enable": False, "input_inverted": 0}
+    # (number, axis, raw 4 value bytes) exactly as RTS-X sent them to the owner's controller.
+    CAPTURED = [(23, 0, "00007a44"), (6, 0, "00005842"), (7, 0, "00005842"), (8, 0, "00007041"),
+                (16, 0, "00000000"), (14, 0, "02000000"), (15, 0, "00000000"), (20, 0, "e8030000"),
+                (21, 0, "e8030000"), (3, 0, "00000000"), (3, 1, "01000000"), (3, 2, "01000000"),
+                (3, 3, "00000000"), (11, 0, "0000fa42"), (11, 1, "00004843"), (11, 2, "00004843"),
+                (11, 3, "568e1b42"), (4, 0, "00206e46"), (4, 1, "00d41446"), (4, 2, "0020ee45"),
+                (4, 3, "00c0a846"), (5, 0, "00badb49"), (5, 1, "00badb49"), (5, 2, "00badb49"),
+                (5, 3, "001b3749"), (9, 0, "00000000"), (9, 1, "00000000"), (9, 2, "00000000"),
+                (9, 3, "000034c4"), (10, 0, "00004c44"), (10, 1, "00004c44"), (10, 2, "000020c3"),
+                (10, 3, "00003444"), (13, 0, "00000000"), (13, 1, "00000000"), (13, 2, "00000000"),
+                (13, 3, "00000000"), (22, 0, "00000000"), (28, 0, "00000000")]
+
+    def test_connect_settings_match_rtsx_byte_for_byte(self):
+        from redline import settings as S
+        got = [P.modify_setting(n, a, v) for n, a, v in S.connect_settings(self.OWNER)]
+        want = [P.frame(0x82, bytes([n, a]) + bytes.fromhex(h)) for n, a, h in self.CAPTURED]
+        self.assertEqual(got, want)
+
+    def test_setup_is_sent_on_ident_and_blocks_motion_until_then(self):
+        fc, clock, ev = FakeController(), Clock(), []
+        m = Machine(fc, clock=clock, on_event=lambda k, **i: ev.append((k, i)))
+        frames = [P.modify_setting(11, 1, 200.0), P.set_tool_offset(35.29), P.set_spindle_offset(158.04)]
+        m.set_up_on_connect(frames)                  # the fake starts with offsets 0, like a fresh controller
+        m.start()
+        self.assertTrue(m.setup_pending)
+        with self.assertRaises(RuntimeError):
+            m.jog_by(1, 0, 0, 0, 0)
+        self.assertEqual(fc.sent(0x82) + fc.sent(0x52), [])    # nothing before IDENT is answered
+        m.poll()                                     # IDENT reply arrives
+        self.assertFalse(m.setup_pending)
+        ops = [op for op, _ in fc.rx]
+        self.assertLess(ops.index(0x01), ops.index(0x82))
+        self.assertEqual(fc.sent(0x82), [bytes([11, 1]) + struct.pack("<f", 200.0)])
+        run_until(m, clock, lambda: m.tool_offset is not None and m.spindle_offset is not None)
+        self.assertAlmostEqual(m.tool_offset, 35.29, places=4)
+        self.assertAlmostEqual(m.spindle_offset, 158.04, places=4)
+        self.assertNotIn(("tool_offset", {"mm": 0.0}), ev)  # the stale 0 was never reported
+        self.assertIn(("controller_setup", {"frames": 3}), ev)
+        m.jog_by(1, 0, 0, 0, 0)                      # now allowed
+
+    def test_motion_block_refuses_motion(self):
+        m, fc, clock, _ = make()
+        m.motion_block = "settings not loaded"
+        for call in (lambda: m.jog_by(1, 0, 0, 0, 0), lambda: m.mdi("G0 X1"), lambda: m.home("X")):
+            with self.assertRaises(RuntimeError) as cm:
+                call()
+            self.assertIn("settings not loaded", str(cm.exception))
+
     # ---- step jogs (USB capture 2026-11-16: the controller ignores a step sent before it's IDLE)
 
     def test_fake_drops_a_step_sent_while_moving(self):

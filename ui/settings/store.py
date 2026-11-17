@@ -21,6 +21,7 @@ SCHEMA = {
     "delete_prompt": ("bool", True),
     "imperial_units": ("bool", False),            # default power-up units
     # General > Probe
+    "probe_speed": ("float", 1000.0),             # controller setting #23 (RTS-X MachSettings.probe_speed)
     "probe_coarse": ("float", 1000.0),
     "probe_fine": ("float", 100.0),
     "probe_dimensions": ("floats", [54.0, 54.0, 15.0]),
@@ -80,6 +81,8 @@ SCHEMA = {
     "probe_source": ("str", "block"),
     "probe_corner": ("str", "FL"),
     "spindle_reference": ("float", 0.0),          # mm, as sent with 0x77 (minus the setter reading)
+    "tool_offset": ("float", 0.0),                # mm, last tool length offset (0x52) the controller had
+    "offsets_time": ("float", 0.0),               # epoch s when tool_offset / spindle_reference were current
     "current_tool": ("int", 0),
     "tools": ("json", []),                        # [{"number", "diameter", "name"}] (mm, 0 = not set)
     # manual tool changes (ui/tooling.py)
@@ -159,6 +162,7 @@ class Store:
         self.path = os.path.join(self.dir, "settings.json")
         self.values = {k: copy.deepcopy(d) for k, (_kind, d) in SCHEMA.items()}
         self.imported_from = None
+        self.imported_mtime = 0.0           # RTS-X.conf's mtime at the last import
         self.problems = []                  # what couldn't be read (shown once, logged)
         self._listeners = []
         if os.path.exists(self.path):
@@ -213,6 +217,7 @@ class Store:
             self.problems.append("could not read %s: %s (using defaults)" % (self.path, e))
             return
         self.imported_from = data.pop("_imported_from", None)
+        self.imported_mtime = float(data.pop("_imported_mtime", 0.0) or 0.0)
         for k, v in data.items():
             if k not in SCHEMA:
                 continue
@@ -226,6 +231,7 @@ class Store:
         data = dict(self.values)
         if self.imported_from:
             data["_imported_from"] = self.imported_from
+            data["_imported_mtime"] = self.imported_mtime
         tmp = self.path + ".tmp"
         with open(tmp, "w") as f:
             json.dump(data, f, indent=1, sort_keys=True)
@@ -247,6 +253,10 @@ class Store:
             except (TypeError, ValueError) as e:
                 self.problems.append("RTS-X %s" % e)
         self.imported_from = conf_path
+        try:
+            self.imported_mtime = os.path.getmtime(conf_path)
+        except OSError:
+            self.imported_mtime = 0.0
         self.save()
         for fn in list(self._listeners):
             fn(None, None)

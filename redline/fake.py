@@ -74,6 +74,7 @@ class FakeController:
         self.spindle_connected = True
         self.spindle_rpm = 0
         self.tool_offset = 0.0
+        self.spindle_offset = 0.0
         self.homing_axis = None
         self.switches = [False] * 5
         self.armed = None            # None | 'probe' | 'toolset'
@@ -197,6 +198,11 @@ class FakeController:
             self.outputs[payload[0]] = bool(payload[1])
         elif op == 0x52:
             self.tool_offset = struct.unpack("<f", payload)[0]
+        elif op == 0x77:                         # the real one echoes SPINDLE_OFFSET unasked
+            self.spindle_offset = struct.unpack("<f", payload)[0]
+            self._reply(P.Reply.SPINDLE_OFFSET, struct.pack("<f", self.spindle_offset))
+        elif op == 0xDA:
+            self._reply(P.Reply.SPINDLE_OFFSET, struct.pack("<f", self.spindle_offset))
         elif op == 0x60:
             self.armed = "probe"
         elif op == 0x61:

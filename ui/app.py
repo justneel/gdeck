@@ -12,6 +12,7 @@ spindle, an error) the UI switches to Run, where a full-screen card says what to
 """
 import os
 import argparse
+import time
 import subprocess
 import sys
 
@@ -38,6 +39,7 @@ from .run.screen import RunScreen  # noqa: E402
 from .settings.editor import Editor  # noqa: E402
 from .settings.network import Network  # noqa: E402
 from .settings.screen import SettingsScreen  # noqa: E402
+from .settings import sync  # noqa: E402
 from .settings.store import Store  # noqa: E402
 from .tools.logic import ToolsPanel, startup_outputs  # noqa: E402
 from .tools.screen import ToolsScreen  # noqa: E402
@@ -52,8 +54,9 @@ TRASH_CHECK_MS = 3600 * 1000
 class Connection:
     """Owns the Machine: finds the port, polls it, drops it when the port goes away."""
 
-    def __init__(self, on_change, on_event, fake=False):
+    def __init__(self, on_change, on_event, fake=False, setup=None):
         self.on_change, self.on_event, self.fake = on_change, on_event, fake
+        self.setup = setup              # -> (frames, block reason, note): ui.settings.sync.plan
         self.machine, self.link = None, None
         self.error = None
 
@@ -76,6 +79,14 @@ class Connection:
                     return
                 self.link = L.SerialLink(port)
             self.machine = Machine(self.link, on_event=self.on_event)
+            if self.setup is not None:
+                frames, block, note = self.setup()
+                if frames is not None:
+                    self.machine.set_up_on_connect(frames)
+                # The desktop fake moves nothing: don't block it for a missing RTS-X.conf.
+                self.machine.motion_block = None if self.fake else block
+                if note:
+                    print(note, file=sys.stderr)
             self.machine.start()
             self.error = None
         except OSError as e:
@@ -110,7 +121,8 @@ class App:
         W.install_css()
         self.store = Store(store_dir, rtsx_conf=rtsx_conf)
         self.editor = Editor(self.store, None, units=self._units)
-        self.conn = Connection(self._connection_changed, self._machine_event, fake=fake)
+        self.conn = Connection(self._connection_changed, self._machine_event, fake=fake,
+                               setup=self._controller_setup)
         self.exit_code = 0
         self._outputs_done_for = None
         os.makedirs(F.job_dir(), exist_ok=True)
@@ -215,6 +227,14 @@ class App:
             return m.modal.units
         return "in" if self.store.get("imperial_units") else "mm"
 
+    def _controller_setup(self):
+        """On every (re)connect: what RTS-X pushes when it connects (ui.settings.sync)."""
+        changed = sync.refresh_from_rtsx(self.store)
+        if changed:
+            self.popups.message("Settings", "Machine settings were changed in stock RTS-X and have "
+                                "been copied: " + ", ".join(changed[:8]))
+        return sync.plan(self.store)
+
     def _connection_changed(self):
         m = self.conn.machine
         self.editor.machine = m
@@ -238,6 +258,11 @@ class App:
             self.popups.message("Homing failed", info.get("message", ""))
         if kind == "setting":
             self.editor.from_controller(info["key"], info["value"])
+        elif kind in ("tool_offset", "spindle_offset"):
+            # Keep what the controller has, so the next connect pushes it back (ui.settings.sync).
+            self.store.set("tool_offset" if kind == "tool_offset" else "spindle_reference",
+                           info["mm"], save=False)
+            self.store.set("offsets_time", time.time())
         elif kind == "ident":
             self._connection_changed()
         elif kind == "state" and m is not None and self._outputs_done_for is not m:

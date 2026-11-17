@@ -203,6 +203,7 @@ def request_motor_errors():  return frame(0xBE)
 def request_home_switches(): return frame(0xBF)   # RTS-X requestHomeSwitches (used while homing)
 def request_tool_diameter(): return frame(0xD0)
 def request_tool_offset():   return frame(0xD1)
+def request_spindle_offset(): return frame(0xDA)   # SPINDLE_OFFSET; also echoed after 0x77
 def request_spindle_state(): return frame(0xD2)   # SPINDLE_STATE: u8 VFD connected
 def request_spindle_current(): return frame(0xD3)
 def request_spindle_target(): return frame(0xD4)
