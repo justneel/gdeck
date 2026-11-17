@@ -16,7 +16,7 @@ What it does:
 """
 import os
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from redline import protocol as P
 from redline.machine import MANUAL_OK
@@ -25,16 +25,10 @@ from redline.gcode.toolpath import build, fmt_duration
 from redline.routines import ManualToolChange
 from redline.settings import ToolChangeMode
 
+from ..card import Prompt
+from ..tooling import Tooling
+
 MM_PER_IN = 25.4
-
-
-@dataclass
-class Prompt:
-    kind: str                     # 'toolchange' | 'spindle' | 'complete' | 'error' | 'confirm'
-    title: str
-    text: str
-    buttons: list = field(default_factory=list)    # [(id, label, style)]
-    steps: list = field(default_factory=list)      # tool change: [(text, 'done'|'now'|'todo')]
 
 
 @dataclass
@@ -62,6 +56,7 @@ class RunPanel:
         self.paused_total = 0.0
         self.last_result = None            # 'complete' | 'aborted' | 'error'
         self.toolchange = None             # ManualToolChange routine while one runs
+        self.tooling = Tooling(store)
         self.delete_after_run = bool(store.get("delete_after_run"))
         self.on_change = lambda: None      # the screen sets this (loaded file changed)
         self._spindle_prompted = None
@@ -123,7 +118,8 @@ class RunPanel:
             out.append("Lowest Z %.*f %s" % (3 if imperial else 2, tp.lo[2] / k, u))
         out.append("About %s" % fmt_duration(tp.seconds))
         if f.tools:
-            out.append("Tools: " + ", ".join("T%d" % t for t in f.tools))
+            names = self.tooling.label if self.tooling.mode() == "table" else (lambda t: "T%d" % t)
+            out.append("Tools: " + ", ".join(names(t) for t in f.tools))
         return out
 
     # ------------------------------------------------------------ state
@@ -200,8 +196,11 @@ class RunPanel:
                        "not turn.")
         f = self.file
         mode = self.store.get("toolchange_mode")
-        changes = bool(f and f.tools and (len(f.tools) > 1 or
-                                          f.tools[0] != self.store.get("current_tool")))
+        if self.tooling.mode() == "table":
+            changes = bool(f and f.tools and (len(f.tools) > 1 or
+                                              f.tools[0] != self.store.get("current_tool")))
+        else:
+            changes = bool(f and f.tools)          # every M6 runs the change in these modes
         if changes:
             if mode == ToolChangeMode.DISABLED:
                 out.append("The file changes tools (%s) but tool changes are off in Setup > Tool."
@@ -281,14 +280,14 @@ class RunPanel:
         elif kind == "routine_done" and info.get("name") == "toolchange" and self.toolchange:
             tc, self.toolchange = self.toolchange, None
             if info["ok"]:
-                self.store.set("current_tool", tc.next_tool)
+                self.tooling.changed(tc)
                 self.prompt = None
                 if tc.needs_z_reprobe:
                     self.prompt = Prompt("error", "Tool changed",
                                          "No tool setter: the new tool's length isn't known. The "
                                          "job continues with the old Z zero.", [("ok", "OK", "value")])
             else:
-                self.store.set("current_tool", 0)
+                self.tooling.lost()
                 if m is not None:
                     m.set_tool_offset(0.0)
                     m.abort()
@@ -316,17 +315,20 @@ class RunPanel:
         if m is None:
             return
         cur = self.store.get("current_tool")
-        if tool == 0:
+        if tool == 0 and self.tooling.mode() == "table":
             m.abort()
             self.prompt = Prompt("error", "Tool change", "The program asked for a tool change "
                                  "without a tool number (T). The job was stopped.",
                                  [("ok", "OK", "value")])
             return
-        if self.store.get("toolchange_mode") == ToolChangeMode.DISABLED or tool == cur:
+        if self.store.get("toolchange_mode") == ToolChangeMode.DISABLED or \
+                self.tooling.skip_program_change(tool):
             # RTS-X: same tool (or tool changes off) -> carry on without stopping.
             m.send(P.exit_system_mode())
             return
+        nxt, now = self.tooling.change_labels(tool)
         tc = ManualToolChange(self.store, next_tool=tool, current_tool=cur,
+                              next_label=nxt, current_label=now,
                               return_to=m.status["mpos"], spindle_rpm=m.spindle.get("rpm", 0),
                               spindle_target=m.spindle.get("target", 0),
                               spindle_reference=self.store.get("spindle_reference"),
@@ -344,20 +346,7 @@ class RunPanel:
         tc = self.toolchange
         if tc is None:
             return None
-        order = ["Raise Z, spindle off", "Move to the change position", "Change the tool",
-                 "Measure the tool", "Back to the job"]
-        st = tc.state
-        idx = {"IDLE": 0, "SAFE_Z": 0, "SPINDLE_SAFE": 0, "WAIT_CLEAR": 1, "GOTO_POS": 1,
-               "WAIT_POS": 1, "WAIT_LOWER": 1, "WAIT_USER": 2, "CHANGED": 3, "TOOLSET": 3}.get(st, 4)
-        steps = [(t, "done" if i < idx else "now" if i == idx else "todo") for i, t in enumerate(order)]
-        buttons = []
-        if tc.waiting == "clear":
-            buttons = [("tc_ok", "Machine is clear: move", "go")]
-        elif tc.waiting == "change":
-            buttons = [("tc_ok", "Done: T%d is in" % tc.next_tool, "go")]
-        buttons.append(("abort", "Abort job", "abort"))
-        return Prompt("toolchange", "Tool change: T%d" % tc.next_tool,
-                      tc.status or "Working...", buttons, steps)
+        return self.tooling.prompt(tc, self._units() == "in", "Abort job")
 
     def current_prompt(self):
         return self.toolchange_prompt() or self.prompt
@@ -365,8 +354,8 @@ class RunPanel:
     def press(self, button):
         """Answer the current prompt."""
         m = self.machine
-        if button == "tc_ok" and self.toolchange:
-            self.toolchange.confirm()
+        if self.toolchange and self.tooling.press(self.toolchange, button):
+            pass
         elif button == "spindle_done":
             if m is not None:
                 m.spindle_release()

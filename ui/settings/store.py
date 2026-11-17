@@ -81,7 +81,13 @@ SCHEMA = {
     "probe_corner": ("str", "FL"),
     "spindle_reference": ("float", 0.0),          # mm, as sent with 0x77 (minus the setter reading)
     "current_tool": ("int", 0),
-    "tools": ("json", []),                        # [{"number", "diameter", "name"}] (mm)
+    "tools": ("json", []),                        # [{"number", "diameter", "name"}] (mm, 0 = not set)
+    # manual tool changes (ui/tooling.py)
+    "tool_select": ("str", "table"),              # tool change asks for: 'table' | 'diameter' | 'none'
+    "tool_track_diameter": ("bool", True),
+    "tool_probe_diameter": ("bool", True),        # X/Y probing uses the loaded tool's diameter
+    "tool_diameters": ("json", [3.175, 6.35, 12.7]),   # mm, the "diameter" mode choices
+    "current_diameter": ("float", 0.0),           # mm, "diameter" mode: the loaded bit (0 = unknown)
     "files_sort": ("str", "name"),                # Files screen: 'name' | 'date'
     "spindle_rpm": ("int", 12000),                # Tools screen manual spindle speed
     "pad_config": ("json", {}),                    # ui/gamepad.py overrides of its DEFAULTS

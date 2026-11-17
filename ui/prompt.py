@@ -51,11 +51,17 @@ class PromptCover(Gtk.EventBox):
         text = W.label(p.text, wrap=True)
         text.set_max_width_chars(46)
         self.box.pack_start(text, False, False, 0)
-        row = Gtk.Box(spacing=18, homogeneous=True)
-        for ident, label, style in p.buttons:
-            row.pack_start(W.button(label, lambda i=ident: self.on_press(i), "big", style),
-                           True, True, 0)
-        self.box.pack_start(row, False, False, 0)
+        # One row; with several choices (a tool change's diameters) they wrap 3 per row and
+        # Stop / Abort gets its own row, away from them.
+        main = [b for b in p.buttons if b[2] != "abort"]
+        rows = [p.buttons] if len(main) <= 1 else \
+            [main[i:i + 3] for i in range(0, len(main), 3)] + [[b for b in p.buttons if b[2] == "abort"]]
+        for buttons in rows:
+            row = Gtk.Box(spacing=18, homogeneous=True)
+            for ident, label, style in buttons:
+                row.pack_start(W.button(label, lambda i=ident: self.on_press(i), "big", style),
+                               True, True, 0)
+            self.box.pack_start(row, False, False, 0)
         self.box.show_all()
         self.set_no_show_all(False)
         self.show_all()

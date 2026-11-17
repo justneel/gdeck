@@ -10,6 +10,7 @@ from redline.settings import SpindleMode, ToolChangeMode
 
 from .. import widgets as W
 from .. import features
+from ..tooling import MODES as TOOL_MODES, fmt_dia
 from . import presets as PR
 from .editor import MICROSTEPS
 
@@ -481,11 +482,85 @@ class SettingsScreen(Gtk.Box):
             lambda v, i=i: ed.set_manual_location(i, v),
             initial_fn=self._len_initial(lambda i=i: st.get("manual_toolchange_location")[i])))
             for i, text in enumerate(("X Position:", "Y Position:", "Z Position:"))])
-        general = self.page(self.group("Tool Change Mode", mode), self.group("Tool Setter", setter),
+        general = self.page(self.group("Tool Change Mode", mode),
+                            self.group("Manual Tool Changes", self._tool_tracking()),
+                            self.group("Tool Setter", setter),
                             self.group("Manual Change Position", manual))
         if not features.ATC:
             return general
         return self.subtabs([("General", general), ("Easy ATC", self._atc())])
+
+    def _tool_tracking(self):
+        """Ours: what a manual tool change asks for, and tool diameters (ui/tooling.py)."""
+        ed, st = self.ed, self.store
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        v.pack_start(self.check("Track tool diameter", lambda: st.get("tool_track_diameter"),
+                                ed.set_track_diameter), False, False, 0)
+        probe = self.check("Use tool diameter for probing", lambda: st.get("tool_probe_diameter"),
+                           ed.set_probe_with_diameter)
+        probe.set_margin_start(40)
+        v.pack_start(probe, False, False, 0)
+        hint = W.label("X/Y probing uses the loaded tool's diameter; if it has none, the Probe "
+                       "screen asks.", "hint", wrap=True)
+        hint.set_margin_start(40)
+        v.pack_start(hint, False, False, 0)
+        self._refreshers.append(lambda: probe.set_sensitive(bool(st.get("tool_track_diameter"))))
+
+        v.pack_start(W.label("When changing tools, ask for:"), False, False, 8)
+        radios = self.radios(list((text, key) for key, text in TOOL_MODES),
+                             lambda: st.get("tool_select"), ed.set_tool_select)
+        for r in radios:
+            r.get_child().set_line_wrap(True)
+            v.pack_start(r, False, False, 0)
+        dia_radio = radios[1]
+        self._refreshers.append(lambda: dia_radio.set_sensitive(bool(st.get("tool_track_diameter"))))
+
+        head = Gtk.Box(spacing=12)
+        head.pack_start(W.label("Diameters to choose from:"), True, True, 0)
+        add = W.button("+ Add", lambda: self.pop.number(
+            "Add diameter", "Bit diameter (%s):" % ed.len_unit(),
+            lambda val: self._report(ed.add_tool_diameter(val), "Diameters"), negative=False), "seg")
+        head.pack_end(add, False, False, 0)
+        dias = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.pack_start(head, False, False, 0)
+        box.pack_start(dias, False, False, 0)
+        box.set_margin_start(40)
+        v.pack_start(box, False, False, 0)
+        shown = [None]
+
+        def refresh_dias():
+            if st.get("tool_select") == "diameter" and st.get("tool_track_diameter"):
+                head.show_all()
+                dias.show_all()
+                box.show()
+            else:
+                box.hide()
+            key = (tuple(sorted(st.get("tool_diameters"))), ed.imperial())
+            if key == shown[0]:
+                return
+            shown[0] = key
+            for c in dias.get_children():
+                dias.remove(c)
+            if not key[0]:
+                dias.pack_start(W.label("None yet: tool changes just ask you to tap Done.", "hint",
+                                        wrap=True), False, False, 0)
+            for i, mm in enumerate(key[0]):
+                row = Gtk.Box(spacing=12)
+                b = W.button(fmt_dia(mm, ed.imperial()), None, "value")
+                b.connect("clicked", lambda _b, i=i, mm=mm: self.pop.number(
+                    "Diameter", "Bit diameter (%s):" % ed.len_unit(),
+                    lambda val, i=i: self._report(ed.set_tool_diameter(i, val), "Diameters"),
+                    initial="%.4g" % ed.from_mm(mm), negative=False))
+                b.set_hexpand(True)
+                row.pack_start(b, True, True, 0)
+                row.pack_end(W.button("Delete", lambda i=i: self._report(ed.delete_tool_diameter(i)),
+                                      "seg"), False, False, 0)
+                dias.pack_start(row, False, False, 0)
+            dias.show_all()
+        box.set_no_show_all(True)          # shown only in "diameter" mode (refresh_dias)
+        self._refreshers.append(refresh_dias)
+        return v
 
     def _atc(self):
         ed, st = self.ed, self.store

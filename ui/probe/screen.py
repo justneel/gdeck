@@ -16,6 +16,7 @@ from redline.routines.probing import CORNERS  # noqa: E402
 from .. import widgets as W  # noqa: E402
 from ..jogpad import JogPad  # noqa: E402
 from ..topbar import TopBar  # noqa: E402
+from ..tooling import fmt_dia  # noqa: E402
 from .logic import MODES, SOURCES  # noqa: E402
 
 
@@ -121,7 +122,9 @@ class ProbeScreen(Gtk.Box):
         self.dia = W.label("", "small")
         self.dia.set_hexpand(True)
         row.pack_start(self.dia, True, True, 0)
-        row.pack_end(W.button("Tool diameter…", self._diameter, "seg"), False, False, 0)
+        self.dia_btn = W.button("Tool diameter…", self._diameter, "seg")
+        self.dia_btn.set_no_show_all(True)        # only when probing doesn't use the tool's
+        row.pack_end(self.dia_btn, False, False, 0)
         setup.pack_start(row, False, False, 0)
         test = Gtk.Box(spacing=12)
         test.pack_start(W.label("Probe test:", "small"), False, False, 0)
@@ -159,8 +162,8 @@ class ProbeScreen(Gtk.Box):
         d, _src = self.probe.tool_diameter()
         imperial = self.panel.units() == "in"
         k = 25.4 if imperial else 1.0
-        self.popups.number("Tool diameter", "Diameter of the bit in the spindle (%s). 0 = use the "
-                           "tool table." % ("in" if imperial else "mm"),
+        self.popups.number("Tool diameter", "Diameter of the bit in the spindle (%s)."
+                           % ("in" if imperial else "mm"),
                            lambda v: (self.probe.set_diameter(v * k), self.refresh()),
                            initial=("%g" % round(d / k, 4)) if d else "", negative=False)
 
@@ -169,9 +172,23 @@ class ProbeScreen(Gtk.Box):
         if not ok:
             self.popups.message("Can't probe", why)
             return
+        if not self.probe.needs_diameter():
+            self._confirm_start()
+            return
+        # X/Y with no known diameter: ask (and maybe save it to the tool), then confirm
+        imperial = self.panel.units() == "in"
+        k = 25.4 if imperial else 1.0
+        text, check = self.probe.ask_diameter()
+
+        def got(v, save=False):
+            self._confirm_start(v * k, save)
+        self.popups.number("Tool diameter", "%s (%s)" % (text, "in" if imperial else "mm"), got,
+                           negative=False, positive=True, check=check)
+
+    def _confirm_start(self, diameter=None, save=False):
         self.popups.confirm("Start probing", "%s\n\nThe probe clip is on the bit and the test "
                             "above lights up when you touch the block?" % self.probe.description(),
-                            lambda: self._report(self.probe.start()), yes="Probe")
+                            lambda: self._report(self.probe.start(diameter, save)), yes="Probe")
 
     def _report(self, msg):
         if msg:
@@ -188,9 +205,9 @@ class ProbeScreen(Gtk.Box):
         self.desc.set_text(p.description())
         d, src = p.tool_diameter()
         imperial = v.units == "in"
-        self.dia.set_text("Tool diameter: %s (%s)" % (
-            ("%.4f in" % (d / 25.4)) if imperial else ("%.3f mm" % d), src) if d else
-            "Tool diameter: not set" + (" (needed for X/Y)" if p.mode == "XYZ" else ""))
+        self.dia.set_text("Tool diameter: %s (%s)" % (fmt_dia(d, imperial), src) if d else
+                          "Tool diameter: not set" + (" (asked at Start)" if p.mode == "XYZ" else ""))
+        self.dia_btn.set_visible(not p.uses_tool_diameter())
         t = p.touching()
         self.touch.set_text("TOUCHING" if t else "not touching" if t is not None else "?")
         for c in ("ready", "busy", "bad", "warn"):

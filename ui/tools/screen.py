@@ -6,11 +6,9 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
-from redline.routines.toolchange import ManualToolChange  # noqa: E402
-
 from .. import widgets as W  # noqa: E402
 from ..prompt import PromptCover  # noqa: E402
-from ..run.logic import Prompt  # noqa: E402
+from ..tooling import fmt_dia  # noqa: E402
 from ..topbar import TopBar  # noqa: E402
 
 
@@ -35,15 +33,19 @@ class ToolsScreen(Gtk.Overlay):
         v = W.vbox(10)
         v.pack_start(W.label("Tool in the spindle", "colhead"), False, False, 0)
         self.cur = W.label("", "big-num")
+        self.cur.set_no_show_all(True)
         v.pack_start(self.cur, False, False, 0)
         self.cur_info = W.label("", "small", wrap=True)
         v.pack_start(self.cur_info, False, False, 0)
         row = Gtk.Box(spacing=12, homogeneous=True)
         self.btns = []
-        for text, fn in (("Change tool…", self._change), ("Set tool number…", self._set_number)):
-            b = W.button(text, fn, "cell")
-            self.btns.append(b)
-            row.pack_start(b, True, True, 0)
+        b = W.button("Change tool…", self._change, "cell")
+        self.btns.append(b)
+        row.pack_start(b, True, True, 0)
+        self.set_btn = W.button("", self._set_current, "cell")   # label/visibility per mode
+        self.set_btn.set_no_show_all(True)
+        self.btns.append(self.set_btn)
+        row.pack_start(self.set_btn, True, True, 0)
         v.pack_start(row, False, False, 0)
         body.pack_start(W.section(v), False, False, 0)
 
@@ -74,7 +76,9 @@ class ToolsScreen(Gtk.Overlay):
         v.pack_start(head, False, False, 0)
         self.table = W.vbox(8)
         v.pack_start(self.table, False, False, 0)
-        body.pack_start(W.section(v), False, False, 0)
+        self.table_section = W.section(v)
+        self.table_section.set_no_show_all(True)       # table mode only (refresh)
+        body.pack_start(self.table_section, False, False, 0)
 
         # spindle
         v = W.vbox(10)
@@ -114,13 +118,41 @@ class ToolsScreen(Gtk.Overlay):
         if msg:
             self.popups.message(title, msg)
 
+    def _imperial(self):
+        return self.panel.units() == "in"
+
     def _change(self):
-        self.popups.number("Change tool", "Number of the tool to put in (1-255). The machine "
-                           "raises Z, goes to the tool change position and waits for you.",
+        tl = self.tools.tooling
+        go = "The machine raises Z, goes to the tool change position and waits for you."
+        if tl.mode() != "table":
+            more = (" Then tap the new bit's diameter." if tl.mode() == "diameter" and tl.diameters()
+                    else "")
+            self.popups.confirm("Change tool", go + more,
+                                lambda: self._report(self.tools.change_tool()), yes="Change")
+            return
+        cur = tl.current_tool()
+        options = [(tl.label(t["number"]) if not t.get("name") else
+                    "%s (T%d)" % (t["name"], t["number"]),
+                    lambda n=t["number"]: self._report(self.tools.change_tool(n)))
+                   for t in tl.table() if t["number"] != cur]
+        options.append(("Other tool number…", self._change_number))
+        self.popups.choose("Change tool", "Which tool goes in? " + go, options)
+
+    def _change_number(self):
+        self.popups.number("Change tool", "Number of the tool to put in (1-255).",
                            lambda n: self._report(self.tools.change_tool(int(n))), integer=True,
                            negative=False)
 
-    def _set_number(self):
+    def _set_current(self):
+        tl = self.tools.tooling
+        if tl.mode() == "diameter":
+            imperial = self._imperial()
+            opts = [(fmt_dia(d, imperial), lambda d=d: self._report(self.tools.set_current_diameter(d)))
+                    for d in tl.diameters()]
+            opts.append(("Unknown", lambda: self._report(self.tools.set_current_diameter(0))))
+            self.popups.choose("Diameter in the spindle", "Which diameter is in the spindle now? "
+                               "(Nothing moves.)", opts)
+            return
         self.popups.number("Tool number", "Which tool is in the spindle now? 0 = none. (Nothing "
                            "moves; the tool length offset stays as it is.)",
                            lambda n: self._report(self.tools.set_current_tool(int(n))),
@@ -156,21 +188,29 @@ class ToolsScreen(Gtk.Overlay):
         self._report(self.tools.toggle_output(i))
 
     def _edit_tool(self, t):
+        """Number -> name (optional) -> diameter (when tracking diameters; 0 = not set)."""
         t = t or {"number": max([x["number"] for x in self.tools.table()] + [0]) + 1,
                   "diameter": 0.0, "name": ""}
-        imperial = self.panel.units() == "in"
+        imperial = self._imperial()
         k = 25.4 if imperial else 1.0
+        track = self.tools.tooling.tracks_diameter()
+
+        def save():
+            self._report(self.tools.save_tool(t["number"], t.get("diameter") or 0.0, t["name"]))
+            self._table_key = None
 
         def save_dia(d):
             t["diameter"] = d * k
-            self._report(self.tools.save_tool(t["number"], t["diameter"], t["name"]))
-            self._table_key = None
+            save()
 
         def ask_dia(name):
-            t["name"] = name
-            self.popups.number("T%d diameter" % t["number"], "Cutting diameter (%s):"
+            t["name"] = name.strip()
+            if not track:
+                save()
+                return
+            self.popups.number("T%d diameter" % t["number"], "Cutting diameter (%s). 0 = not set."
                                % ("in" if imperial else "mm"), save_dia,
-                               initial=("%g" % round(t["diameter"] / k, 4)) if t["diameter"] else "",
+                               initial=("%g" % round(t["diameter"] / k, 4)) if t.get("diameter") else "0",
                                negative=False)
 
         def ask_name(n):
@@ -178,7 +218,8 @@ class ToolsScreen(Gtk.Overlay):
             t["number"] = int(n)
             if old != t["number"] and self.tools.tool(old):
                 self.tools.delete_tool(old)
-            self.popups.text("T%d name" % t["number"], "Short description (e.g. 1/4 downcut):",
+            self.popups.text("T%d name" % t["number"], "Name shown instead of T%d (e.g. 1/4 downcut). "
+                             "Leave empty for T%d." % (t["number"], t["number"]),
                              ask_dia, initial=t["name"], max_len=24)
         self.popups.number("Tool number", "Tool number (1-255):", ask_name,
                            initial=str(t["number"]), integer=True, negative=False)
@@ -189,30 +230,34 @@ class ToolsScreen(Gtk.Overlay):
                             yes="Delete")
 
     def _press(self, ident):
-        if ident == "tc_ok":
-            self.tools.confirm()
-        elif ident == "abort":
-            self.tools.stop()
+        self.tools.press(ident)
 
     # ------------------------------------------------------------ refresh
 
     def _refresh_table(self, imperial):
         rows = self.tools.table()
-        key = (tuple((t["number"], t["diameter"], t["name"]) for t in rows), imperial,
-               self.tools.current_tool())
+        track = self.tools.tooling.tracks_diameter()
+        key = (tuple((t["number"], t.get("diameter"), t.get("name")) for t in rows), imperial,
+               self.tools.current_tool(), track)
         if key == self._table_key:
             return
         self._table_key = key
         for c in self.table.get_children():
             self.table.remove(c)
         if not rows:
-            self.table.pack_start(W.label("No tools yet. Add your bits so probing knows their "
-                                          "diameter.", "hint", wrap=True), False, False, 0)
+            self.table.pack_start(W.label("No tools yet. Add your bits to give them names%s." %
+                                          (" and diameters (for probing)" if track else ""),
+                                          "hint", wrap=True), False, False, 0)
         for t in rows:
             row = Gtk.Box(spacing=12)
             cur = " (in the spindle)" if t["number"] == self.tools.current_tool() else ""
-            dia = ("%.4f in" % (t["diameter"] / 25.4)) if imperial else ("%.3f mm" % t["diameter"])
-            lbl = W.label("T%d  %s  ·  %s%s" % (t["number"], t["name"] or "", dia, cur), "small")
+            bits = ["T%d" % t["number"]]
+            if t.get("name"):
+                bits.append(t["name"])
+            if track:
+                d = t.get("diameter") or 0.0
+                bits.append(fmt_dia(d, imperial) if d else "no diameter")
+            lbl = W.label("  ·  ".join(bits) + cur, "small")
             lbl.set_hexpand(True)
             row.pack_start(lbl, True, True, 0)
             row.pack_end(W.button("Delete", lambda n=t["number"]: self._delete_tool(n), "seg"),
@@ -226,14 +271,27 @@ class ToolsScreen(Gtk.Overlay):
         self.topbar.refresh(v, self.tool_text())
         tl = self.tools
         imperial = v.units == "in"
+        tooling = tl.tooling
+        mode = tooling.mode()
         n = tl.current_tool()
-        t = tl.tool(n)
-        self.cur.set_text("T%d" % n if n else "No tool")
-        off = tl.tool_offset()
+        d = tooling.current_diameter()
         bits = []
-        if t:
-            bits.append(t["name"] or "")
-            bits.append(("%.4f in" % (t["diameter"] / 25.4)) if imperial else ("%.3f mm" % t["diameter"]))
+        if mode == "table":
+            self.cur.set_text(tooling.label(n) if n else "No tool")
+            if n and tooling.tool(n) and tooling.tool(n).get("name"):
+                bits.append("T%d" % n)
+            if n and tooling.tracks_diameter():
+                bits.append(fmt_dia(d, imperial) if d else "no diameter")
+        elif mode == "diameter":
+            self.cur.set_text("⌀" + fmt_dia(d, imperial) if d else "Diameter unknown")
+        self.cur.set_visible(mode != "none")
+        self.set_btn.set_label("Set diameter…" if mode == "diameter" else "Set tool number…")
+        self.set_btn.set_visible(mode != "none")
+        if (mode == "table") != self.table_section.get_visible():
+            if mode == "table":
+                self.table_section.get_child().show_all()
+            self.table_section.set_visible(mode == "table")
+        off = tl.tool_offset()
         if off is not None:
             bits.append("length offset " + (("%.4f in" % (off / 25.4)) if imperial else ("%.3f mm" % off)))
         self.cur_info.set_text(" · ".join(b for b in bits if b) or " ")
@@ -267,15 +325,4 @@ class ToolsScreen(Gtk.Overlay):
             W.set_class(b, "selected", bool(on))
             b.set_sensitive(m is not None)
         # tool change from this screen: same card as in a job
-        r = tl.routine if running else None
-        if isinstance(r, ManualToolChange):
-            buttons = []
-            if r.waiting == "clear":
-                buttons = [("tc_ok", "Machine is clear: move", "go")]
-            elif r.waiting == "change":
-                buttons = [("tc_ok", "Done: T%d is in" % r.next_tool, "go")]
-            buttons.append(("abort", "Stop", "abort"))
-            self.cover.show_prompt(Prompt("toolchange", "Tool change: T%d" % r.next_tool,
-                                          r.status or "Working…", buttons))
-        else:
-            self.cover.show_prompt(None)
+        self.cover.show_prompt(tl.toolchange_prompt(imperial))

@@ -9,7 +9,9 @@ Sequence:
 The controller then carries on with the program when the routine leaves system mode.
 
 `waiting` is the prompt the UI must show while the routine waits for the user (confirm()): "the
-machine will move rapidly, confirm it's clear", then "change the tool".
+machine will move rapidly, confirm it's clear", then "change the tool". `next_label` / `current_label` are what
+the prompts call the tools (the UI passes tool names, or "the new bit" when it doesn't track
+tool numbers); `chosen_diameter` is where the UI records the diameter the user picked.
 
 Notes:
   - Without a tool setter (toolset_enable off) the measurement is
@@ -28,9 +30,14 @@ class ManualToolChange(Routine):
     SYSTEM_MODE = P.SystemMode.TOOL_CHANGE
 
     def __init__(self, settings, next_tool, current_tool=0, return_to=None, spindle_rpm=0,
-                 spindle_target=0, spindle_reference=0.0, old_tool_offset=0.0, unload_only=False):
+                 spindle_target=0, spindle_reference=0.0, old_tool_offset=0.0, unload_only=False,
+                 next_label=None, current_label=None):
         super().__init__(settings)
         self.next_tool, self.current_tool = int(next_tool), int(current_tool)
+        # What the prompts call the tools (the UI's names: "T3", "1/4 downcut", "the new bit").
+        self.next_label = next_label or "tool T%d" % self.next_tool
+        self.current_label = current_label or "tool T%d" % self.current_tool
+        self.chosen_diameter = None            # set by the UI when the user picks a diameter (mm)
         self.return_to = list(return_to) if return_to is not None else None   # machine pos, mm
         if self.return_to is not None:
             self.return_to[2] -= float(old_tool_offset or 0.0)
@@ -100,10 +107,10 @@ class ManualToolChange(Routine):
             self.waiting = "clear"
             self.state = "WAIT_CLEAR"
             self._deadline = None
-            self.status = ("Remove tool T%d. The machine will move to the tool change position."
-                           % self.current_tool if self.unload_only else
-                           "Program wants tool T%d. The machine will move rapidly to the tool change "
-                           "position." % self.next_tool)
+            self.status = ("Remove %s. The machine will move to the tool change position."
+                           % self.current_label if self.unload_only else
+                           "Next: %s. The machine will move rapidly to the tool change "
+                           "position." % self.next_label)
         elif st == "WAIT_CLEAR":
             return
         elif st == "GOTO_POS":
@@ -125,8 +132,8 @@ class ManualToolChange(Routine):
             self._deadline = None
             self.waiting = "change"
             self.state = "WAIT_USER"
-            self.status = ("Remove tool T%d, then tap Done." % self.current_tool if self.unload_only
-                           else "Put in tool T%d, then tap Done." % self.next_tool)
+            self.status = ("Remove %s, then tap Done." % self.current_label if self.unload_only
+                           else "Put in %s, then tap Done." % self.next_label)
         elif st == "WAIT_USER":
             return
         elif st == "CHANGED":

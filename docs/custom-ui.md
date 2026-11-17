@@ -27,9 +27,12 @@ ui/
   tools/   logic.py   tool, tool setter, tool change, tool table, spindle, outputs    screen.py
   settings/ store.py, editor.py, rtsx_import.py, presets.py, network.py, screen.py
   web/     server.py  upload page (stdlib http.server, port 80 via a redirect to 8000)
+  tooling.py          tool in the spindle: tool-change modes, names, diameters, the tool-change card
+  card.py             the step card's content (Prompt), no GTK
   features.py         what this version leaves out (RapidChange ATC, rotary axis)
   tests/   test_machine.py, test_screens.py, test_settings.py (headless);
-           render_machine.py, render_screens.py, render_settings.py (GTK offscreen, PNGs)
+           render_machine.py, render_screens.py, render_settings.py, render_tooling.py
+           (GTK offscreen, PNGs)
 ```
 
 Behaviour lives in the non-GTK `logic.py` modules (unit-tested); `screen.py` files only lay out.
@@ -99,16 +102,21 @@ the UI switches to Run and shows a full-screen card.
   button becomes Resume; the streamer never sends Cycle Start while held.
 - **M6:** the controller stops with TOOLCHANGE_REQUEST; the card shows the steps (raise Z and spindle
   off → "Machine is clear: move" → "Done: T3 is in" → measure → back to the job) and the job
-  continues on its own (`redline.routines.ManualToolChange`). Same tool or tool
-  changes off: carries on (RTS-X does the same). RapidChange ATC jobs are refused (not in this version).
+  continues on its own (`redline.routines.ManualToolChange`). What the card asks
+  depends on the tool change mode (see "Manual tool changes" below). Tool changes off, or (table mode
+  only) the same tool: carries on (RTS-X does the same). RapidChange ATC jobs are refused (not in
+  this version).
 - Manual spindle (`SPINDLE_USER_ON/OFF`): card "Turn the spindle ON, then Continue" (0x70).
 - End: "Program complete" card (if on in Setup), then delete-after-run moves the file to the trash.
 
 ## Probe screen
 
 X, Y and Z / Z only; Probe block / On the workpiece; corner picked on a top-view drawing (tap near
-a corner). Tool diameter from the tool table (current tool) or typed in; X/Y probing refuses
-without it. Live probe test (0xB4 every refresh): touch the block to the bit, it lights up. Start
+a corner). Tool diameter: with "Use tool diameter for probing" on, the loaded tool's; if it has
+none, Start asks for it (number pad), with a checkbox "Set this diameter on <tool>" (default off)
+in table / diameter mode: ticked saves it to the tool table entry / loaded diameter, unticked uses it
+for this run only. Setting off: a typed-in diameter ("Tool diameter…", asked at Start if missing,
+remembered). Z only never needs it. Live probe test (0xB4 every refresh): touch the block to the bit, it lights up. Start
 asks first; Stop aborts. The shared jog pad (compact) to place the bit. Choices are remembered.
 
 ## Files screen
@@ -121,11 +129,30 @@ job files (USB). Trash: Restore (to where it was), Delete forever, Empty trash. 
 
 ## Tools screen
 
-Tool in the spindle (number, name, diameter, length offset); Change tool (manual tool change routine,
-same card as in a job) and Set tool number (no motion). Tool setter: Measure tool, Spindle
-reference (no tool in the spindle; keeps work Z), Reset offset. Tool table (number, name, diameter;
-used for probing). Spindle on / off at a set RPM (not during a job). Outputs 0–3 with their labels,
+Tool in the spindle (name or number, diameter, length offset); Change tool (manual tool change
+routine, same card as in a job) and Set tool number / Set diameter (no motion), per mode below.
+Tool setter: Measure tool, Spindle reference (no tool in the spindle; keeps work Z), Reset offset.
+Tool table (table mode only: number, optional name, optional diameter). Spindle on / off at a set RPM (not during a job). Outputs 0–3 with their labels,
 tap to toggle, "(start-up)" marks the ones switched on at start-up.
+
+## Manual tool changes (owner, 2026-11-16; `ui/tooling.py`)
+
+No ATC in this version; the tool setter is supported. Setup > Tool > Manual Tool Changes:
+
+- **When changing tools, ask for** (`tool_select`):
+  - *Which tool, from the tool table* (default, as RTS-X). Tools can have a name, shown everywhere
+    instead of "T3" (top bar, Tools, tool-change card, Run file card), and a diameter. Change tool
+    on the Tools screen lists the table by name (+ "Other tool number…"). A program's `M6 T3` with
+    T3 already in is skipped.
+  - *Only the new bit's diameter*, from a list set right there (Add / edit / Delete, shown in display
+    units, stored in mm). The card's "change" step shows one button per diameter; it always runs,
+    even for the same diameter. Every M6 runs the change (tool numbers aren't tracked). Top bar:
+    "⌀6.35 mm". Needs "Track tool diameter".
+  - *Nothing*: every tool change just runs (move, "Done: new bit is in", measure). M6 without a T
+    number is fine here (table mode stops the job, as before).
+- **Track tool diameter** (`tool_track_diameter`): off hides diameters in the tool table; turning
+  it off while in diameter mode switches to "Nothing".
+  - **Use tool diameter for probing** (`tool_probe_diameter`): see the Probe screen.
 
 ## Setup screen
 
@@ -134,6 +161,7 @@ Same tabs and fields as RTS-X 1.6.3, plus:
 | Tab | Added |
 | --- | --- |
 | General > Preferences | Show "Program complete" when a job ends; Empty the trash after N days |
+| Tool | Manual Tool Changes: track diameter, use it for probing, what a change asks for, diameter list |
 | I/O | Outputs on at start-up (4 checkboxes) |
 | Network | name, addresses, the upload page address; Wi-Fi scan / connect / forget (`sudo nmcli`, as RTS-X) |
 | Joystick | gamepad detect, live test, use for jogging, stick axes (tap, push the stick) with reverse, dead zone, buttons (tap, press): slower, faster, only X / Y / Z while held |
@@ -203,6 +231,10 @@ python3 ui/tests/test_settings.py
 
 ```bash
 /opt/homebrew/bin/python3.14 ui/tests/render_settings.py <out_dir>
+```
+
+```bash
+/opt/homebrew/bin/python3.14 ui/tests/render_tooling.py <out_dir>
 ```
 
 Desktop run: `RCNC_JOB_DIR=/tmp/jobs python3.14 -m ui.app --fake --settings-dir /tmp/x` (add

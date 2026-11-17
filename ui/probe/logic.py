@@ -1,8 +1,12 @@
 """The Probe screen's behaviour, without GTK (unit-tested).
 
 Choices (remembered): Z only or X/Y/Z; probe block or directly on a conductive workpiece; which
-corner (front-left, front-right, back-left, back-right). The tool diameter comes from the tool
-table for the current tool, or is typed in. Start runs redline.routines.Probing.
+corner (front-left, front-right, back-left, back-right). Start runs redline.routines.Probing.
+
+Tool diameter for X/Y (ui/tooling.py): with "Use tool diameter for probing" on, the loaded tool's
+diameter. If it has none, the screen asks at Start (ask_diameter()); in table / diameter mode the
+answer can also be saved to the tool (checkbox, default off), otherwise it's used for that run
+only. With the setting off: the diameter typed in on this screen (remembered while the UI runs).
 
 Also a live "probe test": while the screen is open the probe input (0xB4) is read every 0.25 s,
 so touching the block to the bit shows "Touching". Check it before every probe run.
@@ -11,6 +15,8 @@ from redline import protocol as P
 from redline.machine import MANUAL_OK
 from redline.routines import Probing
 from redline.routines.probing import CORNERS
+
+from ..tooling import Tooling
 
 SOURCES = (("block", "Probe block"), ("workpiece", "On the workpiece"))
 MODES = (("XYZ", "X, Y and Z"), ("Z", "Z only"))
@@ -21,12 +27,13 @@ class ProbePanel:
     def __init__(self, machine, store, tools=None):
         self._machine = machine
         self.store = store
-        self.tools = tools                 # ToolsPanel: current tool's diameter
+        self.tools = tools                 # ToolsPanel (unused now; kept for the callers)
+        self.tooling = tools.tooling if tools is not None else Tooling(store)
         self.mode = store.get("probe_mode") if store.get("probe_mode") in ("XYZ", "Z") else "XYZ"
         self.source = store.get("probe_source") if store.get("probe_source") in ("block", "workpiece") \
             else "block"
         self.corner = store.get("probe_corner") if store.get("probe_corner") in CORNERS else "FL"
-        self.diameter = None               # typed-in diameter (mm), None = from the tool table
+        self.diameter = None               # typed-in diameter (mm), when not using the tool's
         self.routine = None
         self.result = None                 # (ok, text) of the last run
 
@@ -51,15 +58,36 @@ class ProbePanel:
     def set_diameter(self, mm):
         self.diameter = float(mm) if mm else None
 
+    def uses_tool_diameter(self):
+        return self.tooling.probe_uses_diameter()
+
     def tool_diameter(self):
-        """(mm, where it came from)."""
-        if self.diameter is not None:
-            return self.diameter, "typed in"
-        if self.tools is not None:
-            d = self.tools.current_diameter()
+        """(mm, where it came from); 0.0 = not known (Start will ask)."""
+        tl = self.tooling
+        if tl.probe_uses_diameter():
+            d = tl.current_diameter()
             if d:
-                return d, "T%d in the tool table" % self.store.get("current_tool")
+                where = tl.label(tl.current_tool()) if tl.mode() == "table" else "loaded bit"
+                return d, where
+            return 0.0, "not set"
+        if self.diameter:
+            return self.diameter, "typed in"
         return 0.0, "not set"
+
+    def needs_diameter(self):
+        """X/Y probing with no known diameter: ask for one at Start."""
+        return self.mode == "XYZ" and self.tool_diameter()[0] <= 0
+
+    def ask_diameter(self):
+        """What to ask when the diameter is missing: (text, checkbox label or None)."""
+        tl = self.tooling
+        if not tl.probe_uses_diameter():
+            return "Diameter of the bit in the spindle (X/Y probing needs it).", None
+        if tl.can_save_diameter():
+            what = tl.label(tl.current_tool()) if tl.mode() == "table" else "the loaded bit"
+            return ("%s has no diameter. Diameter of the bit in the spindle:" % what,
+                    "Set this diameter on %s" % what)
+        return "Diameter of the bit in the spindle (used for this probe):", None
 
     def description(self):
         """What will happen, in words, for the card under the choices."""
@@ -88,16 +116,26 @@ class ProbePanel:
             return False, "Machine not ready"
         if m.homed is None or not all(m.homed[:3]):
             return False, "Home the machine first: probing moves to the travel limits."
-        if self.mode == "XYZ" and self.tool_diameter()[0] <= 0:
-            return False, "Enter the tool diameter (X/Y probing needs it)."
         return True, ""
 
-    def start(self):
-        """Returns None or a message. MOVES THE MACHINE: air-cut test first."""
+    def start(self, diameter=None, save=False):
+        """diameter: the answer to ask_diameter() (mm), when needs_diameter(); save: its checkbox.
+        Returns None or a message. MOVES THE MACHINE: air-cut test first."""
         ok, why = self.can_start()
         if not ok:
             return why
-        r = Probing(self.store, self.mode, self.source, self.corner, self.tool_diameter()[0])
+        dia = self.tool_diameter()[0]
+        if diameter is not None and diameter > 0:
+            dia = float(diameter)
+            if not self.tooling.probe_uses_diameter():
+                self.diameter = dia                  # the typed-in one: remembered
+            elif save:
+                msg = self.tooling.save_current_diameter(dia)
+                if msg:
+                    return msg
+        if self.mode == "XYZ" and dia <= 0:
+            return "Enter the tool diameter (X/Y probing needs it)."
+        r = Probing(self.store, self.mode, self.source, self.corner, dia)
         try:
             self.machine.run_routine(r)
         except RuntimeError as e:

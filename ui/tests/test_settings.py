@@ -277,6 +277,31 @@ class Edits(unittest.TestCase):
             self.ed.from_controller(key, value)
         self.assertEqual(self.store.get("axis_max_travel"), [1227.0, 1228.0, -160.0, 720.0])
 
+    def test_manual_tool_change_options(self):
+        ed, st = self.ed, self.store
+        self.assertEqual((st.get("tool_select"), st.get("tool_track_diameter"),
+                          st.get("tool_probe_diameter")), ("table", True, True))   # as RTS-X
+        self.assertIsNone(ed.set_tool_select("diameter"))
+        self.assertIn("Nothing", ed.set_track_diameter(False))
+        self.assertEqual(st.get("tool_select"), "none")
+        self.assertIn("Track tool diameter", ed.set_tool_select("diameter"))
+        self.assertEqual(st.get("tool_select"), "none")
+        ed.set_track_diameter(True)
+        ed.set_probe_with_diameter(False)
+        self.assertFalse(st.get("tool_probe_diameter"))
+        # the diameter list, in inches, kept sorted, no duplicates
+        self.units = "in"
+        st.set("tool_diameters", [])
+        self.assertIsNone(ed.add_tool_diameter(0.25))
+        self.assertIsNone(ed.add_tool_diameter(0.125))
+        self.assertIn("already", ed.add_tool_diameter(0.25))
+        self.assertIn("more than 0", ed.add_tool_diameter(0))
+        self.assertEqual(st.get("tool_diameters"), [3.175, 6.35])
+        self.assertIsNone(ed.set_tool_diameter(0, 0.5))
+        self.assertEqual(st.get("tool_diameters"), [6.35, 12.7])
+        ed.delete_tool_diameter(1)
+        self.assertEqual(st.get("tool_diameters"), [6.35])
+
     def test_atc(self):
         self.units = "in"
         self.ed.set_atc_value(3, "engage_height", -2)

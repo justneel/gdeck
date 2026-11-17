@@ -220,24 +220,55 @@ class Popups:
 
     # ------------------------------------------------------------ number pad
 
-    def number(self, title, prompt, on_value, initial="", integer=False, negative=True):
-        """on_value(float or int) after OK with a valid number; the popup closes first."""
+    def number(self, title, prompt, on_value, initial="", integer=False, negative=True, check=None,
+               positive=False):
+        """on_value(float or int) after OK with a valid number; the popup closes first.
+        check: a checkbox label under the pad (starts off); then on_value(value, checked).
+        positive: 0 isn't accepted."""
         pad = NumberPad(initial, integer=integer, negative=negative)
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         v.pack_start(label(title, "title"), False, False, 0)
         v.pack_start(label(prompt, wrap=True), False, False, 0)
         v.pack_start(pad, False, False, 0)
+        box = None
+        if check:
+            box = Gtk.CheckButton(label=check)
+            box.set_active(False)
+            v.pack_start(box, False, False, 0)
 
         def ok():
             val = pad.value()
-            if val is None:
+            if val is None or (positive and val <= 0):
                 pad.flash_error()
                 return
             self.close()
-            on_value(val)
+            if box is not None:
+                on_value(val, box.get_active())
+            else:
+                on_value(val)
         v.pack_start(self._buttons(("Cancel", self.close, ()), ("OK", ok, ("value",))), False, False, 0)
         self._show(v)
         return pad
+
+    # ------------------------------------------------------------ list of choices
+
+    def choose(self, title, prompt, options):
+        """options: [(label, fn)]; tapping one closes the popup and calls fn()."""
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        v.pack_start(label(title, "title"), False, False, 0)
+        if prompt:
+            v.pack_start(label(prompt, wrap=True), False, False, 0)
+        grid = Gtk.Grid(row_spacing=12, column_spacing=12, column_homogeneous=True)
+        for i, (text, fn) in enumerate(options):
+            grid.attach(button(text, lambda fn=fn: (self.close(), fn()), "big"), i % 2, i // 2, 1, 1)
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.set_propagate_natural_height(True)
+        sw.set_max_content_height(1100)
+        sw.add(grid)
+        v.pack_start(sw, False, False, 0)
+        v.pack_start(self._buttons(("Cancel", self.close, ())), False, False, 0)
+        self._show(v)
 
     # ------------------------------------------------------------ keyboard
 

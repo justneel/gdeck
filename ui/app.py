@@ -200,8 +200,7 @@ class App:
         return msg
 
     def _tool_text(self):
-        n = self.store.get("current_tool")
-        return "T%d" % n if n else "no tool"
+        return self.tools.tooling.current_text(self._units() == "in")
 
     def _web_status(self):
         v = self.panel.view()

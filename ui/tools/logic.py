@@ -4,6 +4,8 @@ setter, manual tool change, a small tool table, the spindle, and the 4 outputs.
 Tool length (as RTS-X): the spindle reference is measured once with no tool in the
 spindle; a tool's offset = reference + tool setter reading, sent with 0x52.
 
+Which tool is in the spindle, names, diameters and the tool-change modes: ui/tooling.py.
+
 Outputs: the 4 controller outputs (0x30), with the labels from Setup > I/O. "On at start-up"
 (Setup > I/O) switches an output on every time this UI connects to the controller, e.g. the
 power for a VFD. The E-stop doesn't touch the outputs (owner's wiring); neither do we.
@@ -11,6 +13,8 @@ power for a VFD. The E-stop doesn't touch the outputs (owner's wiring); neither 
 from redline import protocol as P
 from redline.machine import MANUAL_OK
 from redline.routines import ManualToolChange, ToolSetter
+
+from ..tooling import Tooling
 
 
 def startup_outputs(machine, store):
@@ -27,6 +31,7 @@ class ToolsPanel:
         self.store = store
         self.routine = None
         self.result = None
+        self.tooling = Tooling(store)
 
     @property
     def machine(self):
@@ -43,36 +48,26 @@ class ToolsPanel:
 
     def set_current_tool(self, n):
         """Tell the UI which tool is in the spindle (no motion)."""
-        if n < 0 or n > 255:
-            return "Tool number must be 0 (none) to 255."
-        self.store.set("current_tool", int(n))
-        return None
+        return self.tooling.set_current_tool(n)
+
+    def set_current_diameter(self, mm):
+        """Diameter mode: tell the UI which diameter is in the spindle (no motion)."""
+        return self.tooling.set_current_diameter(mm)
 
     def table(self):
-        return sorted(self.store.get("tools"), key=lambda t: t.get("number", 0))
+        return self.tooling.table()
 
     def tool(self, n):
-        for t in self.store.get("tools"):
-            if t.get("number") == n:
-                return t
-        return None
+        return self.tooling.tool(n)
 
     def current_diameter(self):
-        t = self.tool(self.current_tool())
-        return float(t.get("diameter") or 0.0) if t else 0.0
+        return self.tooling.current_diameter() or 0.0
 
-    def save_tool(self, number, diameter, name=""):
-        if number < 1 or number > 255:
-            return "Tool number must be 1 to 255."
-        if diameter < 0 or diameter > 100:
-            return "Diameter must be 0 to 100 mm."
-        tools = [t for t in self.store.get("tools") if t.get("number") != number]
-        tools.append({"number": int(number), "diameter": float(diameter), "name": name.strip()})
-        self.store.set("tools", tools)
-        return None
+    def save_tool(self, number, diameter=0.0, name=""):
+        return self.tooling.save_tool(number, diameter, name)
 
     def delete_tool(self, number):
-        self.store.set("tools", [t for t in self.store.get("tools") if t.get("number") != number])
+        self.tooling.delete_tool(number)
 
     # ------------------------------------------------------------ tool setter / change
 
@@ -117,17 +112,25 @@ class ToolsPanel:
         m.set_tool_offset(0.0)
         return None
 
-    def change_tool(self, n):
-        """Manual tool change outside a program (moves to the change position, waits, measures)."""
-        if n < 1 or n > 255:
-            return "Tool number must be 1 to 255."
-        if n == self.current_tool():
-            return "T%d is already in the spindle." % n
+    def change_tool(self, n=None):
+        """Manual tool change outside a program (moves to the change position, waits, measures).
+        Table mode: n = the tool to put in. Other modes: n is ignored (diameter mode asks for the
+        diameter at the change step, even if it's the same as before)."""
+        tl = self.tooling
+        if tl.mode() == "table":
+            if n is None or n < 1 or n > 255:
+                return "Tool number must be 1 to 255."
+            if n == self.current_tool():
+                return "%s is already in the spindle." % tl.label(n)
+        else:
+            n = 0
         m = self.machine
         why = self._ready(need_setter=False)
         if why:
             return why
+        nxt, now = tl.change_labels(n)
         return self._run(ManualToolChange(self.store, next_tool=n, current_tool=self.current_tool(),
+                                          next_label=nxt, current_label=now,
                                           spindle_reference=self.store.get("spindle_reference"),
                                           old_tool_offset=(m.tool_offset or 0.0)))
 
@@ -148,6 +151,19 @@ class ToolsPanel:
         if self.running() and hasattr(self.routine, "confirm"):
             self.routine.confirm()
 
+    def press(self, button):
+        """A tool-change card button: 'tc_ok', 'tc_dia:<mm>' or 'abort'."""
+        if button == "abort":
+            self.stop()
+        elif self.running() and isinstance(self.routine, ManualToolChange):
+            self.tooling.press(self.routine, button)
+
+    def toolchange_prompt(self, imperial):
+        r = self.routine if self.running() else None
+        if not isinstance(r, ManualToolChange):
+            return None
+        return self.tooling.prompt(r, imperial, "Stop", steps=False)
+
     def stop(self):
         if self.running():
             self.machine.abort()
@@ -166,9 +182,13 @@ class ToolsPanel:
             else:
                 self.result = (True, "Tool length measured: offset %.3f mm." % r.results["tool_offset"])
         else:
-            self.store.set("current_tool", r.next_tool)
-            self.result = (True, "T%d is in.%s" % (r.next_tool, " Re-zero Z: no tool setter."
-                                                    if r.needs_z_reprobe else ""))
+            self.tooling.changed(r)
+            imperial = self.store.get("imperial_units")
+            m = self.machine
+            if m is not None and m.modal is not None:
+                imperial = m.modal.units == "in"
+            self.result = (True, "%s%s" % (self.tooling.done_text(r, imperial),
+                                           " Re-zero Z: no tool setter." if r.needs_z_reprobe else ""))
 
     # ------------------------------------------------------------ spindle
 
