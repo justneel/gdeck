@@ -265,6 +265,28 @@ class ProbeToolsTests(unittest.TestCase):
         self.assertIn("X 30.000 mm, Y 30.000 mm", rig.probe.result[1])
         self.assertEqual([struct.unpack("<f", p[1:5])[0] for p in rig.fake.sent(0x13)], [0.0, 0.0])
 
+    def test_reverse_spin_for_hole_from_the_panel(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "comm", "tests"))
+        from test_routines import round_hole
+        rig = Rig()
+        rig.store.set("probe_reverse_spin", True)
+        rig.store.set("probe_reverse_rpm", 7000)
+        rig.probe.set_mode("Z")
+        self.assertEqual(rig.probe.reverse_rpm(), 0)              # never for Z
+        rig.probe.set_mode("HOLE")
+        rig.probe.set_hole_diameter(30.0)
+        self.assertIn("reverse at 7000 rpm", rig.probe.description())
+        rig.store.set("spindle_mode", 0)                          # manual router: can't reverse
+        self.assertIn("VFD", rig.probe.start())
+        rig.store.set("spindle_mode", 4)                          # Huanyang VFD
+        rig.fake.mpos = [50.0, 60.0, -40.0, 0.0]
+        rig.fake.contacts = round_hole(52.0, 58.5, 30.0, 0.0)
+        self.assertIsNone(rig.probe.start())
+        rig.until(lambda: rig.probe.result is not None)
+        self.assertTrue(rig.probe.result[0], rig.probe.result)
+        self.assertEqual(len(rig.fake.sent(0x72)), 12)
+        self.assertEqual(rig.fake.spindle_dir, 0)
+
     def test_xyz_needs_a_tool_diameter(self):
         rig = Rig()
         rig.probe.set_mode("XYZ")

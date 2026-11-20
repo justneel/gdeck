@@ -188,6 +188,17 @@ class Edits(unittest.TestCase):
         self.units = "mm"
         self.ed = Editor(self.store, self.m, units=lambda: self.units)
 
+    def test_probe_reverse_spin_needs_a_vfd(self):
+        self.store.set("spindle_mode", 1)                    # relay output: can't reverse
+        self.assertIn("VFD", self.ed.set_probe_reverse_spin(True))
+        self.assertFalse(self.store.get("probe_reverse_spin"))
+        self.store.set("spindle_mode", 2)                    # Redline VFD
+        self.assertIsNone(self.ed.set_probe_reverse_spin(True))
+        self.assertTrue(self.store.get("probe_reverse_spin"))
+        self.assertIsNotNone(self.ed.set_probe_reverse_rpm(500))
+        self.assertIsNone(self.ed.set_probe_reverse_rpm(8000))
+        self.assertEqual(self.store.get("probe_reverse_rpm"), 8000)
+
     def test_probe_and_jog_in_inches(self):
         self.units = "in"
         self.assertIsNone(self.ed.set_probe_speed(False, False, 10))

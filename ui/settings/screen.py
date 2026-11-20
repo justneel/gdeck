@@ -213,7 +213,24 @@ class SettingsScreen(Gtk.Box):
                     lambda v, i=i: ed.set_probe_dimension(i, v, rotary=rotary), negative=False,
                     initial_fn=self._len_initial(lambda i=i: st.get(key)[i]))))
             return self.form(rows)
+        spin = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        spin_check = self.check("Spin the bit in reverse for X/Y probing",
+                                lambda: st.get("probe_reverse_spin"), ed.set_probe_reverse_spin)
+        spin.pack_start(spin_check, False, False, 0)
+        spin_rpm = self.value_button(
+            lambda: "%d rpm" % st.get("probe_reverse_rpm"), "Reverse spin speed",
+            "Spindle speed while probing X/Y (rpm):", ed.set_probe_reverse_rpm,
+            integer=True, negative=False, initial_fn=lambda: str(st.get("probe_reverse_rpm")))
+        spin.pack_start(self.form([("Speed:", spin_rpm)]), False, False, 0)
+        spin.pack_start(W.label(
+            "Only while the bit moves toward the block or workpiece on X and Y; the spindle "
+            "stops the moment it touches. Never for Z. Needs a VFD spindle. The probe clip's "
+            "lead must not wrap around a spinning bit.", "hint", wrap=True), False, False, 0)
+        self._refreshers.append(lambda: spin_rpm.set_sensitive(bool(st.get("probe_reverse_spin"))))
+        self._refreshers.append(lambda: spin_check.set_sensitive(
+            ed.spindle_can_reverse() or bool(st.get("probe_reverse_spin"))))
         p_probe = self.page(self.group("Probing XYZ", probe_rows(False)),
+                            self.group("Spin While Probing", spin),
                             *([self.group("Probing Rotary", probe_rows(True))] if features.ROTARY else []))
 
         speeds = []

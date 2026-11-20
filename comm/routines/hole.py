@@ -16,6 +16,8 @@ diameter cancels out of the center, so a wrong one only spoils the reported size
 Each search goes at most `hole_diameter` mm from where the pass starts (and never past the travel
 limits): if the wall isn't there the routine stops instead of driving on. Same speeds as the
 corner probe (probe_coarse / probe_fine).
+reverse_rpm > 0 (ours): the bit spins in reverse (so it can't cut) during each search move only;
+the spindle goes off the moment the probe touches, and the routine waits for it to stop at the end.
 CHANGES MOTION AND OFFSETS: air-cut test with the spindle unplugged before real use.
 """
 from . import Routine
@@ -29,8 +31,9 @@ class HoleCenter(Routine):
     NAME = "probing"
     SYSTEM_MODE = P.SystemMode.PROBING
 
-    def __init__(self, settings, hole_diameter, tool_diameter=0.0):
+    def __init__(self, settings, hole_diameter, tool_diameter=0.0, reverse_rpm=0):
         super().__init__(settings)
+        self.reverse_rpm = int(reverse_rpm or 0)
         self.hole_diameter = float(hole_diameter or 0.0)
         self.tool_diameter = float(tool_diameter or 0.0)
         gap = self.hole_diameter - self.tool_diameter
@@ -52,6 +55,7 @@ class HoleCenter(Routine):
     def on_event(self, kind, **info):
         if kind == "probe":
             self.probe_result = info["ok"]
+            self.spin_stop()
 
     def attach(self, machine):
         super().attach(machine)
@@ -113,7 +117,7 @@ class HoleCenter(Routine):
             self.origin = list(mp)
             self.state = "COARSE"
         elif st == "COARSE":
-            if self.steppers_running or self.need_pos():
+            if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
             self.status = "Probing %s%s wall" % ("+" if d > 0 else "-", name)
             target = self.search_target(ax, mp[ax], d)
@@ -142,7 +146,7 @@ class HoleCenter(Routine):
             self.state = "FINE"
             self.set_timeout(5, "Failed to back off the %s wall" % name)
         elif st == "FINE":
-            if self.steppers_running or self.need_pos():
+            if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
             dist = self.backoff + 0.5
             self.arm()
@@ -184,7 +188,7 @@ class HoleCenter(Routine):
             self.touch = {}
             self.state = "COARSE" if self.pass_i < len(PASSES) else "SET"
         elif st == "SET":
-            if self.steppers_running or self.need_pos():
+            if self.steppers_running or self.need_pos() or not self.spun_down():
                 return
             self.center = (mp[0], mp[1])
             self.set_axis(0, 0.0)

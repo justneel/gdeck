@@ -14,6 +14,7 @@ ALL OF THESE MOVE THE MACHINE: air-cut test with the spindle unplugged before re
 from .. import protocol as P
 
 STEP_S = 0.1          # routines are stepped every 100 ms
+SPIN_TIMEOUT_S = 20   # reverse spin: time allowed to reach speed / to stop
 
 
 class Routine:
@@ -34,6 +35,10 @@ class Routine:
         self._deadline_msg = ""
         self._next = 0.0
         self.now = 0.0
+        self.reverse_rpm = 0          # >0: spin the bit in reverse during X/Y searches (ours)
+        self.spinning = False         # reverse spin commanded and not yet switched off
+        self._spun = False            # switched on at some point, not yet seen stopped
+        self._spin_wait = None        # 'up' | 'down' while waiting on the spindle
 
     # ------------------------------------------------------------ plumbing
 
@@ -80,7 +85,9 @@ class Routine:
             self.leave()
 
     def leave(self):
-        """What to send at the end. RTS-X: sysModeExit after every routine."""
+        """What to send at the end. RTS-X: sysModeExit after every routine. Ours: the spindle
+        goes off first if a reverse spin is still on (failure, abort)."""
+        self.spin_stop()
         self.m.send(P.exit_system_mode())
 
     def fail(self, message):
@@ -123,6 +130,56 @@ class Routine:
         """jogDistance (0x20): relative move, mm; speed 0 = the controller's default."""
         self.steppers_running = True
         self.m.send(P.jog_distance(float(x), float(y), float(z), float(a), float(speed)))
+
+    # ------------------------------------------------------------ reverse spin (ours, not RTS-X)
+    # "Spin the bit in reverse for X/Y probing": the bit turns backwards (so it can't cut) only
+    # while it moves toward the face; the spindle-off goes out the moment the probe touches.
+    # Same opcodes as RTS-X's manual spindle (0x74 speed, 0x72 reverse, 0x73 off); RTS-X's tool
+    # change also drives the spindle in system mode. Speed check uses SPINDLE_CURRENT (0xD3).
+
+    def spin_ready(self):
+        """Call before an X/Y search move: True once the bit turns in reverse at speed (or no
+        reverse spin is wanted). Starts the spindle on the first call."""
+        if not self.reverse_rpm:
+            return True
+        target = self.reverse_rpm * self.m.overrides[1] / 100.0
+        if not self.spinning:
+            self.spinning = self._spun = True
+            self._spin_wait = "up"
+            self._status_before = self.status
+            self.status = "Spinning the bit in reverse"
+            self.m.send(P.spindle_frequency(float(self.reverse_rpm)))
+            self.m.send(P.spindle_reverse())
+            self.set_timeout(SPIN_TIMEOUT_S, "Spindle didn't reach %d rpm in reverse" % target)
+            return False
+        self.m.send(P.request_spindle_current())
+        # >= rather than ~=: a VFD may clamp a low speed up to its minimum
+        if abs(self.m.spindle.get("rpm") or 0) >= 0.9 * target:
+            self._spin_wait = None
+            self.status = getattr(self, "_status_before", self.status)
+            return True
+        return False
+
+    def spin_stop(self):
+        """Spindle off now (on contact, failure or abort). Doesn't wait."""
+        if self.spinning:
+            self.spinning = False
+            self.m.send(P.spindle_off())
+
+    def spun_down(self):
+        """Call before finishing: True once the spindle reports it has stopped."""
+        if not self._spun:
+            return True
+        self.spin_stop()
+        if self._spin_wait != "down":
+            self._spin_wait = "down"
+            self.status = "Waiting for the spindle to stop"
+            self.set_timeout(SPIN_TIMEOUT_S, "Spindle didn't stop")
+        self.m.send(P.request_spindle_current())
+        if self.m.spindle.get("rpm"):
+            return False
+        self._spun, self._spin_wait = False, None
+        return True
 
     def cfg(self, key):
         return self.settings.get(key)

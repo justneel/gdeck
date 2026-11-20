@@ -49,6 +49,11 @@ class SpindleMode(enum.IntEnum):
     HUANYANG = 4
 
 
+# Spindle modes that can run in reverse (a VFD the controller drives). MANUAL / OUTPUT switch a
+# router on and off; they can't reverse. Ours, for "spin the bit in reverse for X/Y probing".
+REVERSIBLE = (SpindleMode.REDLINE, SpindleMode.HUANYANG)
+
+
 class ToolChangeMode(enum.IntEnum):
     DISABLED = 0
     MANUAL = 1

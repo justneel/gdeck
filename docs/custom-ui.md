@@ -133,6 +133,19 @@ least 3 mm wider than the bit. Tool diameter is optional (only the reported diam
 Result: "Hole center set as X0 Y0. Diameter X …, Y …". Fake controller only (`round_hole()` in
 `comm/tests/test_routines.py` simulates a round hole); air-cut test first.
 
+**Spin the bit in reverse for X/Y probing** (ours, 2026-11-19; Setup → General → Probe,
+`probe_reverse_spin`, `probe_reverse_rpm` default 6000): for X, Y and Z and Hole center, the bit turns
+backwards (so it can't cut) **only during each X/Y search move** (coarse and fine). Spindle speed +
+reverse (0x74, 0x72), wait until SPINDLE_CURRENT (0xD3) reports ≥ 90 % of the speed (×
+spindle override; 20 s limit, else the routine fails before moving), search; the spindle-off (0x73)
+goes out from the probe-contact event itself, before anything else. Never during the Z touch. The
+bit coasts down while backing off; the routine waits for 0 rpm before its last move / setting X0 Y0.
+Failure or abort also switches it off. Needs a VFD spindle (`comm.settings.REVERSIBLE`: Redline,
+Huanyang): the checkbox and Start refuse otherwise. Helpers on `comm.routines.Routine`
+(`spin_ready`, `spin_stop`, `spun_down`). **Unverified on the machine**: that the controller accepts
+spindle commands in system mode (RTS-X's tool change does, forward only) and that 0xD3 reports a
+speed in reverse. Mind the probe clip's lead around a spinning bit. Fake controller only; air-cut test first.
+
 ## Files screen
 
 Job files (`~/gcode`, same folder as RTS-X), USB stick (`/media/usb`, plus other mounts), Trash.

@@ -82,6 +82,8 @@ SCHEMA = {
     "probe_source": ("str", "block"),
     "probe_corner": ("str", "FL"),
     "probe_hole_diameter": ("float", 0.0),        # mm, Hole center: approximate hole diameter
+    "probe_reverse_spin": ("bool", False),        # ours: bit spins in reverse during X/Y searches
+    "probe_reverse_rpm": ("int", 6000),           # rpm for that
     "spindle_reference": ("float", 0.0),          # mm, as sent with 0x77 (minus the setter reading)
     "tool_offset": ("float", 0.0),                # mm, last tool length offset (0x52) the controller had
     "offsets_time": ("float", 0.0),               # epoch s when tool_offset / spindle_reference were current

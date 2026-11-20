@@ -10,10 +10,15 @@ diameter. If it has none, the screen asks at Start (ask_diameter()); in table / 
 answer can also be saved to the tool (checkbox, default off), otherwise it's used for that run
 only. With the setting off: the diameter typed in on this screen (remembered while the UI runs).
 
+"Spin the bit in reverse for X/Y probing" (Setup → General → Probe, probe_reverse_spin): X/Y/Z
+and Hole center pass probe_reverse_rpm to the routine, which spins the bit backwards only while
+it moves toward the face and switches the spindle off on contact. Z never spins.
+
 Also a live "probe test": while the screen is open the probe input (0xB4) is read every 0.25 s,
 so touching the block to the bit shows "Touching". Check it before every probe run.
 """
 from comm import protocol as P
+from comm.settings import REVERSIBLE
 from comm.machine import MANUAL_OK
 from comm.routines import HoleCenter, Probing
 from comm.routines.probing import CORNERS
@@ -97,8 +102,22 @@ class ProbePanel:
                     "Set this diameter on %s" % what)
         return "Diameter of the bit in the spindle (used for this probe):", None
 
+    def reverse_rpm(self):
+        """rpm for the X/Y reverse spin, or 0 (setting off, or Z only)."""
+        if self.mode == "Z" or not self.store.get("probe_reverse_spin"):
+            return 0
+        return int(self.store.get("probe_reverse_rpm"))
+
     def description(self):
         """What will happen, in words, for the card under the choices."""
+        text = self._description()
+        if self.reverse_rpm():
+            text += (" The bit spins in reverse at %d rpm while it moves toward each %s, and "
+                     "stops on contact." % (self.reverse_rpm(),
+                                            "wall" if self.mode == "HOLE" else "X/Y face"))
+        return text
+
+    def _description(self):
         dims = self.store.get("probe_dimensions")
         name = CORNERS[self.corner][2].lower()
         if self.mode == "HOLE":
@@ -148,13 +167,17 @@ class ProbePanel:
                     return msg
         if self.mode == "XYZ" and dia <= 0:
             return "Enter the tool diameter (X/Y probing needs it)."
+        rpm = self.reverse_rpm()
+        if rpm and self.store.get("spindle_mode") not in REVERSIBLE:
+            return ("Reverse spin while probing needs a VFD spindle: turn it off in Setup → "
+                    "General → Probe, or set the Spindle Mode.")
         if self.mode == "HOLE":
             try:
-                r = HoleCenter(self.store, self.hole_diameter(), dia)
+                r = HoleCenter(self.store, self.hole_diameter(), dia, reverse_rpm=rpm)
             except ValueError as e:
                 return str(e)
         else:
-            r = Probing(self.store, self.mode, self.source, self.corner, dia)
+            r = Probing(self.store, self.mode, self.source, self.corner, dia, reverse_rpm=rpm)
         try:
             self.machine.run_routine(r)
         except RuntimeError as e:

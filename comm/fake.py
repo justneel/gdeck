@@ -75,6 +75,8 @@ class FakeController:
         self.current_line = 0
         self.spindle_connected = True
         self.spindle_rpm = 0
+        self.spindle_target = 0.0       # 0x74
+        self.spindle_dir = 0            # +1 forward (0x71), -1 reverse (0x72), 0 off
         self.tool_offset = 0.0
         self.spindle_offset = 0.0
         self.homing_axis = None
@@ -209,10 +211,16 @@ class FakeController:
             self.armed = "probe"
         elif op == 0x61:
             self.armed = "toolset"
+        elif op == 0x74:
+            self.spindle_target = struct.unpack("<f", payload[:4])[0]
         elif op in (0x71, 0x72):
-            self.spindle_rpm = 18000
+            self.spindle_rpm = int(self.spindle_target or 18000)
+            self.spindle_dir = 1 if op == 0x71 else -1
         elif op == 0x73:
             self.spindle_rpm = 0
+            self.spindle_dir = 0
+        elif op == 0xD3:                         # big-endian speed, then torque
+            self._reply(P.Reply.SPINDLE_CURRENT, struct.pack(">Hh", self.spindle_rpm, 0))
         elif op == 0x70:
             if self.state in (P.MachState.SPINDLE_USER_ON, P.MachState.SPINDLE_USER_OFF):
                 self.state = P.MachState.CYCLE

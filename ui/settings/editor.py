@@ -104,6 +104,22 @@ class Editor:
         key = "probe_%s%s" % ("rotary_" if rotary else "", "fine" if fine else "coarse")
         self.store.set(key, self.to_mm(value))
 
+    def spindle_can_reverse(self):
+        return self.store.get("spindle_mode") in RS.REVERSIBLE
+
+    def set_probe_reverse_spin(self, on):
+        """Ours: spin the bit in reverse while it moves toward the face in X/Y probing."""
+        if on and not self.spindle_can_reverse():
+            self.store.set("probe_reverse_spin", False)
+            return "Needs a VFD spindle (Spindle Mode: Redline or Huanyang)."
+        self.store.set("probe_reverse_spin", bool(on))
+
+    def set_probe_reverse_rpm(self, value):
+        rpm = int(round(value))
+        if rpm < 1000 or rpm > 24000:
+            return "Speed must be 1000 to 24000 rpm."
+        self.store.set("probe_reverse_rpm", rpm)
+
     def set_probe_dimension(self, axis, value, rotary=False):
         if value <= 0:
             return "Dimension must be positive"

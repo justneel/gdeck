@@ -8,6 +8,10 @@ workpiece face (to the travel limit), back 2, fine 2.5, 0x13 sets the axis so X0
 chosen corner of the workpiece; then the same for Y, and back to the start height.
 plan() holds the geometry.
 
+Ours: reverse_rpm > 0 spins the bit in reverse (so it can't cut) during each X / Y search move
+only, coarse and fine; the spindle goes off the moment the probe touches, and the routine waits
+for it to stop before returning to the start height. Never during the Z touch.
+
 No rotary (A-axis) probing.
 CHANGES MOTION AND OFFSETS: air-cut test with the spindle unplugged before real use.
 """
@@ -41,8 +45,10 @@ class Probing(Routine):
     NAME = "probing"
     SYSTEM_MODE = P.SystemMode.PROBING
 
-    def __init__(self, settings, mode="Z", source="block", corner="FL", tool_diameter=0.0):
+    def __init__(self, settings, mode="Z", source="block", corner="FL", tool_diameter=0.0,
+                 reverse_rpm=0):
         super().__init__(settings)
+        self.reverse_rpm = int(reverse_rpm or 0)
         self.mode = mode                      # 'Z' | 'XYZ'
         self.source, self.corner = source, corner
         self.tool_diameter = float(tool_diameter or 0.0)
@@ -54,6 +60,7 @@ class Probing(Routine):
     def on_event(self, kind, **info):
         if kind == "probe":
             self.probe_result = info["ok"]
+            self.spin_stop()
 
     def attach(self, machine):
         super().attach(machine)
@@ -179,7 +186,7 @@ class Probing(Routine):
             self.state = "START_COARSE_X"
             self.set_timeout(5, "Failed to probe X axis")
         elif st == "START_COARSE_X":
-            if self.steppers_running or self.need_pos():
+            if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
             target = self.limit(0, dx)
             self.arm()
@@ -202,7 +209,7 @@ class Probing(Routine):
             self.state = "WAIT_POSITION_FINE_X"
             self.set_timeout(5, "Failed to back off X probe")
         elif st == "WAIT_POSITION_FINE_X":
-            if self.steppers_running or self.need_pos():
+            if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
             self.arm()
             self.move_by(dx * 2.5, 0, 0, 0, fine)
@@ -250,7 +257,7 @@ class Probing(Routine):
             self.state = "START_COARSE_Y"
             self.set_timeout(5, "Failed to probe Y axis")
         elif st == "START_COARSE_Y":
-            if self.steppers_running or self.need_pos():
+            if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
             target = self.limit(1, dy)
             self.arm()
@@ -273,7 +280,7 @@ class Probing(Routine):
             self.state = "WAIT_POSITION_FINE_Y"
             self.set_timeout(5, "Failed to back off Y probe")
         elif st == "WAIT_POSITION_FINE_Y":
-            if self.steppers_running or self.need_pos():
+            if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
             self.arm()
             self.move_by(0, dy * 2.5, 0, 0, fine)
@@ -298,7 +305,7 @@ class Probing(Routine):
 
         # ---------------------------------------------------------------- finish
         elif st == "START_COMPLETE":
-            if self.steppers_running or self.need_pos():
+            if self.steppers_running or self.need_pos() or not self.spun_down():
                 return
             self.status = "Returning to start height"
             self.move_to(mp[0], mp[1], self.start_height, mp[3])

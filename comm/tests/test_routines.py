@@ -182,6 +182,119 @@ class ProbeTests(unittest.TestCase):
                 self.assertAlmostEqual(top - fc.offset[2], 0.0, 2, (source, corner))
 
 
+def record_moves(fc):
+    """Wrap the fake's moves: [(moving axes, armed, spindle direction, rx index)]."""
+    log, orig = [], fc._move
+
+    def move(target):
+        moving = [i for i in range(4) if abs(target[i] - fc.mpos[i]) > 1e-4]
+        log.append((moving, fc.armed, fc.spindle_dir, len(fc.rx)))
+        orig(target)
+    fc._move = move
+    return log
+
+
+class ReverseSpinTests(unittest.TestCase):
+    """Ours: bit spins in reverse during X/Y search moves only, off the moment it touches."""
+
+    def check(self, fc, log, searches):
+        probes = [e for e in log if e[1] == "probe"]
+        self.assertEqual(len(probes), searches)
+        for moving, _, spin, i in probes:
+            want = -1 if moving[0] in (0, 1) else 0          # never during the Z touch
+            self.assertEqual(spin, want, (moving, spin))
+        for moving, armed, spin, _ in log:
+            if armed is None:
+                self.assertNotEqual(spin, 1)                # never forward
+        # after each X/Y touch the next thing sent toward motion is the spindle-off
+        for moving, _, spin, i in probes:
+            if spin != -1:
+                continue
+            after = [op for op, _ in fc.rx[i:] if op in (0x73, 0x20, 0x25)]
+            self.assertEqual(after[0], 0x73, after[:3])
+        self.assertEqual(fc.spindle_dir, 0)
+        self.assertEqual(fc.spindle_rpm, 0)
+        self.assertEqual(fc.sent(0x71), [])
+        self.assertEqual(set(struct.unpack("<f", p)[0] for p in fc.sent(0x74)), {6000.0})
+
+    def test_xyz_spins_reverse_for_xy_searches_only(self):
+        m, fc, clock, ev, s = rig(probe_dimensions=[54.0, 50.0, 15.0])
+        fc.homed = [True] * 4
+        p = plan("block", "FL", [54.0, 50.0, 15.0])
+        face_x, face_y, z = 200.0 - p["dx"] * 54, 150.0 - p["dy"] * 50, -25.0
+        fc.contacts = {(2, -1): z, (0, p["dx"]): face_x - p["dx"] * 3,
+                       (1, p["dy"]): face_y - p["dy"] * 3}
+        fc.mpos = [face_x + p["dx"] * 10, face_y + p["dy"] * 10, z + 20, 0.0]
+        log = record_moves(fc)
+        m.run_routine(Probing(s, "XYZ", "block", "FL", 6.0, reverse_rpm=6000))
+        run(m, clock, lambda: m.routine is None)
+        self.assertTrue(done(ev)[-1]["ok"], done(ev))
+        self.check(fc, log, searches=6)                     # Z, X, Y: coarse + fine each
+        self.assertEqual(len(fc.sent(0x72)), 4)
+        self.assertAlmostEqual(200.0 - fc.offset[0], 0.0, 2)
+
+    def test_z_only_never_spins(self):
+        m, fc, clock, ev, s = rig()
+        fc.homed = [True] * 4
+        fc.mpos = [100.0, 100.0, -20.0, 0.0]
+        fc.contacts = {(2, -1): -40.0}
+        m.run_routine(Probing(s, "Z", reverse_rpm=6000))
+        run(m, clock, lambda: m.routine is None)
+        self.assertTrue(done(ev)[-1]["ok"])
+        self.assertEqual([op for op in fc.opcodes() if op in (0x71, 0x72, 0x73, 0x74)], [])
+
+    def test_hole_spins_reverse_for_each_search(self):
+        m, fc, clock, ev, s = rig()
+        fc.homed = [True] * 4
+        fc.contacts = round_hole(300.4, 200.7, 25.0, 6.0)
+        fc.mpos = [302.0, 199.0, -30.0, 0.0]
+        log = record_moves(fc)
+        m.run_routine(HoleCenter(s, 25.0, 6.0, reverse_rpm=6000))
+        run(m, clock, lambda: m.routine is None)
+        self.assertTrue(done(ev)[-1]["ok"], done(ev))
+        self.check(fc, log, searches=12)                    # 3 passes x 2 walls x coarse + fine
+        self.assertAlmostEqual(fc.offset[0], 300.4, 2)
+
+    def test_failure_switches_spindle_off(self):
+        m, fc, clock, ev, s = rig()
+        fc.homed = [True] * 4
+        fc.contacts = round_hole(300.4, 200.7, 80.0, 6.0)   # wall out of reach: search fails
+        fc.mpos = [300.4, 200.7, -30.0, 0.0]
+        m.run_routine(HoleCenter(s, 25.0, 6.0, reverse_rpm=6000))
+        run(m, clock, lambda: m.routine is None)
+        self.assertFalse(done(ev)[-1]["ok"])
+        self.assertEqual(fc.spindle_dir, 0)
+
+    def test_abort_while_spinning_switches_spindle_off(self):
+        m, fc, clock, ev, s = rig()
+        fc.homed = [True] * 4
+        fc.mpos = [302.0, 199.0, -30.0, 0.0]
+        fc.contacts = round_hole(300.4, 200.7, 25.0, 6.0)
+        r = HoleCenter(s, 25.0, 6.0, reverse_rpm=6000)
+        m.run_routine(r)
+        run(m, clock, lambda: fc.spindle_dir == -1)
+        m.abort()
+        self.assertEqual(fc.spindle_dir, 0)
+        self.assertEqual(fc.opcodes()[-2:], [0x73, 0x0B])
+
+    def test_spindle_that_never_reaches_speed_fails(self):
+        m, fc, clock, ev, s = rig()
+        fc.homed = [True] * 4
+        fc.mpos = [302.0, 199.0, -30.0, 0.0]
+        fc.contacts = round_hole(300.4, 200.7, 25.0, 6.0)
+        orig = fc._handle
+
+        def no_spin(op, payload):                           # manual router: ignores 0x72
+            orig(op, payload)
+            fc.spindle_rpm = 0
+        fc._handle = no_spin
+        m.run_routine(HoleCenter(s, 25.0, 6.0, reverse_rpm=6000))
+        run(m, clock, lambda: m.routine is None)
+        self.assertFalse(done(ev)[-1]["ok"])
+        self.assertIn("reverse", done(ev)[-1]["message"])
+        self.assertEqual(fc.sent(0x20) + fc.sent(0x25), [])  # never moved
+
+
 def round_hole(cx, cy, dia, td):
     """fake contacts for a round hole: the bit (diameter td) touches the wall along X or Y."""
     import math
