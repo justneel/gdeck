@@ -1,4 +1,4 @@
-"""rcnc communication layer for the Redline (RealTime RTS-1) controller. See docs/comm-layer.md.
+"""gDeck communication layer for the Redline (RealTime RTS-1) controller. See docs/comm-layer.md.
 
     protocol   wire framing, opcodes, reply decoding (no G-code)
     link       serial transport (termios, stdlib only)

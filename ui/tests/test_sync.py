@@ -12,7 +12,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 
-from redline import protocol as P  # noqa: E402
+from comm import protocol as P  # noqa: E402
 from ui.settings import sync  # noqa: E402
 from ui.settings.store import Store  # noqa: E402
 
@@ -43,7 +43,7 @@ class Sync(unittest.TestCase):
         self.conf = os.path.join(self.dir, "RTS-X.conf")
         self.tracker = os.path.join(self.dir, "RTS-StateTracker.conf")
         write(self.conf, CONF, mtime=1000)
-        self.store = Store(os.path.join(self.dir, "rcnc"), rtsx_conf=self.conf)
+        self.store = Store(os.path.join(self.dir, "gdeck"), rtsx_conf=self.conf)
 
     def frames82(self, frames):
         return [f[4:-1] for f in frames if f[3] == 0x82]
@@ -75,14 +75,14 @@ class Sync(unittest.TestCase):
         self.assertEqual(self.store.get("tool_offset"), 35.29)                 # adopted
         self.assertEqual(self.store.get("offsets_time"), 4000.0)
         # Next connect: our (adopted) values are now the newest.
-        self.assertEqual(sync.offsets(self.store, self.tracker)[2], "rcnc")
+        self.assertEqual(sync.offsets(self.store, self.tracker)[2], "gdeck")
 
     def test_ours_win_when_we_ran_last(self):
         write(self.tracker, TRACKER, mtime=3000)
         self.store.set("tool_offset", 42.24)
         self.store.set("spindle_reference", 158.04)
         self.store.set("offsets_time", 5000.0)
-        self.assertEqual(sync.offsets(self.store, self.tracker), (42.24, 158.04, "rcnc"))
+        self.assertEqual(sync.offsets(self.store, self.tracker), (42.24, 158.04, "gdeck"))
         frames, _, _ = sync.plan(self.store, self.tracker)
         self.assertEqual(frames[-2], P.set_tool_offset(42.24))
 
@@ -95,7 +95,7 @@ class Sync(unittest.TestCase):
         self.assertEqual(sync.refresh_from_rtsx(self.store, self.conf), [])  # remembered
 
     def test_store_keeps_import_time_across_restarts(self):
-        again = Store(os.path.join(self.dir, "rcnc"), rtsx_conf=self.conf)
+        again = Store(os.path.join(self.dir, "gdeck"), rtsx_conf=self.conf)
         self.assertEqual(again.imported_mtime, 1000.0)
         self.assertEqual(sync.refresh_from_rtsx(again, self.conf), [])
 

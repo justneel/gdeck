@@ -2,7 +2,7 @@
 
 The preset files are RealTime's (RTS1/_internal/defaults/onefinity/*.json), so they are read from the
 installed stock RTS-X at run time, never copied into this repo. On the Pi that is
-/home/rtcnc/rtcnc/RTS1, next to rcnc/; RCNC_RTS1_DIR overrides it (desktop runs).
+/home/rtcnc/rtcnc/RTS1, next to gdeck/; GDECK_RTS1_DIR overrides it (desktop runs).
 
 How they are loaded:
   - the whole file is checked before anything is sent (RTS-X sends axis by axis and can stop halfway);
@@ -12,7 +12,7 @@ How they are loaded:
 import json
 import os
 
-from redline.settings import Num
+from comm.settings import Num
 
 from .editor import CURRENT_MAX_A, log2_index
 
@@ -56,10 +56,10 @@ JOG_KEYS = ["slow_jog", "med_jog", "fast_jog", "ultra_jog"]
 
 
 def rts1_dir():
-    env = os.environ.get("RCNC_RTS1_DIR")
+    env = os.environ.get("GDECK_RTS1_DIR")
     if env:
         return env
-    # installed: /home/rtcnc/rtcnc/rcnc/ui/settings/presets.py -> /home/rtcnc/rtcnc/RTS1
+    # installed: /home/rtcnc/rtcnc/gdeck/ui/settings/presets.py -> /home/rtcnc/rtcnc/RTS1
     return os.path.normpath(os.path.join(HERE, "..", "..", "..", "RTS1"))
 
 

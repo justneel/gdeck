@@ -1,8 +1,8 @@
-# Custom UI (`ui/`)
+# gDeck (`ui/`)
 
-Our touchscreen app, started by the launcher's "Custom UI" choice (`rcnc/ui/run.sh`). GTK 3 on the
+Our touchscreen app, started by the launcher's "gDeck" choice (`gdeck/ui/run.sh`). GTK 3 on the
 Pi's system Python 3.11 (no extra packages), full screen, portrait 1080×1920. Talks to the controller
-only through `redline/` (`docs/comm-layer.md`).
+only through `comm/` (`docs/comm-layer.md`).
 
 Status 2026-11-15: all six screens built (Machine, Run, Probe, Files, Tools, Setup), plus homing,
 macros, gamepad jogging and a web upload page. Tested headless and rendered offscreen against the
@@ -38,7 +38,7 @@ ui/
 
 Behaviour lives in the non-GTK `logic.py` modules (unit-tested); `screen.py` files only lay out.
 The Pi-driven machine routines (homing, probing, tool setter, manual tool change) are in
-`redline/routines/` (`docs/comm-layer.md`).
+`comm/routines/` (`docs/comm-layer.md`).
 
 ## Not in this version (owner, 2026-11-16)
 
@@ -82,7 +82,7 @@ the UI switches to Run and shows a full-screen card.
   each failed check with its fix. **Home all** is the main button.
 - **Positions:** work and machine position per axis; Zero (`G10 L20 P0 X0`), Go 0, Home per axis;
   Zero XY, Zero all, Go to XY 0, Park, Home all. Homing asks first, then runs
-  `redline.routines.Homing` (Z, X, Y, then A); the line under the buttons says what it is doing.
+  `comm.routines.Homing` (Z, X, Y, then A); the line under the buttons says what it is doing.
 - **Jog** (`ui/jogpad.py`): Step (arrows with diagonals, Stop, Z / A columns, step sizes from Setup)
   or Joystick (drag stick and sliders, Slow / Medium / Fast). Before homing every jog is capped at
   Slow. While a program or routine runs the area is covered (see the wishlist table).
@@ -105,7 +105,7 @@ the UI switches to Run and shows a full-screen card.
   button becomes Resume; the streamer never sends Cycle Start while held.
 - **M6:** the controller stops with TOOLCHANGE_REQUEST; the card shows the steps (raise Z and spindle
   off → "Machine is clear: move" → "Done: T3 is in" → measure → back to the job) and the job
-  continues on its own (`redline.routines.ManualToolChange`). What the card asks
+  continues on its own (`comm.routines.ManualToolChange`). What the card asks
   depends on the tool change mode (see "Manual tool changes" below). Tool changes off, or (table mode
   only) the same tool: carries on (RTS-X does the same). RapidChange ATC jobs are refused (not in
   this version).
@@ -122,7 +122,7 @@ for this run only. Setting off: a typed-in diameter ("Tool diameter…", asked a
 remembered). Z only never needs it. Live probe test (0xB4 every refresh): touch the block to the bit, it lights up. Start
 asks first; Stop aborts. The shared jog pad (compact) to place the bit. Choices are remembered.
 
-**Hole center** (third mode, ours: `redline/routines/hole.py`, conductive workpiece only, so no
+**Hole center** (third mode, ours: `comm/routines/hole.py`, conductive workpiece only, so no
 block/workpiece choice and no corner). The user jogs the bit into the hole, below its top edge,
 roughly central, and enters the approximate hole diameter ("Hole diameter…", asked at Start if not
 set, remembered as `probe_hole_diameter`). It touches the +X and −X walls (coarse, back off 2 mm or
@@ -131,7 +131,7 @@ diameter, moves to the center and sets X0 Y0 there; Z is unchanged. Each search 
 entered diameter, so a wrong guess stops instead of driving across. Refused if the hole isn't at
 least 3 mm wider than the bit. Tool diameter is optional (only the reported diameter uses it).
 Result: "Hole center set as X0 Y0. Diameter X …, Y …". Fake controller only (`round_hole()` in
-`redline/tests/test_routines.py` simulates a round hole); air-cut test first.
+`comm/tests/test_routines.py` simulates a round hole); air-cut test first.
 
 ## Files screen
 
@@ -139,7 +139,7 @@ Job files (`~/gcode`, same folder as RTS-X), USB stick (`/media/usb`, plus other
 Folders, Up, sort A–Z / newest. Tap a file: the card shows size, lines, dimensions, time, tools
 (computed in a thread) and Load / Delete (to trash, asks if "Confirm Prompt on Delete") / Copy to
 job files (USB). Trash: Restore (to where it was), Delete forever, Empty trash. Trash lives in
-`~/.local/share/rcnc/trash` with an index of where each file came from.
+`~/.local/share/gdeck/trash` with an index of where each file came from.
 
 While the screen is shown it re-lists the folder about once a second (`logic.FolderWatch`), so files
 from the upload page or the network share appear without leaving the screen. A file the share is
@@ -187,7 +187,7 @@ Same tabs and fields as RTS-X 1.6.3, plus:
 | Joystick | gamepad detect, live test, use for jogging, stick axes (tap, push the stick) with reverse, dead zone, buttons (tap, press): slower, faster, only X / Y / Z while held |
 
 Controller-held settings are sent with `0x82` as they change (as RTS-X) and read back from the
-controller; Pi-side settings are ours (`~/.config/rcnc/settings.json`, seeded once from RTS-X.conf).
+controller; Pi-side settings are ours (`~/.config/gdeck/settings.json`, seeded once from RTS-X.conf).
 Not here: RTS-X's tool setter **setup wizard**; RapidChange and the A axis are hidden (see above).
 
 ## Web upload page (`ui/web/server.py`)
@@ -221,12 +221,12 @@ firewall change (it rides on 8000 / the existing 80 redirect), nothing running w
 How it behaves:
 - Only `~/gcode` is shared. URL segments with `..`, NUL or separators are refused, and the resolved
   path (symlinks too) must stay inside the folder.
-- Finder's dot files (`._name` AppleDouble, `.DS_Store`) go to `~/.local/share/rcnc/share-meta`
+- Finder's dot files (`._name` AppleDouble, `.DS_Store`) go to `~/.local/share/gdeck/share-meta`
   at the same relative path, never into `~/gcode` (RTS-X would list `._part.nc` as a job).
-- Uploads (Finder sends chunked PUTs) are written to a hidden `.<name>.rcnc-part` and renamed into
+- Uploads (Finder sends chunked PUTs) are written to a hidden `.<name>.gdeck-part` and renamed into
   place when complete; while that runs, or while Finder holds a LOCK on the file, the Files screen
   shows it as copying.
-- Deleting or overwriting from the Mac moves the old file to the rcnc trash (restorable on the Pi).
+- Deleting or overwriting from the Mac moves the old file to the gDeck trash (restorable on the Pi).
 - 200 MB of the SD card is kept free; bigger uploads get "507 Insufficient Storage".
 - Methods: OPTIONS PROPFIND PROPPATCH GET (ranges) HEAD PUT DELETE MKCOL MOVE COPY LOCK UNLOCK.
   Locks are advisory. PROPPATCH (Finder's own metadata) is answered OK and not stored.
@@ -243,11 +243,11 @@ moves during a job or routine); letting go or unplugging the pad stops.
 
 ## Unverified (needs the machine)
 
-Everything above runs against `redline/fake.py` only. In particular:
+Everything above runs against `comm/fake.py` only. In particular:
 
 - **Homing, probing, the tool setter and tool changes move the machine on their own. Air-cut test
   each with the spindle unplugged, hand on the E-stop.** Which IDENT hardware type the Redline
-  reports decides whether homing uses home switches or the "homed" flag (`redline/routines/homing.py`).
+  reports decides whether homing uses home switches or the "homed" flag (`comm/routines/homing.py`).
 - That the controller resumes a program when we leave system mode after an M6, and that CURRENT_LINE
   reports the N numbers we now put on streamed lines.
 - That jogging / MDI are accepted in `SPINDLE_ERROR` and in `STARVED` after a job.
@@ -294,5 +294,5 @@ python3 ui/tests/test_settings.py
 /opt/homebrew/bin/python3.14 ui/tests/render_tooling.py <out_dir>
 ```
 
-Desktop run: `RCNC_JOB_DIR=/tmp/jobs python3.14 -m ui.app --fake --settings-dir /tmp/x` (add
-`--no-web` to skip the upload page; `RCNC_RTS1_DIR=work/1.6.3/unpacked/RTS1` for presets).
+Desktop run: `GDECK_JOB_DIR=/tmp/jobs python3.14 -m ui.app --fake --settings-dir /tmp/x` (add
+`--no-web` to skip the upload page; `GDECK_RTS1_DIR=work/1.6.3/unpacked/RTS1` for presets).

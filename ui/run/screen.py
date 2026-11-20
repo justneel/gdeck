@@ -10,7 +10,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
-from redline.gcode.toolpath import fmt_duration  # noqa: E402
+from comm.gcode.toolpath import fmt_duration  # noqa: E402
 
 from .. import widgets as W  # noqa: E402
 from ..prompt import PromptCover  # noqa: E402

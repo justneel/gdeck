@@ -14,8 +14,8 @@ Each setter returns None on success or a message for the user (error or note).
 """
 import math
 
-from redline import settings as RS
-from redline.settings import Num
+from comm import settings as RS
+from comm.settings import Num
 
 MM_PER_IN = 25.4
 MICROSTEPS = ["Full", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64"]
@@ -32,7 +32,7 @@ class NotSent(Exception):
 
 
 class Editor:
-    """store: ui.settings.store.Store. machine: redline.machine.Machine or None (not connected).
+    """store: ui.settings.store.Store. machine: comm.machine.Machine or None (not connected).
     units(): 'mm' or 'in' (controller's G21/G20)."""
 
     def __init__(self, store, machine=None, units=None):

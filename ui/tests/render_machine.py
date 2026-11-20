@@ -15,14 +15,14 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
 
 import gi  # noqa: E402
-_TMP = tempfile.mkdtemp(prefix="rcnc-render-")
-os.environ.setdefault("RCNC_JOB_DIR", os.path.join(_TMP, "gcode"))
-os.environ.setdefault("RCNC_TRASH_DIR", os.path.join(_TMP, "trash"))
-os.environ.setdefault("RCNC_USB_DIRS", "")
+_TMP = tempfile.mkdtemp(prefix="gdeck-render-")
+os.environ.setdefault("GDECK_JOB_DIR", os.path.join(_TMP, "gcode"))
+os.environ.setdefault("GDECK_TRASH_DIR", os.path.join(_TMP, "trash"))
+os.environ.setdefault("GDECK_USB_DIRS", "")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
-from redline import protocol as P  # noqa: E402
+from comm import protocol as P  # noqa: E402
 from ui.app import App  # noqa: E402
 from ui.tests.render_settings import button_labelled, pump  # noqa: E402
 

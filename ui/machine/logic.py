@@ -14,7 +14,7 @@ speed + 0x21 fractions (-1..1) for the joystick (as RTS-X).
 Positions follow RTS-X StatusWidget: machine position is mm, work = machine - active offset, and an
 axis that isn't homed shows "?".
 
-Homing runs redline.routines.Homing.
+Homing runs comm.routines.Homing.
 
 The jog settings (Step / Joystick, step size, top speed) are remembered in the store and shared
 by every screen that jogs (Machine, Probe, tool change): this one panel is used everywhere.
@@ -27,10 +27,10 @@ gets an air-cut test with the spindle unplugged before real use.
 """
 from dataclasses import dataclass, field
 
-from redline import protocol as P
-from redline.gcode import GcodeError
-from redline.machine import MANUAL_OK
-from redline.routines import Homing
+from comm import protocol as P
+from comm.gcode import GcodeError
+from comm.machine import MANUAL_OK
+from comm.routines import Homing
 
 from .. import features
 
@@ -87,7 +87,7 @@ def _clamp(v, lo, hi):
 
 
 class MachinePanel:
-    """machine(): the current redline Machine or None. store: ui.settings.store.Store."""
+    """machine(): the current comm Machine or None. store: ui.settings.store.Store."""
 
     def __init__(self, machine, store):
         self._machine = machine
@@ -270,7 +270,7 @@ class MachinePanel:
         return self._mdi("G53 G0 Z0")
 
     def home(self, axis="all"):
-        """Start homing (redline.routines.Homing). Moves the machine: air-cut test first."""
+        """Start homing (comm.routines.Homing). Moves the machine: air-cut test first."""
         m = self.machine
         if m is None or self._state() is None:
             return "Not connected"

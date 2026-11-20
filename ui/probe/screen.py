@@ -12,7 +12,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
-from redline.routines.probing import CORNERS  # noqa: E402
+from comm.routines.probing import CORNERS  # noqa: E402
 
 from .. import widgets as W  # noqa: E402
 from ..jogpad import JogPad  # noqa: E402

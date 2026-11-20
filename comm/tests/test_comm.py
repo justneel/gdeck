@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless tests for the communication layer: python3 redline/tests/test_redline.py"""
+"""Headless tests for the communication layer: python3 comm/tests/test_comm.py"""
 import os
 import struct
 import sys
@@ -7,12 +7,12 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
-from redline import protocol as P                               # noqa: E402
-from redline.fake import FakeController                         # noqa: E402
-from redline.gcode import GcodeError, GcodeLayer, ModalState, parse   # noqa: E402
-from redline.gcode import dialect, extensions                   # noqa: E402
-from redline.gcode.actions import Command, Line, Sync           # noqa: E402
-from redline.machine import Machine                             # noqa: E402
+from comm import protocol as P                               # noqa: E402
+from comm.fake import FakeController                         # noqa: E402
+from comm.gcode import GcodeError, GcodeLayer, ModalState, parse   # noqa: E402
+from comm.gcode import dialect, extensions                   # noqa: E402
+from comm.gcode.actions import Command, Line, Sync           # noqa: E402
+from comm.machine import Machine                             # noqa: E402
 
 
 class Protocol(unittest.TestCase):
@@ -203,7 +203,7 @@ class MachineTests(unittest.TestCase):
                 (13, 3, "00000000"), (22, 0, "00000000"), (28, 0, "00000000")]
 
     def test_connect_settings_match_rtsx_byte_for_byte(self):
-        from redline import settings as S
+        from comm import settings as S
         got = [P.modify_setting(n, a, v) for n, a, v in S.connect_settings(self.OWNER)]
         want = [P.frame(0x82, bytes([n, a]) + bytes.fromhex(h)) for n, a, h in self.CAPTURED]
         self.assertEqual(got, want)

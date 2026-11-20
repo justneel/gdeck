@@ -2,7 +2,7 @@
 """Headless tests for the Run, Files, Probe and Tools logic and the web upload page:
 python3 ui/tests/test_screens.py
 
-Everything runs against redline.fake.FakeController; nothing here is a test of the real machine.
+Everything runs against comm.fake.FakeController; nothing here is a test of the real machine.
 """
 import json
 import os
@@ -16,9 +16,9 @@ import urllib.request
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
 
-from redline import protocol as P                        # noqa: E402
-from redline.fake import FakeController                  # noqa: E402
-from redline.machine import Machine                      # noqa: E402
+from comm import protocol as P                        # noqa: E402
+from comm.fake import FakeController                  # noqa: E402
+from comm.machine import Machine                      # noqa: E402
 from ui.files import logic as F                          # noqa: E402
 from ui.machine.logic import MachinePanel                # noqa: E402
 from ui.macros import Macros                             # noqa: E402
@@ -39,7 +39,7 @@ class Clock:
 
 class Rig:
     def __init__(self, homed=True, **store):
-        self.tmp = tempfile.mkdtemp(prefix="rcnc-screens-")
+        self.tmp = tempfile.mkdtemp(prefix="gdeck-screens-")
         self.jobs = os.path.join(self.tmp, "gcode")
         os.makedirs(self.jobs)
         self.fake = FakeController()
@@ -249,7 +249,7 @@ class ProbeToolsTests(unittest.TestCase):
         self.assertEqual([struct.unpack("<f", p[1:5])[0] for p in rig.fake.sent(0x13)], [0.0])
 
     def test_hole_center_from_the_panel(self):
-        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "redline", "tests"))
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "comm", "tests"))
         from test_routines import round_hole
         rig = Rig()
         rig.probe.set_mode("HOLE")

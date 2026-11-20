@@ -10,9 +10,9 @@ Outputs: the 4 controller outputs (0x30), with the labels from Setup > I/O. "On 
 (Setup > I/O) switches an output on every time this UI connects to the controller, e.g. the
 power for a VFD. The E-stop doesn't touch the outputs (owner's wiring); neither do we.
 """
-from redline import protocol as P
-from redline.machine import MANUAL_OK
-from redline.routines import ManualToolChange, ToolSetter
+from comm import protocol as P
+from comm.machine import MANUAL_OK
+from comm.routines import ManualToolChange, ToolSetter
 
 from ..tooling import Tooling
 

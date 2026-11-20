@@ -85,7 +85,7 @@ class Bridge:
 
 def make_handler(bridge):
     class Handler(BaseHTTPRequestHandler):
-        server_version = "rcnc"
+        server_version = "gDeck"
         protocol_version = "HTTP/1.1"      # keep-alive for Finder; every reply has a length
 
         def _is_dav(self):
@@ -193,7 +193,7 @@ class UploadServer:
             self.error = str(e)
             return False
         self.httpd.daemon_threads = True
-        t = threading.Thread(target=self.httpd.serve_forever, name="rcnc-web", daemon=True)
+        t = threading.Thread(target=self.httpd.serve_forever, name="gdeck-web", daemon=True)
         t.start()
         if self.wanted_public and self.wanted_public != self.port:
             if self.redirect(self.wanted_public, self.port):
@@ -252,8 +252,8 @@ td.r { text-align:right; color:var(--dim); white-space:nowrap; }
 </main><script>
 const $ = s => document.querySelector(s);
 const loadBox = $("#load");
-try { loadBox.checked = localStorage.getItem("rcnc-load") === "1"; } catch (e) {}
-loadBox.onchange = () => { try { localStorage.setItem("rcnc-load", loadBox.checked ? "1" : "0"); } catch (e) {} };
+try { loadBox.checked = localStorage.getItem("gdeck-load") === "1"; } catch (e) {}
+loadBox.onchange = () => { try { localStorage.setItem("gdeck-load", loadBox.checked ? "1" : "0"); } catch (e) {} };
 function size(n) { return n < 1024 ? n + " B" : n < 1048576 ? (n/1024).toFixed(1) + " KB" : (n/1048576).toFixed(1) + " MB"; }
 function esc(s) { return s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 function log(text, cls) { const d = document.createElement("div"); d.className = cls || ""; d.textContent = text; $("#log").prepend(d); }

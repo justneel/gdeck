@@ -17,12 +17,12 @@ What it shares and how:
   refused) and the resolved real path must stay inside it (symlinks can't lead out).
 - Finder's own dot files (._name AppleDouble, .DS_Store, ...) never land in ~/gcode (RTS-X would
   list '._part.nc' as a job): any path with a segment starting with '.' lives in a side folder
-  (~/.local/share/rcnc/share-meta), mirrored at the same relative path.
-- Uploads (PUT, also chunked, which Finder uses) go to a hidden '.<name>.rcnc-part' file and are
+  (~/.local/share/gdeck/share-meta), mirrored at the same relative path.
+- Uploads (PUT, also chunked, which Finder uses) go to a hidden '.<name>.gdeck-part' file and are
   renamed into place only when complete, so a half-copied file never appears under its real name.
   While a PUT runs, or Finder holds a LOCK on a file, `busy_paths()` lists it; the Files screen
   shows it as "copying" and won't load it.
-- Delete from the Mac moves real files to the rcnc trash (restorable on the Pi, emptied after
+- Delete from the Mac moves real files to the gDeck trash (restorable on the Pi, emptied after
   Setup's trash_days); dot files are deleted outright.
 - At least RESERVE_BYTES must stay free on the SD card; larger uploads get 507.
 
@@ -40,7 +40,7 @@ import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
 PREFIX = "/carve"             # http://<pi>/carve/  -> Finder names the volume "carve"
-PART = ".rcnc-part"
+PART = ".gdeck-part"
 RESERVE_BYTES = 200 * 1024 * 1024
 LOCK_SECONDS = 600
 MAX_XML = 1024 * 1024

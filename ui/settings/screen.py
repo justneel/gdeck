@@ -6,7 +6,7 @@ and Joystick tabs, and the tool setter / RapidChange setup wizards (they move th
 """
 from gi.repository import Gtk
 
-from redline.settings import SpindleMode, ToolChangeMode
+from comm.settings import SpindleMode, ToolChangeMode
 
 from .. import widgets as W
 from .. import features

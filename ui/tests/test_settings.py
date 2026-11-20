@@ -15,10 +15,10 @@ import unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
 
-from redline import protocol as P                       # noqa: E402
-from redline.fake import FakeController                 # noqa: E402
-from redline.machine import Machine                     # noqa: E402
-from redline.settings import Hardware, Num              # noqa: E402
+from comm import protocol as P                       # noqa: E402
+from comm.fake import FakeController                 # noqa: E402
+from comm.machine import Machine                     # noqa: E402
+from comm.settings import Hardware, Num              # noqa: E402
 from ui.settings import presets                         # noqa: E402
 from ui.settings.editor import Editor                   # noqa: E402
 from ui.settings.rtsx_import import parse_value, read_rtsx_conf   # noqa: E402
@@ -45,7 +45,7 @@ probe_fine=1
 
 
 def tmpdir():
-    return tempfile.mkdtemp(prefix="rcnc-settings-")
+    return tempfile.mkdtemp(prefix="gdeck-settings-")
 
 
 def write_conf(text):
@@ -317,12 +317,12 @@ class Edits(unittest.TestCase):
 class Presets(unittest.TestCase):
     def setUp(self):
         self.dir = tmpdir()
-        os.environ["RCNC_RTS1_DIR"] = self.dir
+        os.environ["GDECK_RTS1_DIR"] = self.dir
         self.pdir = os.path.join(self.dir, "_internal", "defaults", "onefinity")
         os.makedirs(self.pdir)
 
     def tearDown(self):
-        os.environ.pop("RCNC_RTS1_DIR", None)
+        os.environ.pop("GDECK_RTS1_DIR", None)
 
     def write(self, name, data):
         with open(os.path.join(self.pdir, name), "w") as f:
@@ -391,7 +391,7 @@ class Presets(unittest.TestCase):
 
     @unittest.skipUnless(os.path.isdir(RTS1), "RTS-X not unpacked")
     def test_real_presets_parse(self):
-        os.environ["RCNC_RTS1_DIR"] = RTS1
+        os.environ["GDECK_RTS1_DIR"] = RTS1
         for p in presets.available_presets():
             self.assertTrue(p.available, p.path)
             self.assertTrue(p.plan(), p.label)

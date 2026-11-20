@@ -1,13 +1,13 @@
-# Communication layer (`redline/`)
+# Communication layer (`comm/`)
 
 What our custom UI uses to talk to the controller. Python 3.11 stdlib only (the Pi's system Python;
 no pyserial, so the link uses termios). Status 2026-11-14: built and tested against a fake controller
-(`redline/fake.py`); **not run against the real controller yet**.
+(`comm/fake.py`); **not run against the real controller yet**.
 
 ## Two rules
 
-1. **All G-code knowledge lives in `redline/gcode/`.** Nothing else parses or writes G-code.
-   Custom G-code features are one module each in `redline/gcode/extensions/`.
+1. **All G-code knowledge lives in `comm/gcode/`.** Nothing else parses or writes G-code.
+   Custom G-code features are one module each in `comm/gcode/extensions/`.
 2. **The UI speaks G-code** wherever LinuxCNC's UIs do. The G-code layer turns it into native lines
    or opcodes. Only the things that aren't G-code in LinuxCNC either go straight to opcodes.
 
@@ -15,7 +15,7 @@ no pyserial, so the link uses termios). Status 2026-11-14: built and tested agai
 UI ──G-code──▶ Machine.mdi() / Machine.run()
                    │
                    ▼
-        redline.gcode.GcodeLayer          parse → modal state → native?  ──yes──▶ Line("G0X10")
+        comm.gcode.GcodeLayer          parse → modal state → native?  ──yes──▶ Line("G0X10")
                    │                                              │
                    │                                              no
                    │                                              ▼
@@ -46,19 +46,19 @@ Modelled on LinuxCNC (Axis/gmoccapy send these as MDI).
 
 ## Removing a custom feature when RealTime adds it
 
-`redline/gcode/dialects/rts-<firmware>.json` lists what the firmware does natively. An extension only
+`comm/gcode/dialects/rts-<firmware>.json` lists what the firmware does natively. An extension only
 runs for claimed codes that are **not** in `native`. When a firmware release adds, say, G10:
 
 1. Copy the newest dialect file to `rts-<new>.json`, add `"G10"` (and its words, e.g. `"L"`) to it.
 2. The `g10_offsets` extension is no longer used on that firmware; lines go to the controller as is.
-   (`NativeWins` tests in `redline/tests/test_redline.py` cover this rule.)
+   (`NativeWins` tests in `comm/tests/test_comm.py` cover this rule.)
 3. Once no supported firmware needs it, delete `extensions/g10_offsets.py` and its line in `MODULES`.
 
 `GcodeLayer().describe()` reports which extensions are active for the loaded firmware.
 
 ## Adding a feature
 
-New module in `redline/gcode/extensions/` with `CLAIMS = {...}`, `translate(block, state, dialect)`
+New module in `comm/gcode/extensions/` with `CLAIMS = {...}`, `translate(block, state, dialect)`
 returning actions, and a docstring (what, how, differences from LinuxCNC, what's unverified). Add it to
 `MODULES`, add tests. If it moves the machine or changes offsets: air-cut test with the spindle
 unplugged before real use.
@@ -72,10 +72,10 @@ Not G-code (LinuxCNC keeps these in INI/HAL, not MDI either). `Machine.set_setti
 sends `0x82` (refused while busy or moving); `Machine.request_settings()` sends `0x80` (also on
 `start()`); JSON `settings` replies land in `Machine.controller_settings` and as
 `on_event("setting", key=, value=)` with our store's key names. IDENT's hardware type goes to
-`Machine.hardware`. Numbers, enums and JSON names: `redline/settings.py`. The Settings screen is the
+`Machine.hardware`. Numbers, enums and JSON names: `comm/settings.py`. The Settings screen is the
 only user: `docs/custom-ui.md`.
 
-## Executor behaviour (`redline/machine.py`)
+## Executor behaviour (`comm/machine.py`)
 
 - Single-threaded: the UI calls `poll()` every ~10 ms. STATUS_LITE is requested every 100 ms.
 - MDI and jobs need state IDLE; `run()` translates the whole program first and refuses it with every
@@ -94,7 +94,7 @@ position = machine position - offset. UNITS_LITE and CURRENT_WCS update `Machine
 runs. Decoding: `docs/protocol.md`. Events: `offsets`, `homed`, `done` (`job=` 'mdi' or
 'program').
 
-## Pi-driven routines (`redline/routines/`)
+## Pi-driven routines (`comm/routines/`)
 
 On the stock firmware, homing, probing, tool setting and manual tool changes run on the Pi: gDeck puts
 the controller in a system mode (`0x0A`), moves it step by step (`0x25` move to machine position, `0x20` move by a
@@ -128,7 +128,7 @@ system mode (`0x0B`). `Machine.abort()` aborts it. All of them move the machine:
   the spindle not answering doesn't block moving the axes (owner's decision).
 - Outputs (`set_output`, 0x30 / 0xBA), spindle on/off/release (0x70-0x74), tool offset (0x52),
   overrides (0xB1), spindle state / speed (0xD2 / 0xD3).
-- G-code layer: `T3 M6` is sent as `T3` then `M6`; the last F word is re-sent after an M6 (RTS-X does this); `redline/gcode/toolpath.py` builds the preview / size / time estimate.
+- G-code layer: `T3 M6` is sent as `T3` then `M6`; the last F word is re-sent after an M6 (RTS-X does this); `comm/gcode/toolpath.py` builds the preview / size / time estimate.
 
 ## Unverified (TODO(hw) in the code)
 
@@ -141,5 +141,5 @@ system mode (`0x0B`). `Machine.abort()` aborts it. All of them move the machine:
 ## Tests
 
 ```bash
-python3 redline/tests/test_redline.py
+python3 comm/tests/test_comm.py
 ```

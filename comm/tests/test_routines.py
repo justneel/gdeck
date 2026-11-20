@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Headless tests for the Pi-side routines against the fake controller:
-python3 redline/tests/test_routines.py
+python3 comm/tests/test_routines.py
 
 They check the command sequences and the results (offsets set, tool offset), not real motion.
 """
@@ -11,12 +11,12 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
-from redline import protocol as P                                   # noqa: E402
-from redline.fake import FakeController                             # noqa: E402
-from redline.machine import Machine                                 # noqa: E402
-from redline.routines import HoleCenter, Homing, ManualToolChange, Probing, ToolSetter   # noqa: E402
-from redline.routines.probing import plan                           # noqa: E402
-from redline.settings import Hardware                               # noqa: E402
+from comm import protocol as P                                   # noqa: E402
+from comm.fake import FakeController                             # noqa: E402
+from comm.machine import Machine                                 # noqa: E402
+from comm.routines import HoleCenter, Homing, ManualToolChange, Probing, ToolSetter   # noqa: E402
+from comm.routines.probing import plan                           # noqa: E402
+from comm.settings import Hardware                               # noqa: E402
 
 SETTINGS = {
     "axis_max_travel": [1227.0, 1228.0, -160.0, 720.0],
@@ -159,7 +159,7 @@ class ProbeTests(unittest.TestCase):
     def test_xyz_every_corner_lands_zero_on_the_corner(self):
         """Workpiece corner at machine (200, 150), top at Z -40; block 54 x 50 x 15 on it.
         The tool starts 10 mm from the face it will touch (over the block / workpiece)."""
-        from redline.routines.probing import CORNERS
+        from comm.routines.probing import CORNERS
         cx, cy, top, td = 200.0, 150.0, -40.0, 6.0
         for source in ("block", "workpiece"):
             for corner in CORNERS:

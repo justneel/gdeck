@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""rcnc custom UI: the program the launcher starts for "Custom UI" (rcnc/ui/run.sh).
+"""gDeck: the program the launcher starts for "gDeck" (gdeck/ui/run.sh).
 
     python3 -m ui.app            on the Pi (finds the controller on /dev/ttyACM*)
-    python3 -m ui.app --fake     desktop: redline.fake.FakeController instead of a serial port
+    python3 -m ui.app --fake     desktop: comm.fake.FakeController instead of a serial port
 
 Screens (bottom tabs): Machine (home), Run, Probe, Files, Tools, Setup. A web upload page runs on
 port 80 (ui/web/), and, if switched on in Setup > Network, the job files are shared with a
@@ -22,8 +22,8 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
-from redline import link as L  # noqa: E402
-from redline.machine import Machine  # noqa: E402
+from comm import link as L  # noqa: E402
+from comm.machine import Machine  # noqa: E402
 
 from . import widgets as W  # noqa: E402
 from .files import logic as F  # noqa: E402
@@ -72,7 +72,7 @@ class Connection:
             return
         try:
             if self.fake:
-                from redline.fake import FakeController
+                from comm.fake import FakeController
                 self.link = FakeController()
             else:
                 port = L.find_port()
@@ -130,7 +130,7 @@ class App:
         os.makedirs(F.job_dir(), exist_ok=True)
         self.trash = F.Trash()
 
-        self.win = window or Gtk.Window(title="rcnc")
+        self.win = window or Gtk.Window(title="gDeck")
         self.win.set_decorated(False)
         self.win.fullscreen()
         self.win.connect("delete-event", lambda *_a: self.quit(0) or False)
@@ -187,7 +187,7 @@ class App:
         """Exit menu: back to the startup selector, or reboot the touchscreen."""
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
         v.pack_start(W.label("Exit", "title"), False, False, 0)
-        v.pack_start(W.label("Back to the selector (Stock RTS-X / Custom UI), or reboot the "
+        v.pack_start(W.label("Back to the selector (Stock RTS-X / gDeck), or reboot the "
                              "touchscreen.", wrap=True), False, False, 0)
         row = Gtk.Box(spacing=18, homogeneous=True)
         row.pack_start(W.button("Cancel", self.popups.close, "big"), True, True, 0)
@@ -365,7 +365,7 @@ class App:
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--fake", action="store_true", help="use the fake controller (desktop)")
-    ap.add_argument("--settings-dir", help="instead of ~/.config/rcnc")
+    ap.add_argument("--settings-dir", help="instead of ~/.config/gdeck")
     ap.add_argument("--no-web", action="store_true", help="don't start the upload page")
     a = ap.parse_args(argv)
     app = App(fake=a.fake, store_dir=a.settings_dir, web=not a.no_web)

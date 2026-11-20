@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Headless tests for the Machine (home) screen's logic: python3 ui/tests/test_machine.py
 
-Runs MachinePanel against redline.fake.FakeController and checks what goes on the wire.
+Runs MachinePanel against comm.fake.FakeController and checks what goes on the wire.
 """
 import os
 import struct
@@ -12,9 +12,9 @@ import unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
 
-from redline import protocol as P                       # noqa: E402
-from redline.fake import FakeController                 # noqa: E402
-from redline.machine import Machine                     # noqa: E402
+from comm import protocol as P                       # noqa: E402
+from comm.fake import FakeController                 # noqa: E402
+from comm.machine import Machine                     # noqa: E402
 from ui.machine.logic import JOG_LOCKED_JOB, MachinePanel   # noqa: E402
 from ui.settings.store import Store                     # noqa: E402
 
@@ -36,7 +36,7 @@ class Rig:
         self.panel_events = []
         self.machine = Machine(self.fake, clock=self.clock, on_event=self._event) if connected \
             else None
-        self.store = Store(tempfile.mkdtemp(prefix="rcnc-machine-"), rtsx_conf="/nonexistent")
+        self.store = Store(tempfile.mkdtemp(prefix="gdeck-machine-"), rtsx_conf="/nonexistent")
         for k, v in store.items():
             self.store.set(k, v)
         self.panel = MachinePanel(lambda: self.machine, self.store)

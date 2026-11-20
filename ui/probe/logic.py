@@ -2,8 +2,8 @@
 
 Choices (remembered): Z only, X/Y/Z, or hole center; probe block or directly on a conductive
 workpiece; which corner (front-left, front-right, back-left, back-right). Start runs
-redline.routines.Probing. Hole center (conductive workpiece only) asks for the approximate hole
-diameter, which limits how far each search goes, and runs redline.routines.HoleCenter.
+comm.routines.Probing. Hole center (conductive workpiece only) asks for the approximate hole
+diameter, which limits how far each search goes, and runs comm.routines.HoleCenter.
 
 Tool diameter for X/Y (ui/tooling.py): with "Use tool diameter for probing" on, the loaded tool's
 diameter. If it has none, the screen asks at Start (ask_diameter()); in table / diameter mode the
@@ -13,10 +13,10 @@ only. With the setting off: the diameter typed in on this screen (remembered whi
 Also a live "probe test": while the screen is open the probe input (0xB4) is read every 0.25 s,
 so touching the block to the bit shows "Touching". Check it before every probe run.
 """
-from redline import protocol as P
-from redline.machine import MANUAL_OK
-from redline.routines import HoleCenter, Probing
-from redline.routines.probing import CORNERS
+from comm import protocol as P
+from comm.machine import MANUAL_OK
+from comm.routines import HoleCenter, Probing
+from comm.routines.probing import CORNERS
 
 from ..tooling import Tooling
 

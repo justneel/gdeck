@@ -11,10 +11,10 @@ import os
 import struct
 import sys
 import tempfile
-_TMP = tempfile.mkdtemp(prefix="rcnc-render-")
-os.environ.setdefault("RCNC_JOB_DIR", os.path.join(_TMP, "gcode"))
-os.environ.setdefault("RCNC_TRASH_DIR", os.path.join(_TMP, "trash"))
-os.environ.setdefault("RCNC_USB_DIRS", "")
+_TMP = tempfile.mkdtemp(prefix="gdeck-render-")
+os.environ.setdefault("GDECK_JOB_DIR", os.path.join(_TMP, "gcode"))
+os.environ.setdefault("GDECK_TRASH_DIR", os.path.join(_TMP, "trash"))
+os.environ.setdefault("GDECK_USB_DIRS", "")
 import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -23,13 +23,13 @@ RTS1 = os.path.join(ROOT, "work", "1.6.3", "unpacked", "RTS1")
 CONF = os.path.join(ROOT, "work", "image-1.6.3", "fs", "home", "rtcnc", ".config", "RealTime CNC",
                     "RTS-X.conf")
 if os.path.isdir(RTS1):
-    os.environ.setdefault("RCNC_RTS1_DIR", RTS1)
+    os.environ.setdefault("GDECK_RTS1_DIR", RTS1)
 
 import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
-from redline.settings import Hardware  # noqa: E402
+from comm.settings import Hardware  # noqa: E402
 from ui.app import App  # noqa: E402
 
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")

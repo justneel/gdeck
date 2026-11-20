@@ -1,4 +1,4 @@
-"""Our settings file: ~/.config/rcnc/settings.json. Same keys, units and defaults as RTS-X 1.6.3
+"""Our settings file: ~/.config/gdeck/settings.json. Same keys, units and defaults as RTS-X 1.6.3
 (Settings.MachSettings / Settings.defaults), so RTS-X's own config imports one-to-one.
 
 Units as stored (always, whatever the display units): lengths mm, speeds mm/min, acceleration
@@ -36,7 +36,7 @@ SCHEMA = {
     "input_inverted": ("int", 0),
     "output_labels": ("strs", ["OUT0", "OUT1", "OUT2", "OUT3"]),
     # Tool
-    "toolchange_mode": ("int", 0),                # redline.settings.ToolChangeMode
+    "toolchange_mode": ("int", 0),                # comm.settings.ToolChangeMode
     "toolset_enable": ("bool", False),
     "toolset_location": ("floats", [0.0, 0.0, 0.0]),
     "toolset_coarse": ("float", 500.0),
@@ -47,7 +47,7 @@ SCHEMA = {
     "rapidchange_atc_parameters3": ("dict", {}),
     "rapidchange_atc_parameters4": ("dict", {}),
     # Spindle
-    "spindle_mode": ("int", 255),                 # redline.settings.SpindleMode
+    "spindle_mode": ("int", 255),                 # comm.settings.SpindleMode
     "spindle_delay": ("int", 0),
     "pwm_frequency": ("int", 1000),
     "pwm_max": ("int", 1000),
@@ -110,7 +110,7 @@ _LIST = {"bools": bool, "ints": int, "floats": float, "strs": str}
 
 
 def default_dir():
-    return os.path.join(os.path.expanduser("~"), ".config", "rcnc")
+    return os.path.join(os.path.expanduser("~"), ".config", "gdeck")
 
 
 def rtsx_conf_path():

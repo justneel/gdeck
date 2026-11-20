@@ -1,5 +1,5 @@
 """A fake controller for tests and for running the UI on a desktop. Speaks the wire protocol
-(redline.protocol) well enough to exercise the Machine executor and the Pi-side routines; it
+(comm.protocol) well enough to exercise the Machine executor and the Pi-side routines; it
 does not interpret G-code beyond the bits below.
 
 What it models (all instant or per status poll, none of it is the real firmware's behaviour):

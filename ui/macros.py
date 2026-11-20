@@ -7,7 +7,7 @@ are imported from RTS-X's config on first start). New macro files the user write
 """
 import os
 
-from redline.gcode import GcodeError
+from comm.gcode import GcodeError
 
 SLOTS = 12
 

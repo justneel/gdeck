@@ -1,7 +1,7 @@
-"""What the G-code layer produces. The machine executor (redline.machine) carries these out.
+"""What the G-code layer produces. The machine executor (comm.machine) carries these out.
 
 The executor never looks at G-code text except to put a Line on the wire; all G-code
-knowledge stays in redline.gcode.
+knowledge stays in comm.gcode.
 """
 from dataclasses import dataclass
 from typing import Callable, Union

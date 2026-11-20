@@ -1,4 +1,4 @@
-# Custom UI: research and direction (2026-11-15)
+# gDeck: research and direction (2026-11-15)
 
 What people like and dislike in other CNC front ends, and what our UI should do about it.
 The sources are forum posts and blogs (Onefinity, Carbide3D and V1E forums, mycncuk, LinuxCNC forum).
@@ -34,7 +34,7 @@ What people dislike elsewhere: Centroid Acorn looks "DOS era", UGS Classic looks
 2. **Use few, fixed screens** with tabs along the bottom: Run · Jog/Zero · Probe · Files · Tools · Settings. Show the DRO and state on every screen.
 3. **Keep Start / Hold / Abort in the same place on every screen,** large and colour-coded, and nothing else in that spot. Also support physical buttons or the joypad for these. Industrial HMI guidance keeps cycle start and feed hold on hard buttons.
 4. **Make touch targets glove-sized:** at least 60 px with 20 px gaps, and no dense lists. Use the portrait 1080×1920 layout throughout.
-5. **Fix the G-code friction in `redline/gcode/`:** split `Txx M6`, and handle G92, variables and O-codes in the preprocessor. The user never edits files by hand.
+5. **Fix the G-code friction in `comm/gcode/`:** split `Txx M6`, and handle G92, variables and O-codes in the preprocessor. The user never edits files by hand.
 6. **Borrow the best workflows:** outline/frame before cutting (gSender), a job queue with tool-swap pauses (UGS), a macro bar (CNCjs), wizards for surfacing and squaring (gSender).
 7. **Make the joypad first-class:** remappable buttons, diagonal moves, jog speed and step sizes chosen from the pad.
 8. **Later, a web remote** (ufw already allows 8000/8080) for uploading files and watching status from a laptop. Buildbotics users miss this.

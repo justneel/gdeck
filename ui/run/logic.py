@@ -18,12 +18,12 @@ import os
 import time
 from dataclasses import dataclass
 
-from redline import protocol as P
-from redline.machine import MANUAL_OK
-from redline.gcode import GcodeError
-from redline.gcode.toolpath import build, fmt_duration
-from redline.routines import ManualToolChange
-from redline.settings import ToolChangeMode
+from comm import protocol as P
+from comm.machine import MANUAL_OK
+from comm.gcode import GcodeError
+from comm.gcode.toolpath import build, fmt_duration
+from comm.routines import ManualToolChange
+from comm.settings import ToolChangeMode
 
 from ..card import Prompt
 from ..tooling import Tooling
@@ -87,7 +87,7 @@ class RunPanel:
         if m is not None:
             prog = m.check_program(lines)
         else:
-            from redline.gcode import GcodeLayer, ModalState
+            from comm.gcode import GcodeLayer, ModalState
             prog = GcodeLayer().translate_program(lines, ModalState())
         vel = self.store.get("axis_velocity")
         tp = build(lines, rapid_mm_min=min(vel[0], vel[1]))

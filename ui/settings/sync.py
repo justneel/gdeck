@@ -17,8 +17,8 @@ Nothing here writes RTS-X's files.
 import os
 import time
 
-from redline import protocol as P
-from redline import settings as S
+from comm import protocol as P
+from comm import settings as S
 
 from .rtsx_import import read_rtsx_conf
 from .store import coerce, rtsx_conf_path
@@ -77,7 +77,7 @@ def offsets(store, tracker=None, now=time.time):
             store.set("spindle_reference", ref, save=False)
             store.set("offsets_time", now())
             return tool, ref, "RTS-X"
-    return store.get("tool_offset"), store.get("spindle_reference"), "rcnc"
+    return store.get("tool_offset"), store.get("spindle_reference"), "gdeck"
 
 
 def plan(store, tracker=None):

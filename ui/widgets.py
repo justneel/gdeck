@@ -1,4 +1,4 @@
-"""Touch widgets for the rcnc UI (GTK 3, the Pi's system Python, no extra packages).
+"""Touch widgets for the gdeck UI (GTK 3, the Pi's system Python, no extra packages).
 
 Popups are drawn inside the main window (a Gtk.Overlay layer), never as separate dialogs: one
 full-screen window, nothing for the window manager to misplace, and they work offscreen in tests.

@@ -1,7 +1,7 @@
 """Wire protocol of the Redline / RealTime RTS-1 controller: framing, opcodes, reply decoding.
 
 Pure functions, no I/O. Source: docs/protocol.md. This module knows
-nothing about G-code; redline.gcode is the only G-code layer.
+nothing about G-code; comm.gcode is the only G-code layer.
 
 Never add builders for 0xF0 (bootloader) or the factory opcodes here.
 """
@@ -290,7 +290,7 @@ def move_machine(x, y, z, a, feed):
 
 def modify_setting(number, axis, value):
     """0x82: change one controller setting. int (and bool) values go
-    as int32, float as float32, like RTS-X. Numbers: redline.settings.Num."""
+    as int32, float as float32, like RTS-X. Numbers: comm.settings.Num."""
     if isinstance(value, (bool, int)):
         arg = struct.pack("<i", int(value))
     elif isinstance(value, float):
@@ -321,7 +321,7 @@ def decode_ident(data):
     """IDENT payload -> {"text": str|None, "hardware": int|None}.
 
     RTS-X accepts a binary IDENT (frame 01 LEN 01 <hw> <0|1> .. FF) and emits byte 0 as the hardware
-    type (redline.settings.Hardware). docs/protocol.md also lists a text form ("!I:Real Time Stepper").
+    type (comm.settings.Hardware). docs/protocol.md also lists a text form ("!I:Real Time Stepper").
     TODO(hw): which one firmware 1.6.3 sends."""
     if len(data) >= 2 and data[1] in (0, 1) and data[0] < 16:
         return {"text": None, "hardware": data[0]}

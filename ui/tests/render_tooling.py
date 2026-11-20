@@ -12,10 +12,10 @@ import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
-_TMP = tempfile.mkdtemp(prefix="rcnc-render-")
-os.environ["RCNC_JOB_DIR"] = os.path.join(_TMP, "gcode")
-os.environ["RCNC_TRASH_DIR"] = os.path.join(_TMP, "trash")
-os.environ["RCNC_USB_DIRS"] = os.path.join(_TMP, "usb")
+_TMP = tempfile.mkdtemp(prefix="gdeck-render-")
+os.environ["GDECK_JOB_DIR"] = os.path.join(_TMP, "gcode")
+os.environ["GDECK_TRASH_DIR"] = os.path.join(_TMP, "trash")
+os.environ["GDECK_USB_DIRS"] = os.path.join(_TMP, "usb")
 
 import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
@@ -32,8 +32,8 @@ RM.OUT = OUT
 
 
 def main():
-    os.makedirs(os.environ["RCNC_JOB_DIR"])
-    os.makedirs(os.environ["RCNC_USB_DIRS"])
+    os.makedirs(os.environ["GDECK_JOB_DIR"])
+    os.makedirs(os.environ["GDECK_USB_DIRS"])
     win = Gtk.OffscreenWindow()
     win.set_size_request(1080, 1920)
     app = App(fake=True, store_dir=tempfile.mkdtemp(), window=win, rtsx_conf="/nonexistent", web=False)

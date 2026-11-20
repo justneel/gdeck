@@ -12,12 +12,12 @@ import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
-_TMP = tempfile.mkdtemp(prefix="rcnc-render-")
+_TMP = tempfile.mkdtemp(prefix="gdeck-render-")
 JOBS = os.path.join(_TMP, "gcode")
 USB = os.path.join(_TMP, "usb")
-os.environ["RCNC_JOB_DIR"] = JOBS
-os.environ["RCNC_TRASH_DIR"] = os.path.join(_TMP, "trash")
-os.environ["RCNC_USB_DIRS"] = USB
+os.environ["GDECK_JOB_DIR"] = JOBS
+os.environ["GDECK_TRASH_DIR"] = os.path.join(_TMP, "trash")
+os.environ["GDECK_USB_DIRS"] = USB
 
 import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
@@ -118,7 +118,7 @@ def main():
     settle(app, 0.6)
     snap(win, "21_files_selected")
     # a file arriving over the network share: listed by itself, "copying" and not loadable
-    new = os.path.join(os.environ["RCNC_JOB_DIR"], "arriving_from_mac.nc")
+    new = os.path.join(os.environ["GDECK_JOB_DIR"], "arriving_from_mac.nc")
     with open(new, "w") as f:
         f.write("G21\nG0 X10\n")
     scr.busy = lambda: {os.path.realpath(new)}
@@ -200,7 +200,7 @@ def main():
     snap(win, "42_probe_done")
     checks.append(("probe ok", bool(app.probe.result and app.probe.result[0])))
     # Hole center
-    sys.path.insert(0, os.path.join(ROOT, "redline", "tests"))
+    sys.path.insert(0, os.path.join(ROOT, "comm", "tests"))
     from test_routines import round_hole
     app.probe.set_mode("HOLE")
     app.probe.set_hole_diameter(25.0)

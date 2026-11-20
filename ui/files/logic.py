@@ -3,8 +3,8 @@
 Where things are (same places as RTS-X, so both UIs see the same files):
   job files   ~/gcode               (RTS-X FileManagerWidget / WebSocketServer)
   USB stick   /media/usb            (autofs on the Pi; other /media/* mounts are listed too)
-  trash       ~/.local/share/rcnc/trash  (ours; RTS-X has no trash and never looks here)
-RCNC_JOB_DIR / RCNC_USB_DIRS / RCNC_TRASH_DIR override them (tests, desktop runs).
+  trash       ~/.local/share/gdeck/trash  (ours; RTS-X has no trash and never looks here)
+GDECK_JOB_DIR / GDECK_USB_DIRS / GDECK_TRASH_DIR override them (tests, desktop runs).
 
 Files can also arrive while the screen is open (upload page, the Mac's network drive, ui/web/dav.py):
 FolderWatch notices, and `copying()` keeps a file that is still being written from being loaded.
@@ -22,11 +22,11 @@ DAY = 86400.0
 
 
 def job_dir():
-    return os.environ.get("RCNC_JOB_DIR") or os.path.join(os.path.expanduser("~"), "gcode")
+    return os.environ.get("GDECK_JOB_DIR") or os.path.join(os.path.expanduser("~"), "gcode")
 
 
 def usb_dirs():
-    env = os.environ.get("RCNC_USB_DIRS")
+    env = os.environ.get("GDECK_USB_DIRS")
     if env is not None:
         return [d for d in env.split(os.pathsep) if d and os.path.isdir(d)]
     out = []
@@ -47,14 +47,14 @@ def usb_dirs():
 
 
 def trash_dir():
-    return os.environ.get("RCNC_TRASH_DIR") or os.path.join(
-        os.path.expanduser("~"), ".local", "share", "rcnc", "trash")
+    return os.environ.get("GDECK_TRASH_DIR") or os.path.join(
+        os.path.expanduser("~"), ".local", "share", "gdeck", "trash")
 
 
 def share_meta_dir():
     """Where the network share keeps the Mac's dot files (._name, .DS_Store), not in ~/gcode."""
-    return os.environ.get("RCNC_SHARE_META") or os.path.join(
-        os.path.expanduser("~"), ".local", "share", "rcnc", "share-meta")
+    return os.environ.get("GDECK_SHARE_META") or os.path.join(
+        os.path.expanduser("~"), ".local", "share", "gdeck", "share-meta")
 
 
 def is_gcode(name):

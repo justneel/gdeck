@@ -17,7 +17,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gdk, Gtk  # noqa: E402
 
-from redline.gcode.toolpath import build, fmt_duration  # noqa: E402
+from comm.gcode.toolpath import build, fmt_duration  # noqa: E402
 
 from .. import widgets as W  # noqa: E402
 from ..topbar import TopBar  # noqa: E402

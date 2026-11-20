@@ -2,7 +2,7 @@
 
 Contract for an extension module:
     CLAIMS = {"G10", ...}                 G/M codes it implements
-    translate(block, state, dialect)      -> list of actions (redline.gcode.actions)
+    translate(block, state, dialect)      -> list of actions (comm.gcode.actions)
     (docstring: what it implements, how, and how it differs from LinuxCNC)
 
 An extension only runs for codes the dialect does NOT list as native. So when RealTime adds a code

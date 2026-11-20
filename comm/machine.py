@@ -3,12 +3,12 @@
 Two kinds of input, as in LinuxCNC:
   - G-code: mdi(line) and run(program). Everything expressible in G-code goes this way
     (zero / touch off = G10 L20, offsets = G10 L2, WCS = G54.., spindle = M3/M5, go-to = G53 G0 ...).
-    It goes through redline.gcode, which turns it into native lines and opcode commands.
+    It goes through comm.gcode, which turns it into native lines and opcode commands.
   - Real-time controls that aren't G-code in LinuxCNC either: cycle start / feed hold / abort,
     jog, overrides, outputs, spindle on/off. These map straight to opcodes and never touch the
     G-code layer.
 
-Plus Pi-driven routines (redline.routines: homing, probing, tool setter, manual tool change).
+Plus Pi-driven routines (comm.routines: homing, probing, tool setter, manual tool change).
 RTS-X runs these on the Pi too: it puts the controller in a "system mode" (0x0A) and moves it
 step by step with 0x25 / 0x20, reading status codes back. run_routine() hands one control.
 
@@ -83,7 +83,7 @@ class Machine:
         self.work_offset = None            # active offset, mm, from WCS_OFFSETS_LITE
         self.jog_speed = None              # last speed sent with 0x24
         self.ident = None
-        self.hardware = None               # redline.settings.Hardware value from IDENT, if sent
+        self.hardware = None               # comm.settings.Hardware value from IDENT, if sent
         self.controller_settings = {}      # store key -> value, from the controller's JSON replies
         self.outputs = None                # 4 bools (OUTPUTS_LITE)
         self.inputs = None                 # 8 bools (INPUTS_LITE)
@@ -127,7 +127,7 @@ class Machine:
             fn(kind, **info)
 
     def send(self, frame):
-        """Raw frame, for routines (redline.routines). Never the bootloader or factory opcodes."""
+        """Raw frame, for routines (comm.routines). Never the bootloader or factory opcodes."""
         self.link.write(frame)
 
     # ------------------------------------------------------------ connection
@@ -269,7 +269,7 @@ class Machine:
 
     def home(self, axis):
         """0x10: tell the controller which axis is being homed (RTS-X requestHoming). The homing
-        itself is redline.routines.homing; this alone doesn't move anything."""
+        itself is comm.routines.homing; this alone doesn't move anything."""
         self._require_idle()
         self.link.write(P.home_axis(P.AXES.index(axis)))
 
@@ -377,7 +377,7 @@ class Machine:
     # ------------------------------------------------------------ routines (Pi-driven, system mode)
 
     def run_routine(self, routine, during_job=False):
-        """Start a redline.routines routine. Only one at a time; needs the machine idle unless
+        """Start a comm.routines routine. Only one at a time; needs the machine idle unless
         during_job (the tool change a program asks for with M6)."""
         if self.routine is not None:
             raise RuntimeError("%s is still running" % self.routine.NAME)
