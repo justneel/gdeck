@@ -20,6 +20,7 @@ is running (RunPanel.upload decides, on the GTK main thread).
   GET  /api/files     job files [{name, size, mtime}]
   GET  /api/status    {state, file, running}
   PUT  /api/upload?name=<file>&load=0|1   body = the file  ->  {ok, loaded, message}
+  /carve/...          the job-files share (WebDAV for Finder, ui/web/dav.py), only while it's on
 """
 import json
 import os
@@ -29,6 +30,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ..files import logic as F
+from . import dav
 
 PORT = 8000            # what the server listens on
 PUBLIC_PORT = 80       # what people type (redirected to PORT)
@@ -55,11 +57,12 @@ class Bridge:
     """What the page needs from the app. Calls that touch the UI run through `in_main`
     (GLib.idle_add in the app, direct in tests)."""
 
-    def __init__(self, job_dir, status, uploaded, in_main=None):
+    def __init__(self, job_dir, status, uploaded, in_main=None, share=None):
         self.job_dir = job_dir          # callable -> folder
         self.status = status            # callable -> dict
         self.uploaded = uploaded        # callable(path, load) -> (loaded, message)
         self.in_main = in_main or (lambda fn: fn())
+        self.share = None               # dav.Share while the job-files share is on, else None
 
     def call(self, fn, timeout=10.0):
         """Run fn on the main thread and wait for its result."""
@@ -83,6 +86,18 @@ class Bridge:
 def make_handler(bridge):
     class Handler(BaseHTTPRequestHandler):
         server_version = "rcnc"
+        protocol_version = "HTTP/1.1"      # keep-alive for Finder; every reply has a length
+
+        def _is_dav(self):
+            p = urllib.parse.urlparse(self.path).path
+            return p == dav.PREFIX or p.startswith(dav.PREFIX + "/")
+
+        def _dav(self):
+            if self._is_dav():
+                dav.handle(self, bridge.share)
+            else:
+                self.close_connection = True
+                self._json(404, {"error": "not found"})
 
         def log_message(self, fmt, *args):     # quiet
             pass
@@ -93,10 +108,17 @@ def make_handler(bridge):
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            if self.close_connection:
+                self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(data)
 
+        def do_HEAD(self):
+            self._dav()
+
         def do_GET(self):
+            if self._is_dav():
+                return self._dav()
             url = urllib.parse.urlparse(self.path)
             if url.path in ("/", "/index.html"):
                 data = PAGE.encode()
@@ -119,8 +141,11 @@ def make_handler(bridge):
                 self._json(404, {"error": "not found"})
 
         def do_PUT(self):
+            if self._is_dav():
+                return self._dav()
             url = urllib.parse.urlparse(self.path)
             if url.path != "/api/upload":
+                self.close_connection = True
                 self._json(404, {"error": "not found"})
                 return
             q = urllib.parse.parse_qs(url.query)
@@ -131,6 +156,7 @@ def make_handler(bridge):
             except ValueError:
                 n = -1
             if n < 0 or n > MAX_UPLOAD:
+                self.close_connection = True
                 self._json(413, {"ok": False, "message": "File too big"})
                 return
             data = self.rfile.read(n)
@@ -146,6 +172,8 @@ def make_handler(bridge):
             self._json(200, {"ok": True, "loaded": bool(loaded), "message": msg,
                              "name": os.path.basename(path)})
 
+    for _m in dav.DAV_METHODS:
+        setattr(Handler, "do_" + _m, Handler._dav)
     return Handler
 
 

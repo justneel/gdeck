@@ -27,6 +27,7 @@ ui/
   tools/   logic.py   tool, tool setter, tool change, tool table, spindle, outputs    screen.py
   settings/ store.py, editor.py, rtsx_import.py, presets.py, network.py, screen.py
   web/     server.py  upload page (stdlib http.server, port 80 via a redirect to 8000)
+           dav.py     job-files share for a Mac's Finder (WebDAV on the same server)
   tooling.py          tool in the spindle: tool-change modes, names, diameters, the tool-change card
   card.py             the step card's content (Prompt), no GTK
   features.py         what this version leaves out (RapidChange ATC, rotary axis)
@@ -61,6 +62,7 @@ uses them). A job with tool changes while Setup > Tool is RapidChange (set in RT
 | Delete file after running | Run screen checkbox (remembered); only after a job that finished normally; goes to the trash |
 | Trash empties itself | Setup > General > "Empty the trash after" (default 7 days, 0 = never) |
 | Web page on port 80 | `http://<pi>/` (2026-11-16, see the web section) |
+| Network drive from the Mac | Setup > Network > "Share the job files as a network drive" (2026-11-19, off by default): Finder > Connect to Server, `http://<pi>/carve/` (see the share section) |
 | Auto-load on upload | Per upload on the web page ("Load it..."); only if no program is running |
 | Output on at start-up | Setup > I/O > "Outputs on at start-up"; switched on once per connection; E-stop never touches outputs |
 | Move with a spindle comm error | `SPINDLE_ERROR` no longer blocks jogging, homing, probing, zero / go-to; starting a job warns |
@@ -139,6 +141,12 @@ Folders, Up, sort A–Z / newest. Tap a file: the card shows size, lines, dimens
 job files (USB). Trash: Restore (to where it was), Delete forever, Empty trash. Trash lives in
 `~/.local/share/rcnc/trash` with an index of where each file came from.
 
+While the screen is shown it re-lists the folder about once a second (`logic.FolderWatch`), so files
+from the upload page or the network share appear without leaving the screen. A file the share is
+still writing (or the Mac holds a lock on), or that changed in the last 3 s (any other writer),
+shows "copying… N so far" (⧗) and gets no Load button; Load re-checks when tapped
+(`logic.copying`). A file dated in the future (Pi clock not set yet) doesn't count as copying.
+
 ## Tools screen
 
 Tool in the spindle (name or number, diameter, length offset); Change tool (manual tool change
@@ -175,7 +183,7 @@ Same tabs and fields as RTS-X 1.6.3, plus:
 | General > Preferences | Show "Program complete" when a job ends; Empty the trash after N days |
 | Tool | Manual Tool Changes: track diameter, use it for probing, what a change asks for, diameter list |
 | I/O | Outputs on at start-up (4 checkboxes) |
-| Network | name, addresses, the upload page address; Wi-Fi scan / connect / forget (`sudo nmcli`, as RTS-X) |
+| Network | name, addresses, the upload page address; job-files share for the Mac (on/off, address); Wi-Fi scan / connect / forget (`sudo nmcli`, as RTS-X) |
 | Joystick | gamepad detect, live test, use for jogging, stick axes (tap, push the stick) with reverse, dead zone, buttons (tap, press): slower, faster, only X / Y / Z while held |
 
 Controller-held settings are sent with `0x82` as they change (as RTS-X) and read back from the
@@ -194,6 +202,38 @@ on `:8000` and Setup > Network says so. Drop or choose G-code files; "Load it on
 the Run screen when it arrives" (remembered by the browser) loads the last uploaded file if no
 program is running, otherwise it is only saved. Lists the job files and the machine state. Nothing
 on the page moves the machine (owner's decision).
+
+## Job-files share for the Mac (`ui/web/dav.py`, 2026-11-19)
+
+Setup > Network > **Share the job files as a network drive** (off by default; on/off takes effect at
+once). Shows `http://<pi address>/carve/`. On the Mac: Finder > Go > Connect to Server (⌘K), type
+it, Connect; the volume is called "carve". No user name or password: anyone on the network can add,
+rename and delete job files while it's on (same trust as the upload page).
+
+**Why WebDAV, not SMB.** SMB would be the usual choice for Finder, but the factory image has no
+Samba (dpkg list: no samba, smbd or ksmbd-tools; only the cifs *client* and avahi), and nothing on
+the Pi runs apt. Samba would need ~25 bookworm arm64 .debs (~30 MB) shipped in the injector and
+installed with `sudo dpkg -i` at first use, a root daemon, and a new ufw rule for 445: a lasting OS
+change outside `/home/rtcnc/rtcnc`, with stock RTS-X never asking for it. Finder mounts WebDAV
+natively, so the share is stdlib Python on the upload page's own server: nothing installed, no
+firewall change (it rides on 8000 / the existing 80 redirect), nothing running when our UI isn't.
+
+How it behaves:
+- Only `~/gcode` is shared. URL segments with `..`, NUL or separators are refused, and the resolved
+  path (symlinks too) must stay inside the folder.
+- Finder's dot files (`._name` AppleDouble, `.DS_Store`) go to `~/.local/share/rcnc/share-meta`
+  at the same relative path, never into `~/gcode` (RTS-X would list `._part.nc` as a job).
+- Uploads (Finder sends chunked PUTs) are written to a hidden `.<name>.rcnc-part` and renamed into
+  place when complete; while that runs, or while Finder holds a LOCK on the file, the Files screen
+  shows it as copying.
+- Deleting or overwriting from the Mac moves the old file to the rcnc trash (restorable on the Pi).
+- 200 MB of the SD card is kept free; bigger uploads get "507 Insufficient Storage".
+- Methods: OPTIONS PROPFIND PROPPATCH GET (ranges) HEAD PUT DELETE MKCOL MOVE COPY LOCK UNLOCK.
+  Locks are advisory. PROPPATCH (Finder's own metadata) is answered OK and not stored.
+- Tested: `ui/tests/test_screens.py` (ShareTests, FolderWatchTests) through the real server, and
+  once by hand with macOS's own WebDAV client (`mount_webdav`, what Finder uses) against a local
+  server on a Mac: copy of a 6.6 MB file byte-identical, folder create, rename, delete to trash,
+  `._` files kept out of the job folder. Not tested on the Pi or across a real network.
 
 ## Gamepad (`ui/gamepad.py`)
 
@@ -216,6 +256,11 @@ Everything above runs against `redline/fake.py` only. In particular:
   `0x80` settings replies, IDENT form, whether `0x82` changes survive a power cycle.
 - The port 80 redirect: that `sudo -n iptables` works on the factory image and ufw lets the
   redirected traffic in.
+- The job-files share from the owner's Mac to the Pi over the real network: Finder > Connect to
+  Server with `http://<pi>/carve/`, drag a job in, see it appear in Files, copy a big file (watch
+  "copying" turn loadable), rename and delete from Finder (lands in the Pi's trash). Also that
+  RTS-X's own file list (stock) shows nothing odd afterwards (no `._` files in `~/gcode`), and how
+  fast Finder is on Wi-Fi.
 - Touch gestures in the preview (rendered offscreen only; the Redline's G2Touch panel reports
   multi-touch, untested with GTK here). Gamepad: tested with synthetic events only.
 

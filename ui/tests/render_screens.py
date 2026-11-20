@@ -117,6 +117,25 @@ def main():
     scr.list.select_row(row)
     settle(app, 0.6)
     snap(win, "21_files_selected")
+    # a file arriving over the network share: listed by itself, "copying" and not loadable
+    new = os.path.join(os.environ["RCNC_JOB_DIR"], "arriving_from_mac.nc")
+    with open(new, "w") as f:
+        f.write("G21\nG0 X10\n")
+    scr.busy = lambda: {os.path.realpath(new)}
+    settle(app, 1.3)
+    row = next((r for r in scr.rows if getattr(r.data, "name", "") == "arriving_from_mac.nc"), None)
+    checks.append(("new file noticed", row is not None))
+    if row is not None:
+        scr._pick(row)
+        scr.list.select_row(row)
+        snap(win, "21b_files_copying")
+        checks.append(("copying: no Load", not any(
+            b.get_label() == "Load" for b in scr.actions.get_children())))
+    os.utime(new, (time.time() - 60, time.time() - 60))
+    scr.busy = lambda: set()
+    settle(app, 1.3)
+    checks.append(("copied: Load back", any(
+        b.get_label() == "Load" for b in scr.actions.get_children())))
     scr.set_source("usb")
     snap(win, "22_files_usb")
     scr.set_source("jobs")

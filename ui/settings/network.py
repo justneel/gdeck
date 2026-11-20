@@ -5,6 +5,7 @@ sudo on the factory image). Command runner is injectable for tests.
 import socket
 import subprocess
 
+SHARE_PATH = "/carve/"      # ui.web.dav.PREFIX + "/"
 
 
 def _run(cmd, timeout=20):
@@ -58,6 +59,10 @@ class Network:
             return []
         suffix = "" if self.web_port == 80 else ":%d" % self.web_port
         return ["http://%s%s/" % (ip, suffix) for _iface, ip in self.addresses()]
+
+    def share_urls(self):
+        """Addresses for Finder > Connect to Server (the job-files share rides on the same server)."""
+        return [u.rstrip("/") + SHARE_PATH for u in self.upload_urls()]
 
     def wifi_list(self, rescan=False):
         """[{ssid, signal, secure, active}] strongest first, one entry per SSID."""

@@ -295,7 +295,47 @@ class SettingsScreen(Gtk.Box):
         self.wifi_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         wifi.pack_start(self.wifi_list, False, False, 0)
         self._refreshers.append(self._net_refresh)
-        return self.page(self.group("This touchscreen", info), self.group("Wi-Fi", wifi))
+        share = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        share.pack_start(self.check("Share the job files as a network drive",
+                                    lambda: self.store.get("file_share"),
+                                    lambda on: self.store.set("file_share", bool(on)) and None),
+                         False, False, 0)
+        self.share_addr = W.label("", "title", wrap=True)
+        self.share_addr.set_selectable(False)
+        share.pack_start(self.share_addr, False, False, 0)
+        self.share_info = W.label("", "hint", wrap=True)
+        share.pack_start(self.share_info, False, False, 0)
+        self._refreshers.append(self._share_refresh)
+        return self.page(self.group("This touchscreen", info),
+                         self.group("Network drive (Mac Finder)", share), self.group("Wi-Fi", wifi))
+
+    def _share_refresh(self):
+        """What the share toggle says: address and how to connect, or why it isn't there."""
+        on = self.store.get("file_share")
+        urls = self.network.share_urls() if self.network is not None else []
+        if not on:
+            self.share_addr.set_text("")
+            self.share_addr.set_visible(False)
+            self.share_info.set_text(
+                "Off. Turn it on to open the job files from a Mac (Finder > Go > Connect to "
+                "Server) and drag carve files straight into them.")
+            return
+        self.share_addr.set_visible(True)
+        if self.network is None or not self.network.web_port:
+            self.share_addr.set_text("Not available")
+            self.share_info.set_text("The touchscreen's web server isn't running, so the share "
+                                     "can't be reached. Restart this UI.")
+            return
+        if not urls:
+            self.share_addr.set_text("Not connected to a network")
+            self.share_info.set_text("Connect to Wi-Fi or Ethernet first.")
+            return
+        self.share_addr.set_text("\n".join(urls))
+        self.share_info.set_text(
+            "On the Mac: Finder > Go > Connect to Server (⌘K), type the address above, then "
+            "Connect. No user name or password: anyone on this network can add, rename and "
+            "delete job files while this is on. Files deleted from the Mac go to the Trash on "
+            "the Files screen. New files show up in Files when the copy has finished.")
 
     def _net_refresh(self):
         if self.network is None:

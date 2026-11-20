@@ -5,7 +5,8 @@
     python3 -m ui.app --fake     desktop: redline.fake.FakeController instead of a serial port
 
 Screens (bottom tabs): Machine (home), Run, Probe, Files, Tools, Setup. A web upload page runs on
-port 80 (ui/web/). Exit (Machine screen top bar) offers Back to selector (exit code 0) and Reboot.
+port 80 (ui/web/), and, if switched on in Setup > Network, the job files are shared with a
+Mac's Finder from the same server (ui/web/dav.py). Exit (Machine screen top bar) offers Back to selector (exit code 0) and Reboot.
 
 The machine state drives the screen: when a running job needs the user (M6 tool change, manual
 spindle, an error) the UI switches to Run, where a full-screen card says what to do.
@@ -43,6 +44,7 @@ from .settings import sync  # noqa: E402
 from .settings.store import Store  # noqa: E402
 from .tools.logic import ToolsPanel, startup_outputs  # noqa: E402
 from .tools.screen import ToolsScreen  # noqa: E402
+from .web.dav import Share  # noqa: E402
 from .web.server import Bridge, UploadServer  # noqa: E402
 
 POLL_MS = 10
@@ -156,7 +158,8 @@ class App:
                                     on_files=lambda: self.show("files"), tool_text=tool_text)
         self.probe_screen = ProbeScreen(self.probe, self.panel, self.popups, tool_text=tool_text)
         self.files_screen = FilesScreen(self.store, self.popups, self.panel, self.trash,
-                                        on_load=self._load_file, tool_text=tool_text)
+                                        on_load=self._load_file, tool_text=tool_text,
+                                        busy=self._share_busy)
         self.tools_screen = ToolsScreen(self.tools, self.panel, self.popups, tool_text=tool_text)
         self.gamepad = Gamepad(self.panel, self.store)
         self._pad_watch = None
@@ -176,6 +179,7 @@ class App:
         if web:
             self.web = UploadServer(Bridge(F.job_dir, self._web_status, self.run.upload,
                                            in_main=GLib.idle_add))
+        self.store.listen(lambda key, _v: key == "file_share" and self._apply_share())
 
     # ------------------------------------------------------------ pages
 
@@ -213,6 +217,23 @@ class App:
 
     def _tool_text(self):
         return self.tools.tooling.current_text(self._units() == "in")
+
+    def _apply_share(self):
+        """Setup > Network > Share the job files: on/off at once, no restart (ui/web/dav.py)."""
+        if self.web is None:
+            return
+        b = self.web.bridge
+        if self.store.get("file_share") and self.web.httpd is not None:
+            if b.share is None:
+                b.share = Share(F.job_dir, F.share_meta_dir(),
+                                trash_put=lambda p: b.call(lambda: self.trash.put(p)))
+        else:
+            b.share = None
+
+    def _share_busy(self):
+        web = getattr(self, "web", None)            # the Files screen asks before it exists
+        share = web.bridge.share if web is not None else None
+        return share.busy_paths() if share is not None else set()
 
     def _web_status(self):
         v = self.panel.view()
@@ -292,6 +313,7 @@ class App:
         if self.web is not None:
             if self.web.start():
                 self.network.web_port = self.web.public_port
+            self._apply_share()
             if self.web.error:
                 print("web upload page: %s" % self.web.error, file=sys.stderr)
         if self.store.problems:

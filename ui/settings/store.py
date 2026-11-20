@@ -73,6 +73,7 @@ SCHEMA = {
     "program_end_popup": ("bool", True),          # show "Program complete" when a job ends
     "delete_after_run": ("bool", False),          # Run screen checkbox, remembered
     "trash_days": ("int", 7),                     # empty the trash after this many days (0 = never)
+    "file_share": ("bool", False),                # job files as a network drive (ui/web/dav.py)
     "output_startup": ("bools", [False, False, False, False]),   # outputs to switch on at start-up
     "jog_mode": ("str", "step"),                  # last movement method: 'step' | 'joystick'
     "jog_speed_level": ("int", 1),                # last joystick top speed (0..2)

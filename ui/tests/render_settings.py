@@ -153,6 +153,24 @@ def main():
         checks.append(("preset loaded", app.store.get("axis_max_travel")[:2] == [1220.0, 816.0]))
         button_labelled(app.popups.current, "OK").clicked()
 
+    # --- Network: switch the job-files share on (web server and Pi address faked: web=False here)
+    net = app.network
+    net.run = lambda cmd, timeout=20: (0, "2: wlan0    inet 192.168.1.50/24 brd x\n", "")
+    net.web_port = 80
+    tabs.set_current_page(5)
+    app.settings.refresh()
+    share = find(tabs.get_nth_page(5), lambda w: isinstance(w, Gtk.CheckButton) and
+                 w.get_label() == "Share the job files as a network drive")[0]
+    snap(win, "96_network_share_off")
+    share.set_active(True)
+    pump()
+    snap(win, "97_network_share_on")
+    checks.append(("share toggle", app.store.get("file_share") and
+                   "http://192.168.1.50/carve/" in app.settings.share_addr.get_text()))
+    share.set_active(False)
+    pump()
+    checks.append(("share off", not app.store.get("file_share")))
+
     # --- offline: controller-held controls disabled, banner says so
     app.conn.drop("test")
     tabs.set_current_page(3)

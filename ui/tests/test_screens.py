@@ -539,5 +539,147 @@ class WebTests(unittest.TestCase):
             srv.stop()
 
 
+class ShareTests(unittest.TestCase):
+    """The job-files share (ui/web/dav.py) through the real server, as Finder talks to it."""
+
+    def setUp(self):
+        from ui.web.dav import Share
+        d = tempfile.mkdtemp()
+        self.jobs, self.meta = os.path.join(d, "gcode"), os.path.join(d, "meta")
+        os.makedirs(self.jobs)
+        self.trash = F.Trash(os.path.join(d, "trash"))
+        self.share = Share(self.jobs, self.meta, trash_put=self.trash.put)
+        self.bridge = Bridge(lambda: self.jobs, lambda: {}, lambda p, l: (False, ""))
+        self.bridge.share = self.share
+        self.srv = UploadServer(self.bridge, port=0, public_port=None, host="127.0.0.1")
+        self.assertTrue(self.srv.start(), self.srv.error)
+        self.port = self.srv.httpd.server_address[1]
+        import http.client
+        self.conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+
+    def tearDown(self):
+        self.conn.close()
+        self.srv.stop()
+
+    def req(self, method, path, body=None, headers=None):
+        """One request on a kept-alive connection (Finder reuses it)."""
+        self.conn.request(method, path, body=body, headers=headers or {})
+        r = self.conn.getresponse()
+        return r.status, dict(r.getheaders()), r.read()
+
+    def test_finder_like_session(self):
+        st, h, _ = self.req("OPTIONS", "/carve/")
+        self.assertEqual(st, 200)
+        self.assertIn("2", h["DAV"])                       # class 2 = Finder mounts read/write
+        self.assertEqual(self.req("MKCOL", "/carve/signs")[0], 201)
+        self.assertEqual(self.req("PUT", "/carve/signs/door%20sign.nc", b"G0X1\n")[0], 201)
+        self.assertEqual(self.req("PUT", "/carve/signs/door%20sign.nc", b"G0X2\n")[0], 204)
+        # Finder's AppleDouble file: kept out of the job files
+        self.assertEqual(self.req("PUT", "/carve/signs/._door%20sign.nc", b"meta")[0], 201)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.jobs, "signs"))), ["door sign.nc"])
+        self.assertTrue(os.path.exists(os.path.join(self.meta, "signs", "._door sign.nc")))
+        st, _, body = self.req("PROPFIND", "/carve/signs/", headers={"Depth": "1"})
+        self.assertEqual(st, 207)
+        self.assertIn(b"/carve/signs/door%20sign.nc", body)
+        self.assertIn(b"/carve/signs/._door%20sign.nc", body)
+        self.assertIn(b"<D:getcontentlength>5</D:getcontentlength>", body)
+        st, _, body = self.req("PROPFIND", "/carve/", b'<?xml version="1.0"?><D:propfind '
+                               b'xmlns:D="DAV:"><D:prop><D:resourcetype/><D:quota-available-bytes/>'
+                               b'<A:appledoubleheader xmlns:A="http://www.apple.com/webdav_fs/props/"/>'
+                               b'</D:prop></D:propfind>', {"Depth": "0"})
+        self.assertIn(b"<D:collection/>", body)
+        self.assertIn(b"404 Not Found", body)             # the Apple property we don't keep
+        st, _, body = self.req("GET", "/carve/signs/door%20sign.nc", headers={"Range": "bytes=2-"})
+        self.assertEqual((st, body), (206, b"X2\n"))
+        # rename, then delete: delete goes to the Pi's trash, and the ._ file goes with the folder
+        st, _, _ = self.req("MOVE", "/carve/signs/door%20sign.nc",
+                            headers={"Destination": "http://127.0.0.1:%d/carve/signs/door.nc"
+                                     % self.port})
+        self.assertEqual(st, 201)
+        self.assertEqual(self.req("DELETE", "/carve/signs/door.nc")[0], 204)
+        self.assertEqual([i["name"] for i in self.trash.items()], ["door.nc"])
+        self.assertEqual(self.req("DELETE", "/carve/signs")[0], 204)
+        self.assertFalse(os.path.exists(os.path.join(self.meta, "signs")))
+
+    def test_chunked_upload_and_part_file(self):
+        body = b"".join(b"%x\r\n%s\r\n" % (len(c), c) for c in (b"G0 X1\n", b"G1 Y2\n")) + b"0\r\n\r\n"
+        st, _, _ = self.req("PUT", "/carve/big.nc", body, {"Transfer-Encoding": "chunked"})
+        self.assertEqual(st, 201)
+        with open(os.path.join(self.jobs, "big.nc"), "rb") as f:
+            self.assertEqual(f.read(), b"G0 X1\nG1 Y2\n")
+        self.assertEqual(os.listdir(self.jobs), ["big.nc"])   # no .part left behind
+
+    def test_busy_while_writing_and_locked(self):
+        seen = []
+        path = os.path.realpath(os.path.join(self.jobs, "a.nc"))
+
+        def chunks():
+            yield b"G0"
+            seen.append(path in self.share.busy_paths())
+            self.assertFalse(os.path.exists(path))            # not under its name until done
+            yield b"X1\n"
+        self.share.put("/carve/a.nc", chunks())
+        self.assertEqual(seen, [True])
+        self.assertEqual(self.share.busy_paths(), set())
+        lock = (b'<?xml version="1.0"?><D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/>'
+                b'</D:lockscope><D:locktype><D:write/></D:locktype><D:owner>mac</D:owner></D:lockinfo>')
+        st, h, body = self.req("LOCK", "/carve/new.nc", lock, {"Timeout": "Second-600"})
+        self.assertEqual(st, 201)                              # lock on a new name makes it
+        new = os.path.realpath(os.path.join(self.jobs, "new.nc"))
+        self.assertIn(new, self.share.busy_paths())
+        e = F.list_dir(self.jobs)[1]
+        self.assertTrue(F.copying(e, self.share.busy_paths(), now=e.mtime + 60))
+        self.assertEqual(self.req("UNLOCK", "/carve/new.nc",
+                                  headers={"Lock-Token": h["Lock-Token"]})[0], 204)
+        self.assertNotIn(new, self.share.busy_paths())
+
+    def test_stays_inside_the_job_files(self):
+        for bad in ("/carve/..%2f..%2fetc%2fpasswd", "/carve/a/../../x.nc"):
+            st, _, _ = self.req("PUT", bad, b"x")
+            self.assertIn(st, (403, 409), bad)
+        os.symlink("/etc", os.path.join(self.jobs, "out"))
+        self.assertEqual(self.req("GET", "/carve/out/hosts")[0], 403)
+        self.assertEqual(self.req("DELETE", "/carve/")[0], 403)
+
+    def test_off_and_full(self):
+        self.bridge.share = None
+        self.assertEqual(self.req("PROPFIND", "/carve/", headers={"Depth": "0"})[0], 404)
+        self.assertEqual(self.req("GET", "/api/files")[0], 200)  # upload page unaffected
+        self.share.reserve = 1 << 60
+        self.bridge.share = self.share
+        self.assertEqual(self.req("PUT", "/carve/x.nc", b"G0\n")[0], 507)
+        self.assertEqual(os.listdir(self.jobs), [])
+
+    def test_share_urls(self):
+        from ui.settings.network import Network
+        net = Network(run=lambda cmd, timeout=20: (0, "2: wlan0    inet 192.168.1.50/24 brd x\n", ""))
+        self.assertEqual(net.share_urls(), ["http://192.168.1.50/carve/"])
+        net.web_port = None
+        self.assertEqual(net.share_urls(), [])
+
+
+class FolderWatchTests(unittest.TestCase):
+    def test_copying_and_watch(self):
+        d = tempfile.mkdtemp()
+        now = [10000.0]
+        w = F.FolderWatch(interval=1.0, clock=lambda: now[0])
+        w.prime(d)
+        p = os.path.join(d, "a.nc")
+        with open(p, "w") as f:
+            f.write("G0X1\n")
+        os.utime(p, (now[0], now[0]))
+        self.assertFalse(w.changed(d))                   # too soon after prime
+        now[0] += 1.5
+        self.assertTrue(w.changed(d))                    # new file, still settling
+        e = F.list_dir(d)[0]
+        self.assertTrue(F.copying(e, now=now[0]))
+        now[0] += 5
+        self.assertFalse(F.copying(e, now=now[0]))
+        self.assertTrue(w.changed(d))                    # settled: row turns loadable
+        now[0] += 5
+        self.assertFalse(w.changed(d))
+        self.assertFalse(F.copying(e, now=e.mtime - 3600))   # Pi clock behind: not "copying"
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,10 @@
 Owner's request: bigger text and more space between files than RTS-X (one finger covered two rows
 there). Rows here are 104 px tall, 34 px names, with a gap between them. Tap a row to select it:
 the card at the bottom shows its size, lines, run time and tools, and what you can do with it.
+
+The list follows the folder while it's shown (files dropped on the Mac's network drive or sent from
+the upload page appear within a second or so); a file still being copied shows "copying" and has
+no Load button until it's complete.
 """
 import os
 import threading
@@ -41,13 +45,16 @@ def install_css():
 
 
 class FilesScreen(Gtk.Box):
-    def __init__(self, store, popups, panel, trash, on_load, tool_text=None):
+    def __init__(self, store, popups, panel, trash, on_load, tool_text=None, busy=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         install_css()
         W.style(self, "screen")
         self.store, self.popups, self.panel, self.trash = store, popups, panel, trash
         self.on_load = on_load            # on_load(path) -> None or message
         self.tool_text = tool_text or (lambda: "")
+        self.busy = busy or (lambda: set())   # real paths the network share is still writing
+        self.watch = F.FolderWatch()
+        self._copying = set()
         self.source = "jobs"
         self.folder = None
         self.selected = None              # Entry or trash item dict
@@ -166,13 +173,20 @@ class FilesScreen(Gtk.Box):
                 self.where.set_text(("Job files" if self.source == "jobs" else "USB") +
                                     ("" if rel == "." else " / " + rel.replace(os.sep, " / ")))
                 entries = F.list_dir(self.folder, sort)
+                busy, now = self.busy(), time.time()
+                self._copying = {e.path for e in entries if F.copying(e, busy, now)}
+                if isinstance(self.selected, F.Entry):        # same file, fresh size and date
+                    self.selected = next((e for e in entries if e.path == self.selected.path), None)
                 for e in entries:
                     if e.is_dir:
                         self._add_row("▣", e.name, "folder", e)
+                    elif e.path in self._copying:
+                        self._add_row("⧗", e.name, "copying… %s so far" % F.human_size(e.size), e)
                     else:
                         meta = "%s · %s" % (F.human_size(e.size),
                                             time.strftime("%d %b %Y %H:%M", time.localtime(e.mtime)))
                         self._add_row("▤", e.name, meta, e)
+                self.watch.prime(self.folder, sort, busy)
                 self.empty.set_text("" if entries else "No G-code files here.")
                 self.up_btn.set_sensitive(bool(root) and os.path.abspath(self.folder) !=
                                           os.path.abspath(root))
@@ -224,6 +238,10 @@ class FilesScreen(Gtk.Box):
         elif d is None:
             self.card_title.set_text("No file selected")
             self.card_info.set_text("Tap a file to see its size and run time.")
+        elif d.path in self._copying:
+            self.card_title.set_text(d.name)
+            self.card_info.set_text("Still being copied (%s so far). It can be loaded when the "
+                                    "copy has finished." % F.human_size(d.size))
         else:
             self.card_title.set_text(d.name)
             self.card_info.set_text("%s · reading…" % F.human_size(d.size))
@@ -276,6 +294,16 @@ class FilesScreen(Gtk.Box):
     # ------------------------------------------------------------ actions
 
     def _load(self, e):
+        try:
+            fresh = F.Entry(e.name, e.path, False, os.path.getsize(e.path), os.path.getmtime(e.path))
+        except OSError:
+            self.popups.message("Can't load", "%s is gone." % e.name)
+            self.reload()
+            return
+        if F.copying(fresh, self.busy()):
+            self.popups.message("Can't load", "%s is still being copied." % e.name)
+            self.reload()
+            return
         msg = self.on_load(e.path)
         if msg:
             self.popups.message("Can't load", msg)
@@ -332,6 +360,9 @@ class FilesScreen(Gtk.Box):
 
     def refresh(self):
         self.topbar.refresh(self.panel.view(), self.tool_text())
+        if self.source != "trash" and self.folder and \
+                self.watch.changed(self.folder, self.store.get("files_sort"), self.busy()):
+            self.reload()
 
 
 def _short(path):

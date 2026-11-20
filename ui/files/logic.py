@@ -6,6 +6,9 @@ Where things are (same places as RTS-X, so both UIs see the same files):
   trash       ~/.local/share/rcnc/trash  (ours; RTS-X has no trash and never looks here)
 RCNC_JOB_DIR / RCNC_USB_DIRS / RCNC_TRASH_DIR override them (tests, desktop runs).
 
+Files can also arrive while the screen is open (upload page, the Mac's network drive, ui/web/dav.py):
+FolderWatch notices, and `copying()` keeps a file that is still being written from being loaded.
+
 Deleting moves a file to the trash (with when and where from); the trash empties itself after
 `trash_days` (Setup > Preferences, default 7; 0 = never).
 """
@@ -46,6 +49,12 @@ def usb_dirs():
 def trash_dir():
     return os.environ.get("RCNC_TRASH_DIR") or os.path.join(
         os.path.expanduser("~"), ".local", "share", "rcnc", "trash")
+
+
+def share_meta_dir():
+    """Where the network share keeps the Mac's dot files (._name, .DS_Store), not in ~/gcode."""
+    return os.environ.get("RCNC_SHARE_META") or os.path.join(
+        os.path.expanduser("~"), ".local", "share", "rcnc", "share-meta")
 
 
 def is_gcode(name):
@@ -90,6 +99,52 @@ def list_dir(path, sort="name"):
             files.append(Entry(name, p, False, st.st_size, st.st_mtime))
     key = (lambda e: -e.mtime) if sort == "date" else (lambda e: e.name.lower())
     return sorted(dirs, key=lambda e: e.name.lower()) + sorted(files, key=key)
+
+
+SETTLE_S = 3.0          # a file changed less than this long ago may still be being written
+
+
+def copying(entry, busy=(), now=None):
+    """True while a file is still arriving: the share says so (`busy`: real paths being written or
+    locked by the Mac), or it changed in the last SETTLE_S seconds (any other writer). A file
+    dated in the future (Pi clock not set yet) doesn't count as changing."""
+    if entry.is_dir:
+        return False
+    if busy and os.path.realpath(entry.path) in busy:
+        return True
+    age = (time.time() if now is None else now) - entry.mtime
+    return 0 <= age < SETTLE_S
+
+
+class FolderWatch:
+    """Has the listing (names, sizes, dates, copying state) changed since last look?
+    Polled from the screen's refresh tick; looks at most every `interval` seconds."""
+
+    def __init__(self, interval=1.0, clock=time.time):
+        self.interval, self.clock = interval, clock
+        self._sig = None
+        self._last = -1e18
+
+    def signature(self, folder, sort="name", busy=()):
+        now = self.clock()
+        return (folder, tuple((e.name, e.size, e.mtime, copying(e, busy, now))
+                              for e in list_dir(folder, sort)))
+
+    def prime(self, folder, sort="name", busy=()):
+        """Call after a reload so the same listing isn't reported as a change."""
+        self._last = self.clock()
+        self._sig = self.signature(folder, sort, busy) if folder else None
+
+    def changed(self, folder, sort="name", busy=()):
+        now = self.clock()
+        if not folder or now - self._last < self.interval:
+            return False
+        self._last = now
+        sig = self.signature(folder, sort, busy)
+        if sig == self._sig:
+            return False
+        self._sig = sig
+        return True
 
 
 def unique_path(folder, name):
