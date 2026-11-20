@@ -180,6 +180,21 @@ def main():
     settle(app)
     snap(win, "42_probe_done")
     checks.append(("probe ok", bool(app.probe.result and app.probe.result[0])))
+    # Hole center
+    sys.path.insert(0, os.path.join(ROOT, "redline", "tests"))
+    from test_routines import round_hole
+    app.probe.set_mode("HOLE")
+    app.probe.set_hole_diameter(25.0)
+    settle(app)
+    snap(win, "43_probe_hole")
+    fake.mpos = [304.0, 196.0, -45.0, 0.0]
+    fake.contacts = round_hole(300.0, 200.0, 25.0, app.probe.tool_diameter()[0])
+    app.probe.start()
+    wait(app, lambda: app.probe.result is not None, 60)
+    settle(app)
+    snap(win, "44_probe_hole_done")
+    checks.append(("hole center ok", bool(app.probe.result and app.probe.result[0])))
+    app.probe.set_mode("XYZ")
 
     # Tools
     app.show("tools")

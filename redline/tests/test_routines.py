@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 from redline import protocol as P                                   # noqa: E402
 from redline.fake import FakeController                             # noqa: E402
 from redline.machine import Machine                                 # noqa: E402
-from redline.routines import Homing, ManualToolChange, Probing, ToolSetter   # noqa: E402
+from redline.routines import HoleCenter, Homing, ManualToolChange, Probing, ToolSetter   # noqa: E402
 from redline.routines.probing import plan                           # noqa: E402
 from redline.settings import Hardware                               # noqa: E402
 
@@ -180,6 +180,62 @@ class ProbeTests(unittest.TestCase):
                 self.assertAlmostEqual(cx - fc.offset[0], 0.0, 2, (source, corner))
                 self.assertAlmostEqual(cy - fc.offset[1], 0.0, 2, (source, corner))
                 self.assertAlmostEqual(top - fc.offset[2], 0.0, 2, (source, corner))
+
+
+def round_hole(cx, cy, dia, td):
+    """fake contacts for a round hole: the bit (diameter td) touches the wall along X or Y."""
+    import math
+    r = (dia - td) / 2              # how far the bit center can go from the hole center
+
+    def wall(ax, d):
+        def f(start):
+            other = start[1 - ax] - (cy, cx)[ax]
+            if abs(other) >= r:
+                return start[ax]     # already against the wall
+            c = (cx, cy)[ax]
+            return c + d * math.sqrt(r * r - other * other)
+        return f
+    return {(0, +1): wall(0, +1), (0, -1): wall(0, -1), (1, +1): wall(1, +1), (1, -1): wall(1, -1)}
+
+
+class HoleTests(unittest.TestCase):
+    def rig(self, start, dia=25.0, td=6.0, hole=None):
+        m, fc, clock, ev, s = rig()
+        fc.homed = [True] * 4
+        fc.contacts = round_hole(300.4, 200.7, dia if hole is None else hole, td)
+        fc.mpos = [300.4 + start[0], 200.7 + start[1], -30.0, 0.0]
+        r = HoleCenter(s, dia, td)
+        m.run_routine(r)
+        run(m, clock, lambda: m.routine is None)
+        return r, fc, ev
+
+    def test_finds_center_from_off_center_start(self):
+        for start in ((0, 0), (4, -5), (-6.5, 3), (0, 9)):
+            r, fc, ev = self.rig(start)
+            self.assertTrue(done(ev)[-1]["ok"], (start, done(ev)))
+            self.assertAlmostEqual(fc.offset[0], 300.4, 2, start)
+            self.assertAlmostEqual(fc.offset[1], 200.7, 2, start)
+            self.assertAlmostEqual(r.diameters["X"], 25.0, 2, start)
+            self.assertAlmostEqual(r.diameters["Y"], 25.0, 2, start)
+            self.assertAlmostEqual(fc.mpos[0], 300.4, 2)            # left at the center
+            self.assertAlmostEqual(fc.mpos[2], -30.0)                # Z untouched
+            self.assertEqual(r.results, {"X": 0.0, "Y": 0.0})
+            self.assertIn("X 25.000 mm", r.summary())
+
+    def test_search_stops_short_when_hole_is_bigger_than_entered(self):
+        # entered 25 mm, real hole 80 mm: the wall is out of reach, so it must stop, not drive on
+        r, fc, ev = self.rig((0, 0), dia=25.0, td=6.0, hole=80.0)
+        self.assertFalse(done(ev)[-1]["ok"])
+        self.assertIn("No X wall", done(ev)[-1]["message"])
+        self.assertLessEqual(abs(fc.mpos[0] - 300.4), 25.0 + 1e-6)
+        self.assertEqual(fc.sent(0x13), [])
+
+    def test_refuses_hole_too_small_for_the_bit(self):
+        s = Settings(SETTINGS)
+        with self.assertRaises(ValueError):
+            HoleCenter(s, 8.0, 6.35)
+        with self.assertRaises(ValueError):
+            HoleCenter(s, 0, 6.35)
 
 
 class ToolTests(unittest.TestCase):

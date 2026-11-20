@@ -22,7 +22,7 @@ ui/
   machine/ logic.py   readiness, positions, zero/go/park, homing, jogging (no GTK)  screen.py
   run/     logic.py   load + preflight, start/hold/abort, progress, overrides, prompts  screen.py
            preview.py 3D toolpath preview, multi-touch
-  probe/   logic.py   probe choices + run (redline.routines.Probing)                  screen.py
+  probe/   logic.py   probe choices + run (routines.Probing / HoleCenter)             screen.py
   files/   logic.py   job files, USB, trash (no GTK)                                  screen.py
   tools/   logic.py   tool, tool setter, tool change, tool table, spindle, outputs    screen.py
   settings/ store.py, editor.py, rtsx_import.py, presets.py, network.py, screen.py
@@ -56,6 +56,7 @@ uses them). A job with tool changes while Setup > Tool is RapidChange (set in RT
 | Remember the movement method everywhere | Step / Joystick, step size and top speed are stored and shared by every jog panel (one `MachinePanel`) |
 | Setting for the "program ended" popup | Setup > General > Preferences |
 | Probe from any corner | Probe screen: 4 corners, probe block or the workpiece itself |
+| Probe a hole's center | Probe screen → Hole center (conductive workpiece); sets X0 Y0, reports the diameter |
 | 3D view with multi-touch | Run screen preview: drag = orbit, pinch = zoom, two fingers = pan, double-tap = fit |
 | Delete file after running | Run screen checkbox (remembered); only after a job that finished normally; goes to the trash |
 | Trash empties itself | Setup > General > "Empty the trash after" (default 7 days, 0 = never) |
@@ -118,6 +119,17 @@ in table / diameter mode: ticked saves it to the tool table entry / loaded diame
 for this run only. Setting off: a typed-in diameter ("Tool diameter…", asked at Start if missing,
 remembered). Z only never needs it. Live probe test (0xB4 every refresh): touch the block to the bit, it lights up. Start
 asks first; Stop aborts. The shared jog pad (compact) to place the bit. Choices are remembered.
+
+**Hole center** (third mode, ours: `redline/routines/hole.py`, conductive workpiece only, so no
+block/workpiece choice and no corner). The user jogs the bit into the hole, below its top edge,
+roughly central, and enters the approximate hole diameter ("Hole diameter…", asked at Start if not
+set, remembered as `probe_hole_diameter`). It touches the +X and −X walls (coarse, back off 2 mm or
+1 mm in tight holes, fine), moves to the midpoint, does the same in Y, then X again for the true X
+diameter, moves to the center and sets X0 Y0 there; Z is unchanged. Each search goes at most the
+entered diameter, so a wrong guess stops instead of driving across. Refused if the hole isn't at
+least 3 mm wider than the bit. Tool diameter is optional (only the reported diameter uses it).
+Result: "Hole center set as X0 Y0. Diameter X …, Y …". Fake controller only (`round_hole()` in
+`redline/tests/test_routines.py` simulates a round hole); air-cut test first.
 
 ## Files screen
 

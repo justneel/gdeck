@@ -248,6 +248,23 @@ class ProbeToolsTests(unittest.TestCase):
         self.assertTrue(rig.probe.result[0], rig.probe.result)
         self.assertEqual([struct.unpack("<f", p[1:5])[0] for p in rig.fake.sent(0x13)], [0.0])
 
+    def test_hole_center_from_the_panel(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "redline", "tests"))
+        from test_routines import round_hole
+        rig = Rig()
+        rig.probe.set_mode("HOLE")
+        self.assertEqual(ProbePanel(lambda: rig.machine, rig.store).mode, "HOLE")
+        self.assertFalse(rig.probe.needs_diameter())        # tool diameter optional for a hole
+        self.assertIn("hole diameter", rig.probe.start())   # not set yet
+        rig.probe.set_hole_diameter(30.0)
+        rig.fake.mpos = [50.0, 60.0, -40.0, 0.0]
+        rig.fake.contacts = round_hole(52.0, 58.5, 30.0, 0.0)
+        self.assertIsNone(rig.probe.start())
+        rig.until(lambda: rig.probe.result is not None)
+        self.assertTrue(rig.probe.result[0], rig.probe.result)
+        self.assertIn("X 30.000 mm, Y 30.000 mm", rig.probe.result[1])
+        self.assertEqual([struct.unpack("<f", p[1:5])[0] for p in rig.fake.sent(0x13)], [0.0, 0.0])
+
     def test_xyz_needs_a_tool_diameter(self):
         rig = Rig()
         rig.probe.set_mode("XYZ")

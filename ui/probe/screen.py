@@ -1,7 +1,8 @@
 """The Probe screen: GTK layout; behaviour is logic.py (ProbePanel).
 
-Top: what to probe (X, Y and Z / Z only), with what (probe block / the workpiece), which corner
-(a top-view picture you tap), the tool diameter, and a live probe test. Middle: the Start button
+Top: what to probe (X, Y and Z / Z only / hole center), with what (probe block / the workpiece),
+which corner (a top-view picture you tap; for a hole, a picture of the touches), the hole and
+tool diameters, and a live probe test. Middle: the Start button
 and progress. Bottom: the shared jog pad to put the bit in place.
 """
 import math
@@ -44,6 +45,8 @@ class CornerPicker(Gtk.DrawingArea):
         return (x0 if ix > 0 else x0 + pw), (y0 + ph if iy > 0 else y0)
 
     def _press(self, _w, ev):
+        if self.probe.mode == "HOLE":
+            return
         best = min(CORNERS, key=lambda c: math.dist(self._corner_xy(c), (ev.x, ev.y)))
         self.probe.set_corner(best)
         self.on_change()
@@ -53,6 +56,9 @@ class CornerPicker(Gtk.DrawingArea):
         w, h = self.get_allocated_width(), self.get_allocated_height()
         cr.set_source_rgb(0.05, 0.06, 0.07)
         cr.paint()
+        if self.probe.mode == "HOLE":
+            self._draw_hole(cr, w, h)
+            return
         x0, y0, pw, ph = self._geom()
         cr.set_source_rgb(0.42, 0.33, 0.22)          # the workpiece (wood)
         cr.rectangle(x0, y0, pw, ph)
@@ -98,6 +104,45 @@ class CornerPicker(Gtk.DrawingArea):
         cr.move_to(16, 30)
         cr.show_text(text)
 
+    def _draw_hole(self, cr, w, h):
+        """Top view: a metal plate with a hole, the bit inside, arrows to the four touches."""
+        x0, y0, pw, ph = self._geom()
+        cr.set_source_rgb(0.55, 0.58, 0.62)          # the workpiece (metal: it must conduct)
+        cr.rectangle(x0, y0, pw, ph)
+        cr.fill()
+        cx, cy, r = x0 + pw / 2, y0 + ph / 2, ph * 0.38
+        cr.set_source_rgb(0.05, 0.06, 0.07)
+        cr.arc(cx, cy, r, 0, 2 * math.pi)
+        cr.fill()
+        bx, by = cx - r * 0.18, cy + r * 0.12        # the bit, a little off center
+        cr.set_source_rgb(0.43, 0.84, 0.54)
+        cr.set_line_width(3)
+        for (ex, ey) in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            if ex:
+                tx = cx + ex * math.sqrt(max(r * r - (by - cy) ** 2, 0)) - ex * 16
+                tip = (tx, by)
+            else:
+                ty = cy + ey * math.sqrt(max(r * r - (bx - cx) ** 2, 0)) - ey * 16
+                tip = (bx, ty)
+            cr.move_to(bx, by)
+            cr.line_to(*tip)
+            cr.stroke()
+            cr.arc(tip[0], tip[1], 5, 0, 2 * math.pi)
+            cr.fill()
+        cr.set_source_rgb(1.0, 0.6, 0.15)            # the bit
+        cr.arc(bx, by, 12, 0, 2 * math.pi)
+        cr.fill()
+        cr.set_source_rgb(0.9, 0.92, 0.94)           # the center it finds
+        cr.set_line_width(2)
+        for dx, dy in ((1, 0), (0, 1)):
+            cr.move_to(cx - dx * 14, cy - dy * 14)
+            cr.line_to(cx + dx * 14, cy + dy * 14)
+        cr.stroke()
+        cr.select_font_face("Sans", 0, 0)
+        cr.set_font_size(24)
+        cr.move_to(16, 30)
+        cr.show_text("X0 Y0 = hole center")
+
 
 class ProbeScreen(Gtk.Box):
     def __init__(self, probe, panel, popups, tool_text=None):
@@ -113,11 +158,23 @@ class ProbeScreen(Gtk.Box):
         setup = W.vbox(10)
         self.mode_btns = self._seg(setup, MODES, probe.set_mode)
         self.src_btns = self._seg(setup, SOURCES, probe.set_source)
+        self.src_row = next(iter(self.src_btns.values())).get_parent()
+        self.src_row.set_no_show_all(True)        # hidden for a hole: always the workpiece
+        self.src_row.show_all()
         self.picker = CornerPicker(probe, self.refresh)
         setup.pack_start(self.picker, False, False, 0)
         self.desc = W.label("", "small", wrap=True)
         self.desc.set_max_width_chars(60)
         setup.pack_start(self.desc, False, False, 0)
+        self.hole_row = Gtk.Box(spacing=12)
+        self.hole = W.label("", "small")
+        self.hole.set_hexpand(True)
+        self.hole_row.pack_start(self.hole, True, True, 0)
+        self.hole_row.pack_end(W.button("Hole diameter…", self._hole_diameter, "seg"),
+                               False, False, 0)
+        self.hole_row.show_all()
+        self.hole_row.set_no_show_all(True)       # only for a hole
+        setup.pack_start(self.hole_row, False, False, 0)
         row = Gtk.Box(spacing=12)
         self.dia = W.label("", "small")
         self.dia.set_hexpand(True)
@@ -130,8 +187,8 @@ class ProbeScreen(Gtk.Box):
         test.pack_start(W.label("Probe test:", "small"), False, False, 0)
         self.touch = W.label("", "pill")
         test.pack_start(self.touch, False, False, 0)
-        test.pack_start(W.label("touch the block to the bit: it should light up", "hint"),
-                        False, False, 0)
+        self.test_hint = W.label("", "hint")
+        test.pack_start(self.test_hint, False, False, 0)
         setup.pack_start(test, False, False, 0)
         body.pack_start(W.section(setup), False, False, 0)
 
@@ -167,10 +224,23 @@ class ProbeScreen(Gtk.Box):
                            lambda v: (self.probe.set_diameter(v * k), self.refresh()),
                            initial=("%g" % round(d / k, 4)) if d else "", negative=False)
 
+    def _hole_diameter(self):
+        d = self.probe.hole_diameter()
+        imperial = self.panel.units() == "in"
+        k = 25.4 if imperial else 1.0
+        self.popups.number("Hole diameter", "Approximate diameter of the hole (%s). Each search "
+                           "goes at most this far, so don't enter much more than it is."
+                           % ("in" if imperial else "mm"),
+                           lambda v: (self.probe.set_hole_diameter(v * k), self.refresh()),
+                           initial=("%g" % round(d / k, 4)) if d else "", negative=False)
+
     def _start(self):
         ok, why = self.probe.can_start()
         if not ok:
             self.popups.message("Can't probe", why)
+            return
+        if self.probe.mode == "HOLE" and not self.probe.hole_diameter():
+            self._hole_diameter()          # ask first; Start again after
             return
         if not self.probe.needs_diameter():
             self._confirm_start()
@@ -186,8 +256,11 @@ class ProbeScreen(Gtk.Box):
                            negative=False, positive=True, check=check)
 
     def _confirm_start(self, diameter=None, save=False):
+        what = "the block" if self.probe.source == "block" and self.probe.mode != "HOLE" \
+            else "the ground lead"
         self.popups.confirm("Start probing", "%s\n\nThe probe clip is on the bit and the test "
-                            "above lights up when you touch the block?" % self.probe.description(),
+                            "above lights up when you touch %s to it?"
+                            % (self.probe.description(), what),
                             lambda: self._report(self.probe.start(diameter, save)), yes="Probe")
 
     def _report(self, msg):
@@ -207,7 +280,17 @@ class ProbeScreen(Gtk.Box):
         imperial = v.units == "in"
         self.dia.set_text("Tool diameter: %s (%s)" % (fmt_dia(d, imperial), src) if d else
                           "Tool diameter: not set" + (" (asked at Start)" if p.mode == "XYZ" else ""))
+        if p.mode == "HOLE" and not d:
+            self.dia.set_text("Tool diameter: not set (only the measured size needs it)")
         self.dia_btn.set_visible(not p.uses_tool_diameter())
+        hole = p.mode == "HOLE"
+        self.src_row.set_visible(not hole)
+        self.hole_row.set_visible(hole)
+        hd = p.hole_diameter()
+        self.hole.set_text("Hole diameter: %s (approximate)" % fmt_dia(hd, imperial) if hd else
+                           "Hole diameter: not set")
+        self.test_hint.set_text("touch %s to the bit: it should light up" % (
+            "the block" if p.source == "block" and not hole else "the ground lead"))
         t = p.touching()
         self.touch.set_text("TOUCHING" if t else "not touching" if t is not None else "?")
         for c in ("ready", "busy", "bad", "warn"):

@@ -1,7 +1,9 @@
 """The Probe screen's behaviour, without GTK (unit-tested).
 
-Choices (remembered): Z only or X/Y/Z; probe block or directly on a conductive workpiece; which
-corner (front-left, front-right, back-left, back-right). Start runs redline.routines.Probing.
+Choices (remembered): Z only, X/Y/Z, or hole center; probe block or directly on a conductive
+workpiece; which corner (front-left, front-right, back-left, back-right). Start runs
+redline.routines.Probing. Hole center (conductive workpiece only) asks for the approximate hole
+diameter, which limits how far each search goes, and runs redline.routines.HoleCenter.
 
 Tool diameter for X/Y (ui/tooling.py): with "Use tool diameter for probing" on, the loaded tool's
 diameter. If it has none, the screen asks at Start (ask_diameter()); in table / diameter mode the
@@ -13,13 +15,13 @@ so touching the block to the bit shows "Touching". Check it before every probe r
 """
 from redline import protocol as P
 from redline.machine import MANUAL_OK
-from redline.routines import Probing
+from redline.routines import HoleCenter, Probing
 from redline.routines.probing import CORNERS
 
 from ..tooling import Tooling
 
 SOURCES = (("block", "Probe block"), ("workpiece", "On the workpiece"))
-MODES = (("XYZ", "X, Y and Z"), ("Z", "Z only"))
+MODES = (("XYZ", "X, Y and Z"), ("Z", "Z only"), ("HOLE", "Hole center"))
 GRID = (("BL", "BR"), ("FL", "FR"))       # top view: back row, front row
 
 
@@ -29,7 +31,7 @@ class ProbePanel:
         self.store = store
         self.tools = tools                 # ToolsPanel (unused now; kept for the callers)
         self.tooling = tools.tooling if tools is not None else Tooling(store)
-        self.mode = store.get("probe_mode") if store.get("probe_mode") in ("XYZ", "Z") else "XYZ"
+        self.mode = store.get("probe_mode") if store.get("probe_mode") in dict(MODES) else "XYZ"
         self.source = store.get("probe_source") if store.get("probe_source") in ("block", "workpiece") \
             else "block"
         self.corner = store.get("probe_corner") if store.get("probe_corner") in CORNERS else "FL"
@@ -54,6 +56,12 @@ class ProbePanel:
     def set_corner(self, corner):
         self.corner = corner
         self.store.set("probe_corner", corner)
+
+    def hole_diameter(self):
+        return self.store.get("probe_hole_diameter")
+
+    def set_hole_diameter(self, mm):
+        self.store.set("probe_hole_diameter", float(mm) if mm else 0.0)
 
     def set_diameter(self, mm):
         self.diameter = float(mm) if mm else None
@@ -93,6 +101,11 @@ class ProbePanel:
         """What will happen, in words, for the card under the choices."""
         dims = self.store.get("probe_dimensions")
         name = CORNERS[self.corner][2].lower()
+        if self.mode == "HOLE":
+            return ("Clip on the bit, ground lead on the workpiece (it must conduct). Jog the bit "
+                    "into the hole, roughly in the middle and below its top edge. It touches the "
+                    "wall on both sides in X, then Y, then X again. X0 Y0 = the hole center; Z "
+                    "is not changed and the bit stays in the hole.")
         if self.mode == "Z":
             if self.source == "block":
                 return ("Put the probe block on the workpiece under the bit. Z0 = top of the "
@@ -135,7 +148,13 @@ class ProbePanel:
                     return msg
         if self.mode == "XYZ" and dia <= 0:
             return "Enter the tool diameter (X/Y probing needs it)."
-        r = Probing(self.store, self.mode, self.source, self.corner, dia)
+        if self.mode == "HOLE":
+            try:
+                r = HoleCenter(self.store, self.hole_diameter(), dia)
+            except ValueError as e:
+                return str(e)
+        else:
+            r = Probing(self.store, self.mode, self.source, self.corner, dia)
         try:
             self.machine.run_routine(r)
         except RuntimeError as e:
@@ -163,7 +182,9 @@ class ProbePanel:
     def on_event(self, kind, **info):
         if kind == "routine_done" and info.get("name") == "probing" and self.routine is not None:
             r, self.routine = self.routine, None
-            if info["ok"]:
+            if info["ok"] and hasattr(r, "summary"):
+                self.result = (True, "Done. " + r.summary())
+            elif info["ok"]:
                 vals = ", ".join("%s%s" % (a, "0" if abs(v) < 1e-9 else "=%g" % v)
                                  for a, v in sorted(r.results.items()))
                 self.result = (True, "Done. Set %s at the touched point%s." %

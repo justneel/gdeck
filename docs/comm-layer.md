@@ -106,6 +106,7 @@ The modules:
 | --- | --- |
 | `homing.py` | Z, X, Y (A); switch hardware checks switches, stepper hardware the homed flag; adds per-move timeouts |
 | `probing.py` | Z / XYZ from any corner, block or workpiece; no rotary modes |
+| `hole.py` | Hole center: X, Y, X wall touches inside a hole, sets X0 Y0 at its center |
 | `toolset.py` | tool length (0x52) or spindle reference (0x77, keeps work Z) |
 | `toolchange.py` | two user waits (`waiting`: clear / change); skips measuring without a tool setter |
 

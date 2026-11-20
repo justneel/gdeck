@@ -1,4 +1,4 @@
-"""Pi-driven machine routines: homing, probing, tool setter, manual tool change.
+"""Pi-driven machine routines: homing, probing (corners, hole center), tool setter, manual tool change.
 
 gDeck runs these on the Pi, not in the controller: it switches the controller into a
 "system mode" (0x0A), then moves it step by step (0x25 move to machine position, 0x20 move by a
@@ -130,5 +130,6 @@ class Routine:
 
 from .homing import Homing          # noqa: E402,F401
 from .probing import Probing        # noqa: E402,F401
+from .hole import HoleCenter        # noqa: E402,F401
 from .toolset import ToolSetter     # noqa: E402,F401
 from .toolchange import ManualToolChange   # noqa: E402,F401

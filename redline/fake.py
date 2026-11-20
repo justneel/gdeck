@@ -13,7 +13,8 @@ What it models (all instant or per status poll, none of it is the real firmware'
     is ignored without a reply, as the real one does;
   - homing: after 0x10 the next move toward the switch "hits" it (homed, home switch on);
   - probe / tool setter: when armed (0x60 / 0x61), a move along one axis stops at the contact
-    from `contacts` (machine coordinate per axis and direction), or `probe_travel` mm in;
+    from `contacts` (machine coordinate per axis and direction, or a function of the start
+    position), or `probe_travel` mm in;
   - outputs (0x30 / 0xBA), overrides, spindle state.
 """
 import json
@@ -265,7 +266,7 @@ class FakeController:
     def _move(self, target):
         """A point-to-point move (0x20 / 0x25). Homing and armed probes stop early."""
         start = list(self.mpos)
-        moving = [i for i in range(4) if abs(target[i] - start[i]) > 1e-9]
+        moving = [i for i in range(4) if abs(target[i] - start[i]) > 1e-4]   # float32 on the wire
         if self.sysmode != P.SysMode.IDLE or self.state == P.MachState.SYSTEM_CTRL:
             self._status(P.Status.STEPPERS_STARTED)
         stop = list(target)
@@ -279,6 +280,8 @@ class FakeController:
             ax = moving[0]
             d = 1 if target[ax] > start[ax] else -1
             contact = self.contacts.get((ax, d), start[ax] + d * self.probe_travel)
+            if callable(contact):            # contact(start mpos) -> coordinate, e.g. a round hole
+                contact = contact(start)
             kind, self.armed = self.armed, None
             if (contact - start[ax]) * d >= 0 and (target[ax] - contact) * d >= 0:
                 stop[ax] = contact
