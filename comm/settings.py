@@ -61,9 +61,10 @@ class ToolChangeMode(enum.IntEnum):
 
 
 class Hardware(enum.IntEnum):
-    """Byte 0 of the binary IDENT reply.
-    RTS-X hides microstepping, driver currents and stall thresholds unless it is STEPPER and only
-    syncs those to STEPPER hardware. TODO(hw): what the owner's Onefinity Elite reports."""
+    """Hardware type = byte 0 of the binary IDENT reply + 1
+    (protocol.decode_ident). RTS-X hides microstepping, driver currents and
+    stall thresholds unless it is STEPPER and only syncs those to STEPPER hardware. The owner's
+    Redline (RTS-2, fw 1.6.3) sends byte 0 = 1, i.e. EXTERNAL: homing switches (2026-11-23)."""
     STEPPER = 1
     EXTERNAL = 2
 

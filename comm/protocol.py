@@ -200,10 +200,21 @@ def request_toolset_state(): return frame(0xB5)
 def request_inputs():        return frame(0xB8)
 def request_outputs():       return frame(0xBA)
 def request_motor_errors():  return frame(0xBE)
+
+
+# Motor (driver) numbering of MOTOR_ERRORS_LITE bits and of 0x07 (RTS-X MessageMotorError).
+MOTORS = ("X", "Y1", "Y2", "Z", "A")
+
+
+def motor_reset(driver):
+    """0x07: reset one closed-loop motor driver after a motor error (from
+    its "Closed-Loop Motor Error Detected" dialog). driver = MOTORS index. Seen 2026-11-23: after an
+    X crash stock sent 0x07 00; errors -> 0, homed flags -> 0, state MOTOR_ERROR -> IDLE."""
+    return frame(0x07, [int(driver)])
 def request_home_switches(): return frame(0xBF)   # RTS-X requestHomeSwitches (used while homing)
 def request_tool_diameter(): return frame(0xD0)
 def request_tool_offset():   return frame(0xD1)
-def request_spindle_offset(): return frame(0xDA)   # SPINDLE_OFFSET; also echoed after 0x77
+def request_spindle_offset(): return frame(0xDA)   # NOT a request on fw 1.6.3 (rejected, 253); echoed after 0x77
 def request_spindle_state(): return frame(0xD2)   # SPINDLE_STATE: u8 VFD connected
 def request_spindle_current(): return frame(0xD3)
 def request_spindle_target(): return frame(0xD4)
@@ -320,11 +331,12 @@ def program_line(line):
 def decode_ident(data):
     """IDENT payload -> {"text": str|None, "hardware": int|None}.
 
-    RTS-X accepts a binary IDENT (frame 01 LEN 01 <hw> <0|1> .. FF) and emits byte 0 as the hardware
-    type (comm.settings.Hardware). docs/protocol.md also lists a text form ("!I:Real Time Stepper").
-    TODO(hw): which one firmware 1.6.3 sends."""
+    RTS-X accepts a binary IDENT (frame 01 LEN 01 <b0> <0|1> .. FF);
+    b0 + 1 is the hardware type (comm.settings.Hardware). The owner's
+    RTS-2 (fw 1.6.3) sends 01 01 06 03 = type 2, EXTERNAL (homing switches), and stock RTS-X homes it
+    with switches (USB captures). A text form ("!I:Real Time Stepper") means old firmware."""
     if len(data) >= 2 and data[1] in (0, 1) and data[0] < 16:
-        return {"text": None, "hardware": data[0]}
+        return {"text": None, "hardware": data[0] + 1}
     return {"text": data.decode("ascii", "replace"), "hardware": None}
 
 

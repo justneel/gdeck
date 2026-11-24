@@ -63,7 +63,7 @@ class FakeController:
         self.lines_per_poll = lines_per_poll
         self.capacity = 80           # planner lines before NACK (captures: 68 and 90)
         self.settings = json.loads(json.dumps(FAKE_SETTINGS))
-        self.hardware = None         # set to 1/2 to answer IDENT in the binary form
+        self.hardware = None         # Hardware 1/2: answer IDENT in the binary form (sent as type - 1)
         self.homed = [False] * 4
         self.offset = [0.0] * 4      # active work offset, mm (work = mpos - offset)
         self.jog_speed = 0.0         # 0x24, mm/min
@@ -81,6 +81,7 @@ class FakeController:
         self.spindle_offset = 0.0
         self.homing_axis = None
         self.switches = [False] * 5
+        self.motor_errors = 0          # MOTOR_ERRORS_LITE bits (P.MOTORS order)
         self.armed = None            # None | 'probe' | 'toolset'
         self.step = None             # manual step jog in progress: [target mpos, polls left]
         self.contacts = {}           # (axis index, direction) -> machine coordinate of contact
@@ -104,6 +105,12 @@ class FakeController:
             self._handle(fr[3], fr[4:-1])
 
     # helpers
+    def crash(self, motor):
+        """A closed-loop motor stalls (P.MOTORS index): what the real one pushes (2026-11-23)."""
+        self.motor_errors |= 1 << motor
+        self._reply(P.Reply.MOTOR_ERRORS_LITE, bytes([self.motor_errors]))
+        self.state = P.MachState.MOTOR_ERROR
+
     def opcodes(self):
         return [op for op, _ in self.rx]
 
@@ -122,7 +129,7 @@ class FakeController:
             if self.hardware is None:
                 self._reply(P.Reply.IDENT, b"!I:Real Time Stepper 1.6.3")
             else:
-                self._reply(P.Reply.IDENT, bytes([self.hardware, 1, 6, 3]))
+                self._reply(P.Reply.IDENT, bytes([self.hardware - 1, 1, 6, 3]))   # wire byte = type - 1
         elif op == 0x80:
             for name, value in self.settings.items():
                 msg = {"msgType": "settings", "parameter": name, "value": value}
@@ -151,9 +158,17 @@ class FakeController:
             if self.state in (P.MachState.CYCLE, P.MachState.STARVED):
                 self.state = P.MachState.HOLD
         elif op == 0x0A:
-            self.state = P.MachState.SYSTEM_CTRL
+            # The real RTS-2 stays in SPINDLE_ERROR (VFD not answering) and only sets the mode byte.
+            if self.state != P.MachState.SPINDLE_ERROR:
+                self.state = P.MachState.SYSTEM_CTRL
             self.sysmode = P.SysMode(payload[0]) if payload[0] in P.SysMode._value2member_map_ \
                 else P.SysMode.IDLE
+        elif op == 0x07:                         # motor driver reset (seen 2026-11-23)
+            self.motor_errors &= ~(1 << payload[0])
+            self._reply(P.Reply.MOTOR_ERRORS_LITE, bytes([self.motor_errors]))
+            if not self.motor_errors and self.state == P.MachState.MOTOR_ERROR:
+                self.state = P.MachState.IDLE
+                self.homed = [False] * 4
         elif op == 0x0B:
             self.sysmode = P.SysMode.IDLE
             self.armed = None
@@ -163,20 +178,26 @@ class FakeController:
             else:
                 self.state = P.MachState.IDLE
         elif op == 0x10:
-            self.homing_axis = payload[0]
+            if self.state == P.MachState.SPINDLE_ERROR:   # the real one refuses (2026-11-23)
+                self._reply(P.Reply.ERROR_CODE, bytes([249, 0, 0, 0, 0]))
+            else:
+                self.homing_axis = payload[0]
         elif op == 0x13:
             axis, = payload[:1]
             self.offset[axis] = self.mpos[axis] - struct.unpack("<f", payload[1:5])[0]
-        elif op == 0x14:
-            self.overrides[0] = min(200, self.overrides[0] + 10)
-        elif op == 0x15:
-            self.overrides[0] = max(10, self.overrides[0] - 10)
-        elif op == 0x16:
-            self.overrides = [100, 100]
-        elif op == 0x1A:
-            self.overrides[1] = min(200, self.overrides[1] + 10)
-        elif op == 0x1B:
-            self.overrides[1] = max(10, self.overrides[1] - 10)
+        elif op in (0x14, 0x15, 0x16, 0x1A, 0x1B):
+            if op == 0x14:
+                self.overrides[0] = min(200, self.overrides[0] + 10)
+            elif op == 0x15:
+                self.overrides[0] = max(10, self.overrides[0] - 10)
+            elif op == 0x16:
+                self.overrides = [100, 100]
+            elif op == 0x1A:
+                self.overrides[1] = min(200, self.overrides[1] + 10)
+            else:
+                self.overrides[1] = max(10, self.overrides[1] - 10)
+            if op != 0x16:   # the real controller pushes 0xB1 after each change (USB capture 2026-11-16)
+                self._reply(P.Reply.OVERRIDES_LITE, bytes(self.overrides))
         elif op == 0x18:
             index, axis = payload[0], payload[1]
             if index == 0:
@@ -206,7 +227,8 @@ class FakeController:
             self.spindle_offset = struct.unpack("<f", payload)[0]
             self._reply(P.Reply.SPINDLE_OFFSET, struct.pack("<f", self.spindle_offset))
         elif op == 0xDA:
-            self._reply(P.Reply.SPINDLE_OFFSET, struct.pack("<f", self.spindle_offset))
+            # Like the real RTS-2 (fw 1.6.3): SPINDLE_OFFSET only comes as the echo of 0x77.
+            self._reply(P.Reply.ERROR_CODE, bytes([253, 0, 0, 0, 0]))
         elif op == 0x60:
             self.armed = "probe"
         elif op == 0x61:
@@ -225,7 +247,8 @@ class FakeController:
             if self.state in (P.MachState.SPINDLE_USER_ON, P.MachState.SPINDLE_USER_OFF):
                 self.state = P.MachState.CYCLE
         elif op == 0xB1:
-            self._reply(P.Reply.OVERRIDES_LITE, bytes(self.overrides))
+            # Like the real RTS-2 (fw 1.6.3): 0xB1 is a reply only; as a request it's rejected.
+            self._reply(P.Reply.ERROR_CODE, bytes([253, 0, 0, 0, 0]))
         elif op == 0xB2:
             self._reply(P.Reply.WCS_OFFSETS_LITE, struct.pack("<4f", *self.offset))
         elif op == 0xB4:
@@ -238,6 +261,8 @@ class FakeController:
             self._reply(P.Reply.HOMED_LITE, bytes(int(h) for h in self.homed))
         elif op == 0xBB:
             self._reply(P.Reply.UNITS_LITE, bytes([self.units]))
+        elif op == 0xBE:
+            self._reply(P.Reply.MOTOR_ERRORS_LITE, bytes([self.motor_errors]))
         elif op == 0xBF:
             self._reply(P.Reply.HOME_SWITCHES, bytes([sum(1 << i for i, s in enumerate(self.switches) if s)]))
         elif op == 0xD1:

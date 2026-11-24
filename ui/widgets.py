@@ -78,6 +78,32 @@ button.jog.compact { min-width: 150px; min-height: 92px; }
 button.jog.compact label { font-size: 38px; }
 button.stop { background-color: #b3362c; border-color: #b3362c; }
 button.stop label { font-size: 32px; font-weight: bold; }
+/* Setup: category rail, sections, rows, switches (gDeck's own look, not RTS-X's frames) */
+.rail { background-color: #1d2227; }
+button.railitem { background-color: #1d2227; border: none; border-left: 6px solid #1d2227;
+                  border-radius: 0; min-height: 84px; padding: 0 18px; }
+button.railitem label { font-size: 28px; color: #c9d1d8; }
+button.railitem.selected { background-color: #2a3036; border-left-color: #138a6a; }
+button.railitem.selected label { color: #ffffff; }
+.sechead { font-size: 24px; font-weight: bold; color: #9aa7b2; }
+.setrow { border-bottom: 1px solid #262d34; }
+.badge { font-size: 22px; color: #9aa7b2; border: 1px solid #3a4b59; border-radius: 6px;
+         padding: 2px 10px; }
+.note { font-size: 24px; color: #ffb547; }
+button.setval { background-color: #2c3a46; border-color: #2c3a46; min-height: 60px; min-width: 200px;
+                padding: 2px 16px; }
+button.setval label { font-size: 30px; }
+button.setval.cellval { min-width: 0; }
+button.setval.cellval label { font-size: 28px; }
+button.setval:disabled { background-color: #1f252b; }
+button.choice { min-height: 64px; }
+button.choice label { font-size: 28px; }
+switch { background-color: #3a444d; border: none; border-radius: 22px; min-width: 96px;
+         min-height: 44px; }
+switch:checked { background-color: #138a6a; }
+switch slider { background-color: #e8ecef; border: none; border-radius: 20px; min-width: 40px;
+                min-height: 40px; margin: 2px; }
+switch:disabled { background-color: #262d34; }
 button.seg { min-height: 64px; padding: 6px 28px; }
 button.seg label { font-size: 28px; }
 button.home-all { background-color: #138a6a; border-color: #138a6a; min-height: 76px; }
@@ -207,10 +233,13 @@ class Popups:
         v.pack_start(self._buttons(("OK", ok, ())), False, False, 0)
         self._show(v)
 
-    def confirm(self, title, text, on_yes, yes="Yes", no="No"):
+    def confirm(self, title, text, on_yes, yes="Yes", no="No", extra=None):
+        """extra: a widget shown under the text (e.g. a checkbox the caller reads in on_yes)."""
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
         v.pack_start(label(title, "title"), False, False, 0)
         v.pack_start(label(text, wrap=True), False, False, 0)
+        if extra is not None:
+            v.pack_start(extra, False, False, 0)
 
         def go():
             self.close()
@@ -270,6 +299,67 @@ class Popups:
         v.pack_start(self._buttons(("Cancel", self.close, ())), False, False, 0)
         self._show(v)
 
+    # ------------------------------------------------------------ diameter picker
+
+    def diameter(self, title, prompt, on_mm, initial_mm=0.0, imperial=False, allow_none=True,
+                 check=None):
+        """Standard bit sizes (in or mm, switchable), Other... (number pad in the chosen unit) and
+        optionally None (0 = not set). on_mm(mm) or, with `check` (checkbox label), on_mm(mm, on)."""
+        from . import tooling as T
+        state = {"imperial": bool(imperial)}
+        box = Gtk.CheckButton(label=check) if check else None
+
+        def done(mm):
+            self.close()
+            if box is not None:
+                on_mm(mm, box.get_active())
+            else:
+                on_mm(mm)
+
+        def other():
+            unit = "in" if state["imperial"] else "mm"
+            init = ("%g" % round(initial_mm / (T.MM_PER_IN if state["imperial"] else 1.0), 4)) \
+                if initial_mm else ""
+            checked = box.get_active() if box is not None else False
+
+            def typed(v):
+                mm = T.manual_to_mm(v, state["imperial"])
+                if box is not None:
+                    on_mm(mm, checked)
+                else:
+                    on_mm(mm)
+            self.number(title, "Diameter in %s:" % unit, typed, initial=init, negative=False,
+                        positive=True)
+
+        def build():
+            v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+            head = Gtk.Box(spacing=12)
+            head.pack_start(label(title, "title"), True, True, 0)
+            for text, imp in (("mm", False), ("in", True)):
+                b = button(text, lambda imp=imp: (state.update(imperial=imp), build()), "seg")
+                set_class(b, "selected", state["imperial"] == imp)
+                head.pack_start(b, False, False, 0)
+            v.pack_start(head, False, False, 0)
+            if prompt:
+                v.pack_start(label(prompt, wrap=True), False, False, 0)
+            grid = Gtk.Grid(row_spacing=12, column_spacing=12, column_homogeneous=True)
+            opts = [(lbl, (lambda mm=mm: done(mm)), T.same_diameter(mm, initial_mm))
+                    for lbl, mm in T.standard_diameters(state["imperial"])]
+            opts.append(("Other…", other, False))
+            if allow_none:
+                opts.append(("None", lambda: done(0.0), not initial_mm))
+            for i, (text, fn, sel) in enumerate(opts):
+                b = button(text, fn, "big")
+                set_class(b, "selected", sel)
+                grid.attach(b, i % 3, i // 3, 1, 1)
+            v.pack_start(grid, False, False, 0)
+            if box is not None:
+                if box.get_parent() is not None:      # rebuilt for the other unit: move it over
+                    box.get_parent().remove(box)
+                v.pack_start(box, False, False, 0)
+            v.pack_start(self._buttons(("Cancel", self.close, ())), False, False, 0)
+            self._show(v)
+        build()
     # ------------------------------------------------------------ keyboard
 
     def text(self, title, prompt, on_text, initial="", max_len=None):
@@ -342,37 +432,48 @@ class NumberPad(Gtk.Box):
 
 
 class Keyboard(Gtk.Box):
-    ROWS = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm-_"]
+    """Android-style keyboard (ui.keyboard.KeyboardModel): letters, ?123 and =\\< symbol pages."""
+    UNITS = 20                    # grid width: a normal key is 2 units, ⇧/⌫/page keys 3
 
     def __init__(self, initial="", max_len=None):
+        from .keyboard import KeyboardModel
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.text, self.max_len, self.shift = initial, max_len, False
-        self.display = label(self.text or " ", xalign=0.0)
+        self.model = KeyboardModel(initial, max_len=max_len)
+        self.display = label(self.model.text or " ", xalign=0.0)
         frame = style(Gtk.EventBox(), "display")
         frame.add(self.display)
         self.pack_start(frame, False, False, 0)
-        self.keys = []
-        for row in self.ROWS:
-            box = Gtk.Box(spacing=6, homogeneous=True)
-            for ch in row:
-                b = button(ch, lambda ch=ch: self.press(ch), "key")
-                self.keys.append((b, ch))
-                box.pack_start(b, True, True, 0)
-            self.pack_start(box, False, False, 0)
-        last = Gtk.Box(spacing=6)
-        last.pack_start(button("Shift", lambda: self.press("shift"), "key"), False, False, 0)
-        last.pack_start(button("Space", lambda: self.press(" "), "key"), True, True, 0)
-        last.pack_start(button("⌫", lambda: self.press("back"), "key"), False, False, 0)
-        self.pack_start(last, False, False, 0)
+        self.grid = None
+        self._build()
+
+    @property
+    def text(self):
+        return self.model.text
+
+    def _width(self, key):
+        if key == "space":
+            return 10 if self.model.page == "abc" else 10
+        return 3 if self.model.is_special(key) else 2
+
+    def _build(self):
+        if self.grid is not None:
+            self.remove(self.grid)
+            self.grid.destroy()
+        self.grid = Gtk.Grid(row_spacing=8, column_spacing=6, column_homogeneous=True)
+        for r, row in enumerate(self.model.rows()):
+            total = sum(self._width(k) for k in row)
+            col = (self.UNITS - total) // 2
+            for k in row:
+                w = self._width(k)
+                b = button(self.model.label(k), lambda k=k: self.press(k), "key")
+                if k == "shift" and self.model.shift != "off":
+                    set_class(b, "selected", True)
+                self.grid.attach(b, col, r, w, 1)
+                col += w
+        self.pack_start(self.grid, False, False, 0)
+        self.grid.show_all()
 
     def press(self, k):
-        if k == "shift":
-            self.shift = not self.shift
-            for b, ch in self.keys:
-                b.set_label(ch.upper() if self.shift else ch)
-            return
-        if k == "back":
-            self.text = self.text[:-1]
-        elif self.max_len is None or len(self.text) < self.max_len:
-            self.text += k.upper() if self.shift else k
-        self.display.set_text(self.text or " ")
+        if self.model.press(k):
+            self._build()
+        self.display.set_text(self.model.text or " ")

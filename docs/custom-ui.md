@@ -189,7 +189,18 @@ No ATC in this version; the tool setter is supported. Setup > Tool > Manual Tool
 
 ## Setup screen
 
-Same tabs and fields as RTS-X 1.6.3, plus:
+Redesigned 2026-11-23 (owner: "looks very similar to the stock UI"; colours must match the rest of
+gDeck). A category rail on the left (Machine, Spindle, Tools, Probe, Jogging, I/O, Network,
+Preferences, Backup), one scrolling page each. Sections with a small grey header and hairline rows
+(name + hint left, control right); green switches instead of checkboxes; segmented buttons or a list
+of choices instead of radio buttons; values in the Machine screen's grey buttons, trailing zeros
+trimmed. Machine = one axis table (X/Y/Z columns) for motion, travel and homing, with a min / s
+switch; stepper-only rows (microstepping, currents, stall thresholds) hidden on external-driver
+machines, as RTS-X. "Sent to controller" badges mark controller-held sections; a warning banner only
+when disconnected. Backup = RTS-X's machine presets. Rendered and driven by
+`ui/tests/render_settings.py`.
+
+Besides the machine's settings:
 
 | Tab | Added |
 | --- | --- |

@@ -111,7 +111,8 @@ class _Stream:
 
 
 class _PickledEnum:
-    """A pickled RTS-X enum member. Only its string opcodes are read; it is never unpickled."""
+    """A pickled RTS-X value: an enum member, or a macro slot (name, PosixPath | None). Only its
+    string opcodes are read; it is never unpickled."""
 
     def __init__(self, data):
         self.strings = []
@@ -129,12 +130,24 @@ class _PickledEnum:
         for cls, member in zip(self.strings, self.strings[1:]):
             if (cls, member) in ENUMS:
                 return ENUMS[(cls, member)]
-        raise ValueError("unknown pickled enum %r" % self.strings)
+        s = self.strings
+        # Macro slot: (name, PosixPath('/', 'home', ..., 'file.ngc')) or (name, None).
+        if len(s) >= 4 and s[1:3] == ["pathlib", "PosixPath"]:
+            parts = s[3:]
+            path = parts[0] + "/".join(parts[1:]) if parts[0] == "/" else "/".join(parts)
+            return [s[0], path]
+        if len(s) == 1:
+            return [s[0], None]
+        raise ValueError("unknown pickled value %r" % s)
 
 
 def parse_value(raw):
     """One INI value (text after '=') -> Python value (str, list of str, or decoded variant)."""
     raw = raw.strip()
+    if raw.startswith("@Variant(") and re.search(r"\),\s*@Variant\(", raw):
+        # A list of variants (RTS-X macros: 12 pickled (name, path) pairs).
+        return [parse_value(p if p.endswith(")") else p + ")")
+                for p in re.split(r"(?<=\)),\s*(?=@Variant\()", raw)]
     if raw.startswith("@Variant(") and raw.endswith(")"):
         data = bytes(c & 0xFF for c in unescape(raw[len("@Variant("):-1]))
         v = _Stream(data).variant()
@@ -158,8 +171,9 @@ def parse_value(raw):
     return vals if len(vals) > 1 else vals[0]
 
 
-def read_rtsx_conf(path):
-    """-> ({key: value}, [problems]). Only the [General] section (where RTS-X keeps everything)."""
+def read_rtsx_conf(path, only=None):
+    """-> ({key: value}, [problems]). Only the [General] section (where RTS-X keeps everything);
+    with `only`, only those keys are decoded (so a value we don't use can't produce a problem)."""
     out, problems, section = {}, [], None
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -174,6 +188,8 @@ def read_rtsx_conf(path):
                 continue
             key, raw = line.split("=", 1)
             key = key.strip()
+            if only is not None and key not in only:
+                continue
             try:
                 out[key] = parse_value(raw)
             except (ValueError, UnicodeDecodeError) as e:

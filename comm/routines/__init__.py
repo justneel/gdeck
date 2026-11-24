@@ -58,7 +58,7 @@ class Routine:
         self._next = now + STEP_S
         self.now = now
         if self._deadline is not None and now > self._deadline:
-            self.fail(self._deadline_msg)
+            self.fail(self._deadline_msg + self.state_note())
             return
         self.service()
 
@@ -107,6 +107,20 @@ class Routine:
 
     def in_system_mode(self):
         return self.sys_state() == P.MachState.SYSTEM_CTRL
+
+    def state_note(self):
+        """Why the controller may not have done what was asked, for failure messages."""
+        st = self.sys_state()
+        if st == P.MachState.SPINDLE_ERROR:
+            return (". The controller is in spindle error: the VFD isn't answering. Turn the VFD on, "
+                    "or set Spindle mode to None in Setup.")
+        if st == P.MachState.MOTOR_ERROR:
+            return ". A motor reported an error."
+        if st == P.MachState.ESTOP:
+            return ". The E-stop is pressed."
+        if st not in (P.MachState.IDLE, P.MachState.SYSTEM_CTRL, None):
+            return " (controller state: %s)." % getattr(st, "name", st)
+        return ""
 
     def enter_mode(self, mode=None):
         self.m.send(P.enter_system_mode(self.SYSTEM_MODE if mode is None else mode))

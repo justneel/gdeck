@@ -192,26 +192,23 @@ class ToolsScreen(Gtk.Overlay):
         t = t or {"number": max([x["number"] for x in self.tools.table()] + [0]) + 1,
                   "diameter": 0.0, "name": ""}
         imperial = self._imperial()
-        k = 25.4 if imperial else 1.0
         track = self.tools.tooling.tracks_diameter()
 
         def save():
             self._report(self.tools.save_tool(t["number"], t.get("diameter") or 0.0, t["name"]))
             self._table_key = None
 
-        def save_dia(d):
-            t["diameter"] = d * k
-            save()
-
         def ask_dia(name):
             t["name"] = name.strip()
             if not track:
                 save()
                 return
-            self.popups.number("T%d diameter" % t["number"], "Cutting diameter (%s). 0 = not set."
-                               % ("in" if imperial else "mm"), save_dia,
-                               initial=("%g" % round(t["diameter"] / k, 4)) if t.get("diameter") else "0",
-                               negative=False)
+            def save_mm(mm):
+                t["diameter"] = mm
+                save()
+            self.popups.diameter("T%d diameter" % t["number"], "Cutting diameter. Pick a standard "
+                                 "size, or Other… to type it in.", save_mm,
+                                 initial_mm=t.get("diameter") or 0.0, imperial=imperial)
 
         def ask_name(n):
             old = t["number"]

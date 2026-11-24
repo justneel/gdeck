@@ -67,7 +67,8 @@ SCHEMA = {
     "run_current": ("ints", [0, 0, 0, 0]),
     "stall_threshold_coarse": ("ints", [150, 150, 150, 150]),
     "stall_threshold_fine": ("ints", [100, 100, 100, 100]),
-    # Macros: RTS-X's format, 12 x [name, G-code file path or None]
+    # Macros: 12 x [name, G-code file path or None] (RTS-X's shape). gDeck's own: never imported
+    # from RTS-X (owner's choice, 2026-11-23; see NOT_FROM_RTSX).
     "macros": ("json", [["Macro%d" % (i + 1), None] for i in range(12)]),
     # ---- ours only (not in RTS-X) ----
     "program_end_popup": ("bool", True),          # show "Program complete" when a job ends
@@ -101,6 +102,9 @@ SCHEMA = {
 }
 
 # RapidChange ATC parameter defaults (as RTS-X).
+# Keys RTS-X's config also has that gDeck keeps to itself (never imported).
+NOT_FROM_RTSX = {"macros"}
+
 ATC_DEFAULTS = {
     "coordinates": [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]],
     "reference_height": 0.0, "engage_height": 0.0, "load_height": 0.0, "unload_height": 0.0,
@@ -243,13 +247,15 @@ class Store:
         os.replace(tmp, self.path)
 
     def import_rtsx(self, conf_path):
-        """Copy every setting RTS-X's config has into ours (missing ones keep our defaults)."""
+        """Copy every setting RTS-X's config has into ours (missing ones keep our defaults), except
+        NOT_FROM_RTSX."""
         from .rtsx_import import read_rtsx_conf
-        raw, problems = read_rtsx_conf(conf_path)
+        keys = set(SCHEMA) - NOT_FROM_RTSX
+        raw, problems = read_rtsx_conf(conf_path, only=keys)
         self.problems.extend(problems)
         n = 0
         for k, v in raw.items():
-            if k not in SCHEMA:
+            if k not in keys:
                 continue
             try:
                 self.values[k] = coerce(k, v)

@@ -9,6 +9,8 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
+from comm import protocol as P  # noqa: E402
+
 from .. import widgets as W  # noqa: E402
 from ..jogpad import JogPad  # noqa: E402
 from ..topbar import TopBar  # noqa: E402
@@ -192,11 +194,34 @@ class MachineScreen(Gtk.Box):
         self.popups._show(v)
         self._macro_names = None
 
+    on_motor_error = None     # set by the app: shows the motor error popup (reset buttons)
+
     def _home(self, axis):
         what = "all axes" if axis == "all" else axis
-        self.popups.confirm("Home", "Home %s now? The machine will move to its home switches. "
-                            "Keep clear." % what, lambda: self._report(self.panel.home(axis)),
-                            yes="Home")
+        m = self.panel.machine
+        if m is not None and m.status.get("state") == P.MachState.MOTOR_ERROR and self.on_motor_error:
+            self.on_motor_error(m.motor_errors)
+            return
+        if self.panel.spindle_error():
+            # The controller refuses to home while it reports a spindle error: it answers 0xA2 249
+            # "homing error" (owner's machine, 2026-11-23). Stock RTS-X homes only once the VFD is up.
+            text = ("The controller won't home while the spindle VFD isn't answering. Turn the VFD "
+                    "on and wait a few seconds, then home. Running without a VFD? Set Spindle mode "
+                    "to None in Setup.")
+            if self.on_setup is not None:
+                self.popups.confirm("Spindle not answering", text, self.on_setup,
+                                    yes="Spindle settings", no="OK")
+            else:
+                self.popups.message("Spindle not answering", text)
+            return
+        keep = Gtk.CheckButton(label="Keep previous work zero")
+        keep.set_active(False)
+        self.popups.confirm(
+            "Home", "Home %s now? The machine will move to its home switches. Keep clear.\n\n"
+            "Afterwards the work zero of %s is cleared (work = machine position), unless you keep "
+            "it below." % (what, "/".join(self.panel.homed_axes(axis))),
+            lambda: self._report(self.panel.home(axis, keep_work=keep.get_active())),
+            yes="Home", extra=keep)
 
     # ------------------------------------------------------------ refresh
 

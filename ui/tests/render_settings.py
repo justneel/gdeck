@@ -67,6 +67,23 @@ def button_labelled(root, text):
     return hits[0]
 
 
+def leftmost(root, text):
+    """The visible button with this label furthest left (the X column of an axis table)."""
+    hits = find(root, lambda w: isinstance(w, Gtk.Button) and w.get_label() == text and w.get_mapped())
+    assert hits, "no visible button %r" % text
+    return min(hits, key=lambda w: w.get_allocation().x)
+
+
+def cell(root, row_title, col=1):
+    """The axis-table cell in the row named row_title (col 1 = X)."""
+    for g in find(root, lambda w: isinstance(w, Gtk.Grid)):
+        for c in g.get_children():
+            if isinstance(c, Gtk.Label) and c.get_text() == row_title:
+                top = g.child_get_property(c, "top-attach")
+                return g.get_child_at(col, top)
+    raise AssertionError("no table row %r" % row_title)
+
+
 def main():
     win = Gtk.OffscreenWindow()
     win.set_size_request(1080, 1920)
@@ -83,29 +100,26 @@ def main():
     pump(); app.conn.machine.poll(); pump()
     snap(win, "00_home")
     app.show("settings")
-    tabs = app.settings.tabs
-    for i in range(tabs.get_n_pages()):
-        tabs.set_current_page(i)
-        page = tabs.get_nth_page(i)
-        title = tabs.get_tab_label(page).get_text().replace("/", "")
-        subs = [w for w in find(page, lambda w: isinstance(w, Gtk.Notebook))]
-        if subs:
-            nb = subs[0]
-            for j in range(nb.get_n_pages()):
-                nb.set_current_page(j)
-                snap(win, "%d%d_%s_%s" % (i + 1, j, title, nb.get_tab_label(nb.get_nth_page(j)).get_text()
-                                           .replace(" ", "")))
-        else:
-            snap(win, "%d0_%s" % (i + 1, title))
+    from ui.settings.screen import CATEGORIES, num
+    scr = app.settings
+    for i, name in enumerate(CATEGORIES):
+        scr.show_page(name)
+        app.settings.refresh()
+        snap(win, "%d0_%s" % (i + 1, name.replace("/", "")))
+        sw = scr.stack.get_visible_child()            # long pages: the bottom half too
+        adj = sw.get_vadjustment()
+        if adj.get_upper() > adj.get_page_size() + 50:
+            adj.set_value(adj.get_upper() - adj.get_page_size())
+            snap(win, "%d1_%s_end" % (i + 1, name.replace("/", "")))
+            adj.set_value(0)
 
-    # --- drive: Motor > X > Max Velocity -> number pad 600, in mm/min
-    tabs.set_current_page(4)
+    def page():
+        return scr.stack.get_visible_child()
+
+    # --- drive: Machine > X max speed -> number pad 6000, in mm/min
+    scr.show_page("Machine")
     pump()
-    nb = find(tabs.get_nth_page(4), lambda w: isinstance(w, Gtk.Notebook))[0]
-    nb.set_current_page(0)
-    pump()
-    vel = button_labelled(tabs.get_nth_page(4), app.editor.fmt_velocity(0))
-    vel.clicked()
+    cell(page(), "Max speed (mm/min)").clicked()
     pad_root = app.popups.current
     for k in ("6", "0", "0", "0"):
         button_labelled(pad_root, k).clicked()
@@ -119,7 +133,7 @@ def main():
 
     # --- invalid: run current 7 A -> error message, nothing sent
     n_before = len(fake.sent(0x82))
-    button_labelled(tabs.get_nth_page(4), app.editor.fmt_current(app.store.get("run_current")[0])).clicked()
+    cell(page(), "Run current (A)").clicked()
     pad_root = app.popups.current
     button_labelled(pad_root, "7").clicked()
     button_labelled(pad_root, "OK").clicked()
@@ -128,24 +142,24 @@ def main():
     button_labelled(app.popups.current, "OK").clicked()
 
     # --- I/O: rename output 2 with the keyboard
-    tabs.set_current_page(1)
+    scr.show_page("I/O")
     pump()
-    button_labelled(tabs.get_nth_page(1), app.store.get("output_labels")[2]).clicked()
+    button_labelled(page(), app.store.get("output_labels")[2]).clicked()
     kb_root = app.popups.current
     button_labelled(kb_root, "⌫").clicked()
-    for k in ("Shift", "v", "Shift", "a", "c"):
-        button_labelled(kb_root, k if k != "v" else "V").clicked() if k == "v" else \
-            button_labelled(kb_root, k).clicked()
+    for k in ("⇧", "V", "a", "c"):                  # Shift is one-shot (Android)
+        button_labelled(kb_root, k).clicked()
     snap(win, "92_keyboard")
     button_labelled(kb_root, "OK").clicked()
     pump()
     checks.append(("label renamed", app.store.get("output_labels")[2] == "OUTVac"))
 
-    # --- Defaults: confirm popup, then load
-    tabs.set_current_page(7)
+    # --- Backup: preset confirm popup, then load
+    scr.show_page("Backup")
     pump()
     if os.path.isdir(RTS1):
-        button_labelled(tabs.get_nth_page(7), 'Journeyman 48"x32"').clicked()
+        rows = find(page(), lambda w: hasattr(w, "title") and w.title.get_text() == 'Journeyman 48"x32"')
+        rows[0].control.clicked()
         snap(win, "93_preset_confirm")
         button_labelled(app.popups.current, "Load").clicked()
         pump()
@@ -157,10 +171,10 @@ def main():
     net = app.network
     net.run = lambda cmd, timeout=20: (0, "2: wlan0    inet 192.168.1.50/24 brd x\n", "")
     net.web_port = 80
-    tabs.set_current_page(5)
+    scr.show_page("Network")
     app.settings.refresh()
-    share = find(tabs.get_nth_page(5), lambda w: isinstance(w, Gtk.CheckButton) and
-                 w.get_label() == "Share the job files as a network drive")[0]
+    share = find(page(), lambda w: hasattr(w, "switch") and
+                 w.title.get_text() == "Share the job files as a network drive")[0].switch
     snap(win, "96_network_share_off")
     share.set_active(True)
     pump()
@@ -173,10 +187,13 @@ def main():
 
     # --- offline: controller-held controls disabled, banner says so
     app.conn.drop("test")
-    tabs.set_current_page(3)
+    scr.show_page("Spindle")
+    app.settings.refresh()
     snap(win, "95_spindle_offline")
-    radios = find(tabs.get_nth_page(3), lambda w: isinstance(w, Gtk.RadioButton))
-    checks.append(("offline disables", radios and not radios[0].get_sensitive()))
+    choices = find(page(), lambda w: isinstance(w, Gtk.Button) and "choice" in
+                   w.get_style_context().list_classes())
+    checks.append(("offline disables", bool(choices) and not choices[0].get_sensitive()))
+    checks.append(("offline banner", scr.banner.get_visible()))
 
     ok = all(v for _, v in checks)
     for name, v in checks:

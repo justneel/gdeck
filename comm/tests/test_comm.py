@@ -230,6 +230,53 @@ class MachineTests(unittest.TestCase):
         self.assertIn(("controller_setup", {"frames": 3}), ev)
         m.jog_by(1, 0, 0, 0, 0)                      # now allowed
 
+    # ---- polling (real RTS-2 fw 1.6.3 on the owner's machine, 2026-11-23)
+
+    def test_idle_polling_never_sends_requests_the_controller_rejects(self):
+        fc, clock, ev = FakeController(), Clock(), []
+        m = Machine(fc, clock=clock, on_event=lambda k, **i: ev.append((k, i)))
+        m.set_up_on_connect([P.modify_setting(11, 1, 200.0), P.set_tool_offset(35.86),
+                             P.set_spindle_offset(158.04)])
+        m.start()
+        for _ in range(300):                         # 6 s idle
+            clock.t += 0.02
+            m.poll()
+        self.assertNotIn(0xB1, fc.opcodes())         # both answered with "unsupported command" (253)
+        self.assertNotIn(0xDA, fc.opcodes())
+        self.assertAlmostEqual(m.spindle_offset, 158.04, places=4)   # from the 0x77 echo
+        self.assertFalse([e for e in ev if e[0] == "error"], ev)
+
+    def test_overrides_follow_pushed_replies(self):
+        m, fc, clock, ev = make()
+        m.feed_override_up()
+        m.spindle_override_down()
+        run_until(m, clock, lambda: m.overrides == (110, 90))
+        m.reset_overrides()
+        self.assertEqual(m.overrides, (100, 100))
+
+    def test_connect_leaves_a_stale_system_mode(self):
+        fc, clock, ev = FakeController(), Clock(), []
+        fc.state, fc.sysmode = P.MachState.SYSTEM_CTRL, P.SysMode.JOG_DISTANCE
+        m = Machine(fc, clock=clock, on_event=lambda k, **i: ev.append((k, i)))
+        m.start()
+        run_until(m, clock, lambda: m.status["state"] is not None)
+        self.assertIn(0x0B, fc.opcodes())
+
+    # ---- motor errors (stock RTS-X after an X crash, USB capture 2026-11-23)
+
+    def test_motor_error_reported_and_reset_like_rtsx(self):
+        m, fc, clock, ev = make()
+        fc.homed = [True, True, True, False]
+        fc.crash(0)                                  # X
+        run_until(m, clock, lambda: m.status["state"] == P.MachState.MOTOR_ERROR)
+        self.assertEqual(list(m.motor_errors), [True, False, False, False, False])
+        self.assertIn(("motor_errors", {"errors": (True, False, False, False, False)}), ev)
+        m.reset_motor(0)
+        self.assertEqual(fc.sent(0x07), [b"\x00"])
+        run_until(m, clock, lambda: m.status["state"] == P.MachState.IDLE)
+        self.assertFalse(any(m.motor_errors))
+        self.assertEqual(fc.homed, [False] * 4)      # must home again
+
     # ---- E-stop (RTS-X: cycle stop + abort on ESTOP; + '>G5x' when back to IDLE)
 
     def test_estop_stops_the_job_and_recovery_reselects_wcs(self):
@@ -307,9 +354,22 @@ class MachineTests(unittest.TestCase):
         self.assertEqual(len(fc.sent(0x20)), 1)
         self.assertEqual(m.steps_pending, 7)
         run_until(m, clock, lambda: m.steps_pending == 0)
-        self.assertEqual(len(fc.sent(0x20)), 7)
+        # the six taps made while the first step moved go out as one 60 mm move (one stop, not six)
+        self.assertEqual([struct.unpack("<5f", p)[0] for p in fc.sent(0x20)], [10.0, 60.0])
         self.assertAlmostEqual(fc.mpos[0], 70.0)
         self.assertIn(("steps_done", {}), ev)
+
+    def test_next_step_goes_out_right_after_the_stop(self):
+        """Owner: a quick double tap halted between moves. On STEPPERS_STOPPED with steps waiting,
+        status is requested at once instead of at the next 100 ms poll."""
+        m, fc, clock, _ = make()
+        m.jog_by(10, 0, 0, 0, 0)
+        m.jog_by(10, 0, 0, 0, 0)
+        n = len(fc.rx)
+        run_until(m, clock, lambda: len(fc.sent(0x20)) == 2)
+        ops = [op for op, _ in fc.rx[n:]]
+        i = len(ops) - 1 - ops[::-1].index(0x20)
+        self.assertIn(0xB0, ops[max(0, i - 2):i])     # a status request right before the send
 
     def test_diagonal_and_long_steps_queue(self):
         m, fc, clock, _ = make()
@@ -423,7 +483,7 @@ class MachineTests(unittest.TestCase):
         fc._reply(P.Reply.ERROR_CODE, bytes([6]))
         m.poll()
         self.assertFalse(m.busy)
-        self.assertIn(("error", {"code": 6, "text": "unsupported G-code", "line": 1}), ev)
+        self.assertIn(("error", {"code": 6, "text": "unsupported G-code", "line": 1, "jog": False}), ev)
 
     def test_realtime_controls_bypass_gcode(self):
         m, fc, clock, _ = make()

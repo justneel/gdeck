@@ -129,6 +129,89 @@ class HomingTests(unittest.TestCase):
         self.assertIn(0x0B, fc.opcodes())
 
 
+    # ---- owner's machine, 2026-11-23 (USB capture): what went wrong on the first real homing
+
+    def test_owners_ident_is_switch_hardware(self):
+        self.assertEqual(P.decode_ident(bytes([1, 1, 6, 3]))["hardware"], Hardware.EXTERNAL)
+        self.assertEqual(P.decode_ident(bytes([0, 1, 6, 3]))["hardware"], Hardware.STEPPER)
+
+    def test_switch_hardware_homes_like_stock(self):
+        """Stock RTS-X on this machine: 0x0A 01, 0x10 02, 0x20 Z +165 @ 2000; no stall threshold."""
+        m, fc, clock, ev, s = rig(axis_max_travel=[816.0, 816.0, -160.0, 720.0])
+        m.hardware = Hardware.EXTERNAL
+        m.run_routine(Homing(s, "Z"))
+        run(m, clock, lambda: m.routine is None)
+        self.assertTrue(done(ev)[-1]["ok"], done(ev))
+        self.assertEqual(fc.sent(0x82), [])
+        first = struct.unpack("<5f", fc.sent(0x20)[0])
+        self.assertEqual(first, (0.0, 0.0, 165.0, 0.0, 2000.0))
+
+    def test_home_all_moves_match_stock_capture(self):
+        """Every 0x20 of stock RTS-X's Home all on the owner's machine (USB capture 2026-11-23,
+        Z starting on its switch), in order: axis, distance, speed."""
+        m, fc, clock, ev, s = rig(axis_max_travel=[816.0, 816.0, -160.0, 720.0])
+        m.hardware = Hardware.EXTERNAL
+        fc.switches[3] = True
+        m.run_routine(Homing(s, "all"))
+        run(m, clock, lambda: m.routine is None)
+        self.assertTrue(done(ev)[-1]["ok"], done(ev))
+        moves = [struct.unpack("<5f", p) for p in fc.sent(0x20)]
+        stock = [(2, -10, 0), (2, 165, 2000), (2, -5, 0), (2, 15, 200),
+                 (0, -841, 2000), (0, 5, 0), (0, -15, 200),
+                 (1, -841, 2000), (1, 5, 0), (1, -15, 200)]
+        got = [(next(i for i in range(4) if v[i]), round(v[next(i for i in range(4) if v[i])]), v[4])
+               for v in moves]
+        self.assertEqual(got, stock)
+        self.assertEqual([p[0] for p in fc.sent(0x10)], [2, 2, 0, 0, 1, 1])
+        self.assertEqual(fc.sent(0x82), [])
+
+    def test_no_jog_stop_reaches_the_controller_while_homing(self):
+        m, fc, clock, ev, s = rig()
+        m.hardware = Hardware.EXTERNAL
+        m.run_routine(Homing(s, "all"))
+        for _ in range(50):                         # the UI's refresh used to call this each time
+            m.jog_stop()
+            clock.t += 0.01
+            m.poll()
+        self.assertNotIn(0x21, fc.opcodes())
+
+    def test_homing_error_stops_all_motion(self):
+        m, fc, clock, ev, s = rig()
+        m.hardware = Hardware.EXTERNAL
+        m.run_routine(Homing(s, "Z"))
+        run(m, clock, lambda: fc.sent(0x20))
+        n = len(fc.rx)
+        fc._reply(P.Reply.ERROR_CODE, bytes([249, 0, 0, 0, 0]))
+        clock.t += 0.01
+        m.poll()
+        after = [op for op, _ in fc.rx[n:]]
+        self.assertIsNone(m.routine)
+        self.assertLess(after.index(0x05), after.index(0x03))   # cycle stop, then abort
+        r = done(ev)[-1]
+        self.assertFalse(r["ok"])
+        self.assertIn("homing error", r["message"])
+        self.assertIn("motion was stopped", r["message"])
+
+    def test_motor_error_stops_all_motion(self):
+        m, fc, clock, ev, s = rig()
+        m.hardware = Hardware.EXTERNAL
+        m.run_routine(Homing(s, "Z"))
+        run(m, clock, lambda: fc.sent(0x20))
+        fc.state = P.MachState.MOTOR_ERROR
+        run(m, clock, lambda: m.routine is None, limit=50)
+        self.assertIn(0x03, fc.opcodes())
+        self.assertIn("motor reported an error", done(ev)[-1]["message"])
+
+    def test_spindle_error_names_the_reason(self):
+        m, fc, clock, ev, s = rig()
+        fc.state = P.MachState.SPINDLE_ERROR
+        run(m, clock, lambda: m.status["state"] == P.MachState.SPINDLE_ERROR)
+        m.run_routine(Homing(s, "Z"))
+        run(m, clock, lambda: m.routine is None)
+        msg = done(ev)[-1]["message"]
+        self.assertIn("Failed to enter homing mode", msg)
+        self.assertIn("VFD isn't answering", msg)
+
 class ProbeTests(unittest.TestCase):
     def setUp(self):
         self.m, self.fc, self.clock, self.ev, self.s = rig()

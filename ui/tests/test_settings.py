@@ -75,6 +75,21 @@ def sent_settings(fake):
 
 
 class Wire(unittest.TestCase):
+    def test_rtsx_macros_are_not_imported(self):
+        """Owner's choice (2026-11-23): gDeck keeps its own macros. RTS-X's pickled macro list
+        (name, PosixPath) must neither be imported nor cause a "couldn't be read" problem."""
+        d = tempfile.mkdtemp()
+        conf = os.path.join(d, "RTS-X.conf")
+        with open(conf, "w") as f:
+            f.write("[General]\nprobe_speed=500\n"
+                    "macros=@Variant(\\0\\0\\0\\x7f\\0\\0\\0\\tPyObject\\0\\0\\0\\0\\x18\\x80"
+                    "\\x4\\x95\\r\\0\\0\\0\\0\\0\\0\\0\\x8c\\x6Macro2\\x94N\\x86\\x94.)\n")
+        st = Store(os.path.join(d, "s.json"))
+        before = st.get("macros")
+        st.import_rtsx(conf)
+        self.assertEqual(st.get("macros"), before)
+        self.assertEqual(st.problems, [])
+
     def test_modify_setting_matches_rtsx(self):
         # RTS-X: bytearray([130, num, axis]) + struct.pack('i'|'f', value), framed
         self.assertEqual(P.modify_setting(14, 0, 255).hex(" "), "01 0b 00 82 0e 00 ff 00 00 00 ff")

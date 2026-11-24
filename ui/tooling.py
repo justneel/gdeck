@@ -34,6 +34,29 @@ def fmt_dia(mm, imperial):
     return "%g mm" % round(mm, 3)
 
 
+# Standard router bit diameters for the diameter picker: (label, mm).
+STANDARD_IN = [("1/32", 1 / 32), ("1/16", 1 / 16), ("1/8", 1 / 8), ("3/16", 3 / 16), ("1/4", 1 / 4),
+               ("5/16", 5 / 16), ("3/8", 3 / 8), ("1/2", 1 / 2), ("5/8", 5 / 8), ("3/4", 3 / 4),
+               ("1", 1.0)]
+STANDARD_MM = [1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20]
+
+
+def standard_diameters(imperial):
+    """[(button label, mm)] for the picker in the given units."""
+    if imperial:
+        return [('%s"' % name, inch * MM_PER_IN) for name, inch in STANDARD_IN]
+    return [("%g mm" % d, float(d)) for d in STANDARD_MM]
+
+
+def same_diameter(a_mm, b_mm):
+    return a_mm is not None and b_mm is not None and abs(a_mm - b_mm) < 0.001
+
+
+def manual_to_mm(value, imperial):
+    """A typed-in diameter in the picker's units -> mm."""
+    return float(value) * (MM_PER_IN if imperial else 1.0)
+
+
 class Tooling:
     def __init__(self, store):
         self.store = store

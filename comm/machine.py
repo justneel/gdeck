@@ -143,7 +143,8 @@ class Machine:
         self.link.write(P.request_outputs())
         if self._setup is None:
             self.link.write(P.request_tool_offset())
-            self.link.write(P.request_spindle_offset())
+            # No 0xDA request: the RTS-2 (fw 1.6.3) rejects it ("unsupported command"). The spindle
+            # reference arrives as the echo of our own 0x77 during set-up.
         self.request_settings()
 
     def set_up_on_connect(self, frames):
@@ -162,7 +163,6 @@ class Machine:
         for f in frames:
             self.link.write(f)
         self.link.write(P.request_tool_offset())
-        self.link.write(P.request_spindle_offset())
         self._emit("controller_setup", frames=len(frames))
 
     # ------------------------------------------------------------ controller settings (not G-code)
@@ -229,6 +229,7 @@ class Machine:
 
     def reset_overrides(self):
         self.link.write(P.reset_overrides())
+        self.overrides = (100, 100)
 
     def resume(self):
         """Cycle Start after a feed hold."""
@@ -248,6 +249,20 @@ class Machine:
         if self.job:
             self.job = None
             self._emit("aborted")
+
+    def _stop_routine(self, why):
+        """A routine went wrong on the controller's side: stop all motion now (a queued 0x20 kept
+        running as a plain move after a homing error and drove Z into its top stop, 2026-11-23),
+        then end the routine with the reason."""
+        r = self.routine
+        if r is None:
+            return
+        self.routine = None
+        self._steps.clear()
+        self.link.write(P.cycle_stop())
+        self.link.write(P.abort())
+        r.fail("%s stopped: %s. All motion was stopped." % (r.NAME.capitalize(), why))
+        self._emit("routine_done", name=r.NAME, ok=False, message=r.message)
 
     # States the controller leaves for IDLE once the problem is cleared; RTS-X then re-syncs.
     RECOVER_FROM = (P.MachState.ESTOP, P.MachState.MOTOR_ERROR, P.MachState.SPINDLE_ERROR)
@@ -296,6 +311,15 @@ class Machine:
         """Forget queued steps (the one already moving finishes)."""
         self._steps.clear()
 
+    def _merged_steps(self):
+        """All queued taps as one move (vector sum, first tap's speed): the controller can't extend
+        a running move and stops between moves, so one follow-up move means one stop, not one per
+        tap. Empties the queue."""
+        steps = list(self._steps)
+        self._steps.clear()
+        total = [sum(s[i] for s in steps) for i in range(4)]
+        return tuple(total) + (steps[0][4],)
+
     def _send_step(self, step):
         self._step = {"sent": self.clock(), "stopped": False, "moved": False}
         self.link.write(P.jog_distance(*step))
@@ -308,7 +332,7 @@ class Machine:
         if stopped:
             s["stopped"] = True
             return
-        if st["state"] == P.MachState.SYSTEM_CTRL or st["sysmode"] == P.SysMode.JOG_DISTANCE:
+        if st["state"] == P.MachState.SYSTEM_CTRL:     # (mode byte alone can be stale: 2026-11-23)
             s["moved"] = True
             return
         age = self.clock() - s["sent"]
@@ -323,7 +347,7 @@ class Machine:
                 self._steps.clear()           # e.g. a job or routine started, or an alarm
                 self._emit("steps_done")
                 return
-            self._send_step(self._steps.popleft())
+            self._send_step(self._merged_steps())
         else:
             self._emit("steps_done")
 
@@ -349,8 +373,19 @@ class Machine:
         self.link.write(P.jog_velocity(x, y, z, a))
 
     def jog_stop(self):
+        """Velocity zero (0x21). Not sent while a routine or job drives the machine: a 0x21 switches
+        the controller into velocity-jog mode, which knocked a homing run out of homing mode
+        (2026-11-23, owner's machine)."""
         self._steps.clear()
+        if self.busy:
+            return
         self.link.write(P.jog_velocity(0.0, 0.0, 0.0, 0.0))
+
+    def reset_motor(self, driver):
+        """0x07: clear a closed-loop motor error (driver = P.MOTORS index). Allowed any time, as in
+        RTS-X's motor error dialog; the controller then forgets which axes were homed."""
+        self.link.write(P.motor_reset(driver))
+        self.link.write(P.request_motor_errors())
 
     def set_output(self, n, on):
         """0x30: output n (0..3). Allowed any time, as RTS-X's I/O toggles are."""
@@ -414,7 +449,8 @@ class Machine:
             self._next_slow_poll = now + SLOW_POLL_S
             self.link.write(P.request_wcs_offsets())
             self.link.write(P.request_homed())
-            self.link.write(P.request_overrides())
+            # No 0xB1 here: OVERRIDES_LITE is pushed by the controller after each override change,
+            # and the real RTS-2 (fw 1.6.3) answers a 0xB1 request with "unsupported command".
         if now >= self._next_io_poll:
             self._next_io_poll = now + IO_POLL_S
             self.link.write(P.request_outputs())
@@ -547,7 +583,16 @@ class Machine:
                         and st["state"] == P.MachState.STARVED):
                     # Ran dry mid-stream (RTS-X: back to pre-buffering, then Cycle Start again).
                     job.started, job.lines_since_start = False, 0
+                if (prev is None and st["state"] == P.MachState.SYSTEM_CTRL and not st.get("feed")
+                        and self.routine is None and self.job is None):
+                    # Connected to a controller left in system mode with nothing moving (e.g. a
+                    # rejected step jog before a restart): leave it, as every RTS-X routine does.
+                    self.link.write(P.exit_system_mode())
                 if st["state"] != prev:
+                    if st["state"] == P.MachState.MOTOR_ERROR:
+                        self.link.write(P.request_motor_errors())    # which motor(s)
+                        if self.routine is not None:
+                            self._stop_routine("a motor reported an error (stall or driver fault)")
                     self._emit("state", state=st["state"], previous=prev)
                     self._recover(st["state"], prev)
                 self._step_progress(st)
@@ -556,7 +601,19 @@ class Machine:
         elif kind == R.ERROR_CODE and data:
             code, err_line = P.decode_error(data)
             line = self.job.line_no if self.job else err_line
-            self._emit("error", code=code, text=P.ERRORS.get(code, f"error {code}"), line=line)
+            text = P.ERRORS.get(code, f"error {code}")
+            jog = self._step is not None and self.job is None and self.routine is None
+            self._emit("error", code=code, text=text, line=line, jog=jog)
+            if jog:
+                # A rejected step jog (e.g. travel exceeded): the controller stays in system mode
+                # (mode 5) and never reports the step finished (owner's machine, 2026-11-23). Drop
+                # it and the queue, and leave system mode so the next jog works.
+                self._step = None
+                self._steps.clear()
+                self.link.write(P.exit_system_mode())
+                self._emit("steps_done")
+            if self.routine is not None:
+                self._stop_routine("the controller reported \"%s\"" % text)
             if self.job:
                 self.job = None          # stop sending; the controller decides what it stops
         elif kind == R.WCS_OFFSETS_LITE:
@@ -590,7 +647,10 @@ class Machine:
                 self.home_switches = sw
                 self._emit("home_switches", switches=sw)
         elif kind == R.MOTOR_ERRORS_LITE:
-            self.motor_errors = P.decode_motor_errors(data)
+            errs = P.decode_motor_errors(data)
+            if errs is not None and errs != self.motor_errors:
+                self.motor_errors = errs
+                self._emit("motor_errors", errors=errs)
         elif kind == R.PROBE_LITE:
             self.probe_input = bool(data[0]) if data else None
         elif kind == R.OVERRIDES_LITE:
@@ -678,6 +738,10 @@ class Machine:
             self._emit("steppers", running=True)
         elif code == St.STEPPERS_STOPPED:
             self._step_progress(stopped=True)
+            if self._step is not None and self._steps:
+                # Steps are waiting: ask for status now rather than at the next 100 ms poll, so the
+                # next one goes out as soon as the controller reports IDLE (smoother double taps).
+                self.link.write(P.request_status_lite())
             self._emit("steppers", running=False)
         elif code == St.STEPPERS_ERROR:
             self._emit("steppers", running=False, error=True)

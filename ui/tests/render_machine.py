@@ -92,11 +92,13 @@ def main():
     settle(app)
     snap(win, "03_ready_step")
 
+    checks.append(("home cleared work zero", len(fake.sent(0x13)) == 3))   # X, Y, Z (default)
+    n13 = len(fake.sent(0x13))
     button_labelled(scr, "Zero XY").clicked()
     snap(win, "04_confirm_zero")
     button_labelled(app.popups.current, "Go").clicked()
     settle(app)
-    checks.append(("zero sent 0x13", len(fake.sent(0x13)) == 2))
+    checks.append(("zero sent 0x13", len(fake.sent(0x13)) - n13 == 2))
 
     button_labelled(scr, "10").clicked()
     pump()

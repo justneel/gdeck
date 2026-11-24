@@ -15,7 +15,7 @@ sys.path.insert(0, ROOT)
 from comm import protocol as P                       # noqa: E402
 from comm.fake import FakeController                 # noqa: E402
 from comm.machine import Machine                     # noqa: E402
-from ui.machine.logic import JOG_LOCKED_JOB, MachinePanel   # noqa: E402
+from ui.machine.logic import JOG_LOCKED_JOB, MachinePanel, motor_error_rows   # noqa: E402
 from ui.settings.store import Store                     # noqa: E402
 
 
@@ -63,6 +63,12 @@ class Rig:
 
 
 class Decoders(unittest.TestCase):
+    def test_motor_error_rows_like_rtsx_dialog(self):
+        rows = motor_error_rows((True, False, False, True, False))
+        self.assertEqual(rows, [("X", 0, True), ("Y1", 1, False), ("Y2", 2, False), ("Z", 3, True)])
+        self.assertEqual([r[0] for r in motor_error_rows((False,) * 4 + (True,))][-1], "A")
+        self.assertEqual(len(motor_error_rows(None, rotary=True)), 5)
+
     def test_homed_offsets_units_wcs(self):
         self.assertEqual(P.decode_homed(bytes([1, 0, 1, 0])), (True, False, True, False))
         self.assertIsNone(P.decode_homed(b"\x01"))
@@ -136,6 +142,30 @@ class Readiness(unittest.TestCase):
         self.assertEqual([p[0] for p in rig.sent(0x10)], [2, 2, 0, 0, 1, 1])
         self.assertTrue(rig.panel.view().ready)
         self.assertEqual(rig.panel.jog_locked(), "")
+
+    def test_home_clears_work_zero_unless_kept(self):
+        """Home popup checkbox "Keep previous work zero" (default off): off -> after a successful
+        home, work = machine for the homed axes (G10 L20 P0 at the machine position -> 0x13)."""
+        rig = Rig()
+        rig.fake.offset = [295.52, 351.13, -165.1, 0.0]
+        self.assertIsNone(rig.panel.home("all", keep_work=False))
+        rig.run(200)
+        sent = [(p[0], round(struct.unpack("<f", p[1:5])[0], 3)) for p in rig.sent(0x13)]
+        self.assertEqual(sorted(sent), [(0, 0.0), (1, 0.0), (2, 0.0)])
+        rig.run(10)
+        self.assertEqual([r.work for r in rig.panel.view().rows][:3], ["0.000"] * 3)
+
+    def test_home_keeps_work_zero_when_asked(self):
+        rig = Rig()
+        self.assertIsNone(rig.panel.home("Z", keep_work=True))
+        rig.run(200)
+        self.assertEqual(rig.sent(0x13), [])
+
+    def test_home_one_axis_clears_only_that_axis(self):
+        rig = Rig()
+        self.assertIsNone(rig.panel.home("Z", keep_work=False))
+        rig.run(200)
+        self.assertEqual([p[0] for p in rig.sent(0x13)], [2])
 
     def test_spindle_error_does_not_block_manual_moves(self):
         rig = Rig(homed=True)
@@ -213,11 +243,71 @@ class Positions(unittest.TestCase):
 class Jogging(unittest.TestCase):
     def test_step_uses_distance_and_medium_speed(self):
         rig = Rig(homed=True)
+        rig.fake.mpos = [50.0, 50.0, -50.0, 0.0]         # mid-travel: no clamping
+        rig.run(2)
         rig.panel.set_distance(2)                        # 10 mm
         self.assertIsNone(rig.panel.step(dx=1, dy=-1))   # diagonal
         x, y, z, a, speed = struct.unpack("<5f", rig.sent(0x20)[-1])
         self.assertEqual((x, y, z, a), (10.0, -10.0, 0.0, 0.0))
         self.assertEqual(speed, rig.store.get("jog_speeds")[1])
+
+    def test_step_stops_at_end_of_travel_without_a_message(self):
+        """RTS-X clamps homed steps to the travel; at the end nothing is sent and nothing shown
+        (owner, 2026-11-23: Z+ at the top got "travel exceeded" and jammed the step queue)."""
+        rig = Rig(homed=True)                            # Z at machine 0 = top (travel 0..-100)
+        rig.panel.set_distance(2)                        # 10 mm
+        self.assertIsNone(rig.panel.step(dz=1))
+        self.assertEqual(rig.sent(0x20), [])
+        rig.fake.mpos = [0.0, 0.0, -4.0, 0.0]
+        rig.run(2)
+        self.assertIsNone(rig.panel.step(dz=1))          # only the 4 mm left
+        self.assertAlmostEqual(struct.unpack("<5f", rig.sent(0x20)[-1])[2], 4.0, places=4)
+        rig.run(20)
+        self.assertIsNone(rig.panel.step(dz=-1))         # and back down works
+        self.assertAlmostEqual(struct.unpack("<5f", rig.sent(0x20)[-1])[2], -10.0, places=4)
+
+    def test_rejected_step_does_not_jam_the_queue(self):
+        rig = Rig()                                      # not homed: no clamping
+        orig = rig.fake._handle
+
+        def reject_first(op, payload, state={"n": 0}):
+            if op == 0x20 and state["n"] == 0:
+                state["n"] += 1
+                rig.fake.rx.append((op, payload))
+                rig.fake.state = P.MachState.SYSTEM_CTRL     # what the real one does
+                rig.fake._reply(P.Reply.ERROR_CODE, bytes([4, 0, 0, 0, 0]))
+                return
+            orig(op, payload)
+        rig.fake._handle = reject_first
+        rig.panel.step(dz=1)
+        rig.panel.step(dz=-1)                            # queued behind the rejected one
+        rig.run(3)
+        self.assertIn(0x0B, rig.fake.opcodes())          # left the stuck system mode
+        self.assertEqual(rig.machine.steps_pending, 0)
+        rig.fake.state = P.MachState.IDLE
+        rig.run(3)
+        self.assertIsNone(rig.panel.step(dz=-1))
+        self.assertEqual(len(rig.sent(0x20)), 2)
+
+    def test_idle_with_stale_jog_mode_is_not_jogging(self):
+        rig = Rig(homed=True)
+        rig.fake.sysmode = P.SysMode.JOG_DISTANCE        # state IDLE, mode byte left at 5
+        rig.run(2)
+        self.assertNotEqual(rig.panel.view().state, "Jogging")
+
+    def test_jogging_keeps_ready_and_buttons(self):
+        """Owner: the label must not flip to "Jogging" and Zero/Go/Park must not dim on every step."""
+        rig = Rig(homed=True)
+        rig.fake.mpos = [50.0, 50.0, -50.0, 0.0]
+        rig.run(2)
+        rig.panel.set_distance(3)                        # 100 mm: still moving after a poll
+        rig.panel.step(dx=1)
+        rig.machine.poll()
+        self.assertTrue(rig.panel.jogging())
+        v = rig.panel.view()
+        self.assertEqual(v.state, "Ready")
+        self.assertTrue(v.can_move)
+        self.assertEqual(rig.panel.zero("X"), "Wait for the jog to finish.")
 
     def test_unhomed_step_is_capped_at_slow(self):
         rig = Rig()
@@ -227,15 +317,18 @@ class Jogging(unittest.TestCase):
 
     def test_step_never_jogs_continuously(self):
         rig = Rig(homed=True)
+        rig.fake.mpos = [80.0, 50.0, -50.0, 0.0]
+        rig.run(2)
         for i in range(4):
             rig.panel.set_distance(i)
             self.assertIsNone(rig.panel.step(dx=-1))
         self.assertEqual(len(rig.sent(0x20)), 1)          # one at a time: the rest wait
         v = rig.panel.view()
-        self.assertEqual(v.state, "Jogging")
+        self.assertEqual(v.state, "Ready")            # jogging keeps "Ready" (owner)
         self.assertIn("3 more steps queued", v.jog_note)
         rig.run(60)
-        self.assertEqual(len(rig.sent(0x20)), 4)          # four single steps
+        moves = [round(struct.unpack("<5f", p)[0], 3) for p in rig.sent(0x20)]
+        self.assertEqual(moves, [-0.1, -79.9])             # queued taps merged; clamped at X min 0
         v = rig.panel.view()
         self.assertEqual((v.state, v.jog_note), ("Ready", ""))
         self.assertEqual(rig.sent(0x21), [])              # no velocity jog from Step mode

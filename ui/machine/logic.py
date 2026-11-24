@@ -35,6 +35,20 @@ from comm.routines import Homing
 from .. import features
 
 MM_PER_IN = 25.4
+def motor_error_rows(errors, rotary=False):
+    """Rows for the motor error popup (RTS-X MessageMotorError: "X Axis - Error" / "- Ready", one
+    reset button per motor): [(name, driver index for Machine.reset_motor, in error)].
+    A appears only with a rotary axis, or when it is the one in error."""
+    errs = list(errors or ())
+    rows = []
+    for i, name in enumerate(P.MOTORS):
+        err = bool(errs[i]) if i < len(errs) else False
+        if name == "A" and not (rotary or err):
+            continue
+        rows.append((name, i, err))
+    return rows
+
+
 SPEED_NAMES = ("Slow", "Medium", "Fast")   # joystick top speed -> store jog_speeds[0..2]
 STEP_SPEED_INDEX = 1                       # step jogs use jog_speeds[1] ("Medium")
 UNHOMED_SPEED_INDEX = 0                    # before homing every jog is capped at jog_speeds[0]
@@ -144,10 +158,13 @@ class MachinePanel:
 
     def jogging(self):
         """A jog is moving or step jogs are waiting. The real controller reports SYSTEM_CTRL with
-        sysmode JOG_DISTANCE / JOG_SPEED while jogging (USB capture 2026-11-16)."""
+        sysmode JOG_DISTANCE / JOG_SPEED while jogging (USB capture 2026-11-16). The mode byte alone
+        isn't enough: it can stay 5 after the controller is back to IDLE (2026-11-23)."""
         m = self.machine
-        return m is not None and (m.status.get("sysmode") in MOVING_SYSMODES
-                                  or getattr(m, "steps_pending", 0) > 0)
+        return m is not None and (
+            (m.status.get("state") == P.MachState.SYSTEM_CTRL
+             and m.status.get("sysmode") in MOVING_SYSMODES)
+            or getattr(m, "steps_pending", 0) > 0)
 
     # ------------------------------------------------------------ view
 
@@ -165,8 +182,8 @@ class MachinePanel:
         out.append(Check(st != P.MachState.ESTOP, "E-stop released",
                          "Twist the E-stop button to release it."))
         out.append(Check(st != P.MachState.MOTOR_ERROR, "Motors OK",
-                         "A motor reported an error. Check for a jam, then release and reset the "
-                         "E-stop."))
+                         "A motor stalled or its driver faulted. Check the axis is free, then tap "
+                         "Home all for the motor reset buttons."))
         out.append(Check(st != P.MachState.SPINDLE_ERROR, "Spindle answering",
                          "The VFD isn't answering. Turn it on, or set Spindle mode to None in "
                          "Setup."))
@@ -190,9 +207,8 @@ class MachinePanel:
                 state, tone = m.routine.NAME.capitalize().replace("Toolchange", "Tool change"), "busy"
             elif not ready:
                 state, tone = "Not ready", "warn"
-            elif self.jogging() and not m.busy:
-                state, tone = "Jogging", "busy"
-            elif st in MANUAL_OK and not m.busy:
+            elif (st in MANUAL_OK or self.jogging()) and not m.busy:
+                # A manual jog keeps "Ready": relabelling on every jog step was jarring (owner).
                 state, tone = "Ready", "ready"
             else:
                 state, tone = st.name.replace("_", " ").capitalize() if hasattr(st, "name") \
@@ -239,7 +255,9 @@ class MachinePanel:
         m = self.machine
         if m is None or self._state() is None:
             return False, "Not connected"
-        if not self._idle():
+        if not self._idle() and not (self.jogging() and not self.machine.busy):
+            # (During a manual jog these stay enabled, so the panel doesn't dim on every step; a
+            # tap mid-jog is answered by the action itself.)
             return False, "Machine not idle"
         if not self.all_homed():
             return False, "Home first"
@@ -269,15 +287,27 @@ class MachinePanel:
         self._queue = ["G53 G0 X0 Y0"]
         return self._mdi("G53 G0 Z0")
 
-    def home(self, axis="all"):
+    def spindle_error(self):
+        """True while the controller reports SPINDLE_ERROR (the VFD isn't answering)."""
+        return self._state() == P.MachState.SPINDLE_ERROR
+
+    def homed_axes(self, axis):
+        """Axes a Home of `axis` ("all" or a letter) homes."""
+        return self.axes() if axis == "all" else axis
+
+    def home(self, axis="all", keep_work=True):
         """Start homing (comm.routines.Homing). Moves the machine: air-cut test first."""
         m = self.machine
         if m is None or self._state() is None:
             return "Not connected"
+        if self.jogging():
+            return "Wait for the jog to finish."
         if not self._idle():
             return "Machine not idle"
         try:
             m.run_routine(Homing(self.store, axis, rotary=features.ROTARY))
+            # Unless kept: once homing succeeds, clear the active work zero of the homed axes.
+            self._clear_work_after_home = None if keep_work else self.homed_axes(axis)
         except RuntimeError as e:
             return str(e)
         return None
@@ -292,7 +322,24 @@ class MachinePanel:
             return "Lift Z to the top, then move to the machine origin?"
         return None
 
+    def clear_work_zero(self, axes):
+        """Work position = machine position for `axes` (active offset 0), via G10 L20 at the
+        current machine position (-> 0x13, the opcode RTS-X uses for zeroing). Returns error or None."""
+        m = self.machine
+        if m is None:
+            return "Not connected"
+        units = self.units()
+        words = []
+        for a in axes:
+            i = P.AXES.index(a)
+            f = MM_PER_IN if units == "in" and a != "A" else 1.0
+            words.append("%s%.4f" % (a, m.status["mpos"][i] / f))
+        return self._mdi("G10 L20 P0 " + " ".join(words))
+
     def _mdi(self, line):
+        if self.jogging():
+            self._queue = []
+            return "Wait for the jog to finish."
         try:
             self.machine.mdi(line)
         except (GcodeError, RuntimeError) as e:
@@ -302,6 +349,13 @@ class MachinePanel:
 
     def on_event(self, kind, **info):
         """Forward Machine events here (sends the next line of a park)."""
+        if kind == "routine_done" and info.get("name") == "homing":
+            axes, self._clear_work_after_home = getattr(self, "_clear_work_after_home", None), None
+            # The controller is still in system mode here; clear once it reports IDLE.
+            self._pending_clear = axes if (axes and info.get("ok")) else None
+        if getattr(self, "_pending_clear", None) and self._idle():
+            axes, self._pending_clear = self._pending_clear, None
+            self.clear_work_zero(axes)
         if kind == "done" and info.get("job") == "mdi" and self._queue:
             self._mdi(self._queue.pop(0))
         elif kind in ("error", "aborted"):
@@ -352,12 +406,38 @@ class MachinePanel:
         if why:
             return why
         m = self.machine
-        d = self._distances(self.units())[self.distance_index]
+        units = self.units()
+        d = self._distances(units)[self.distance_index]
+        step = self._clamp_step([dx * d, dy * d, dz * d, da * d], units)
+        if not any(step):
+            return None                   # already at the end of travel: nothing to do, no message
         try:
-            m.jog_by(dx * d, dy * d, dz * d, da * d, self._speed(STEP_SPEED_INDEX))
+            m.jog_by(*step, self._speed(STEP_SPEED_INDEX))
         except RuntimeError as e:
             return str(e)
         return None
+
+    def _clamp_step(self, step, units):
+        """As RTS-X: for each homed axis, shorten the step so the move ends inside
+        [min travel, max travel] (machine coordinates). Pending steps count: the base is where the
+        last queued step will end. Returns the step (display units)."""
+        m = self.machine
+        if m.steps_pending == 0 or getattr(self, "_plan", None) is None:
+            self._plan = list(m.status["mpos"])               # mm
+        lo_t, hi_t = self.store.get("axis_min_travel"), self.store.get("axis_max_travel")
+        out = []
+        for i, delta in enumerate(step):
+            f = MM_PER_IN if units == "in" and i < 3 else 1.0
+            mm = delta * f
+            if mm and self.homed(P.AXES[i]):
+                lo, hi = sorted((lo_t[i], hi_t[i]))
+                if hi > lo:
+                    mm = min(max(self._plan[i] + mm, lo), hi) - self._plan[i]
+                    if abs(mm) < 1e-6:
+                        mm = 0.0
+            self._plan[i] += mm
+            out.append(mm / f)
+        return out
 
     def stop(self):
         """Release of the joystick, and the Stop button: jog velocity zero."""

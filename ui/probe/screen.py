@@ -218,11 +218,9 @@ class ProbeScreen(Gtk.Box):
     def _diameter(self):
         d, _src = self.probe.tool_diameter()
         imperial = self.panel.units() == "in"
-        k = 25.4 if imperial else 1.0
-        self.popups.number("Tool diameter", "Diameter of the bit in the spindle (%s)."
-                           % ("in" if imperial else "mm"),
-                           lambda v: (self.probe.set_diameter(v * k), self.refresh()),
-                           initial=("%g" % round(d / k, 4)) if d else "", negative=False)
+        self.popups.diameter("Tool diameter", "Diameter of the bit in the spindle.",
+                             lambda mm: (self.probe.set_diameter(mm), self.refresh()),
+                             initial_mm=d or 0.0, imperial=imperial, allow_none=False)
 
     def _hole_diameter(self):
         d = self.probe.hole_diameter()
@@ -250,10 +248,10 @@ class ProbeScreen(Gtk.Box):
         k = 25.4 if imperial else 1.0
         text, check = self.probe.ask_diameter()
 
-        def got(v, save=False):
-            self._confirm_start(v * k, save)
-        self.popups.number("Tool diameter", "%s (%s)" % (text, "in" if imperial else "mm"), got,
-                           negative=False, positive=True, check=check)
+        def got(mm, save=False):
+            self._confirm_start(mm, save)
+        self.popups.diameter("Tool diameter", text, got, imperial=imperial, allow_none=False,
+                             check=check)
 
     def _confirm_start(self, diameter=None, save=False):
         what = "the block" if self.probe.source == "block" and self.probe.mode != "HOLE" \

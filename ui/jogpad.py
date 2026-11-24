@@ -274,8 +274,11 @@ class JogPad(Gtk.Overlay):
         if self.jog_stack.get_visible_child_name() != self.panel.mode:
             self.set_mode(self.panel.mode, remember=False)
         locked = bool(v.jog_locked)
-        if locked:
+        if locked and not getattr(self, "_was_locked", False):
+            # Once, when the lock starts (not on every refresh: a stream of 0x21 jog stops
+            # knocked the controller out of homing mode, 2026-11-23).
             self.stop()
+        self._was_locked = locked
         self.cover_label.set_text(v.jog_locked)
         self.cover.set_visible(locked)
         self.cover_label.set_visible(locked)

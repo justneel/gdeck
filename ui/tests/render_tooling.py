@@ -79,7 +79,7 @@ def main():
     st.set("tool_select", "diameter")
     st.set("tool_diameters", [3.175, 6.35, 12.7, 3.0])
     app.show("settings")
-    app.settings.tabs.set_current_page(2)
+    app.settings.show_page("Tools")
     settle(app)
     RM.snap(win, "63_setup_tool_diameter_mode")
     app.show("tools")

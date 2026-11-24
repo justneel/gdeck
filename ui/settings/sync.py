@@ -44,7 +44,7 @@ def refresh_from_rtsx(store, conf=None):
     if not store.imported_from:
         store.import_rtsx(conf)
     else:
-        raw, problems = read_rtsx_conf(conf)
+        raw, problems = read_rtsx_conf(conf, only=set(S.CONNECT_KEYS))
         store.problems.extend(problems)
         for k in S.CONNECT_KEYS:
             if k in raw:

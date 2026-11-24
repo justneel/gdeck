@@ -25,11 +25,12 @@ from gi.repository import GLib, Gtk  # noqa: E402
 from comm import link as L  # noqa: E402
 from comm.machine import Machine  # noqa: E402
 
+from . import features  # noqa: E402
 from . import widgets as W  # noqa: E402
 from .files import logic as F  # noqa: E402
 from .files.screen import FilesScreen, pick_file  # noqa: E402
 from .gamepad import Gamepad  # noqa: E402
-from .machine.logic import MachinePanel  # noqa: E402
+from .machine.logic import MachinePanel, motor_error_rows  # noqa: E402
 from .machine.screen import MachineScreen  # noqa: E402
 from .macros import Macros  # noqa: E402
 from .navbar import NavBar  # noqa: E402
@@ -154,6 +155,7 @@ class App:
             self.panel, self.popups, on_system=self._system, on_setup=lambda: self.show("settings"),
             macros=self.macros, tool_text=tool_text,
             pick_file=lambda title, fn: pick_file(self.popups, title, fn))
+        self.machine_screen.on_motor_error = self._motor_errors_popup
         self.run_screen = RunScreen(self.run, self.panel, self.popups,
                                     on_files=lambda: self.show("files"), tool_text=tool_text)
         self.probe_screen = ProbeScreen(self.probe, self.panel, self.popups, tool_text=tool_text)
@@ -184,14 +186,17 @@ class App:
     # ------------------------------------------------------------ pages
 
     def _system(self):
-        """Exit menu: back to the startup selector, or reboot the touchscreen."""
+        """Exit menu: back to the startup selector, shut down or reboot the touchscreen."""
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
         v.pack_start(W.label("Exit", "title"), False, False, 0)
-        v.pack_start(W.label("Back to the selector (Stock RTS-X / gDeck), or reboot the "
-                             "touchscreen.", wrap=True), False, False, 0)
+        v.pack_start(W.label("Back to the selector (Stock RTS-X / gDeck), shut the touchscreen "
+                             "down, or reboot it.", wrap=True), False, False, 0)
+        row = Gtk.Box(spacing=18, homogeneous=True)
+        row.pack_start(W.button("Shut down", self._shutdown, "big"), True, True, 0)
+        row.pack_start(W.button("Reboot", self._reboot, "big"), True, True, 0)
+        v.pack_start(row, False, False, 0)
         row = Gtk.Box(spacing=18, homogeneous=True)
         row.pack_start(W.button("Cancel", self.popups.close, "big"), True, True, 0)
-        row.pack_start(W.button("Reboot", self._reboot, "big"), True, True, 0)
         row.pack_start(W.button("Back to selector", lambda: self.quit(0), "big", "value"),
                        True, True, 0)
         v.pack_start(row, False, False, 0)
@@ -264,17 +269,33 @@ class App:
         self.settings.refresh()
         self.machine_screen.refresh()
 
+    LOGGED_EVENTS = ("error", "state", "motor_errors", "routine_start", "routine_done", "estop",
+                     "recovered", "ident", "controller_setup")
+
     def _machine_event(self, kind, **info):
+        if kind in self.LOGGED_EVENTS:
+            # stdout goes to gdeck/launcher.log: what happened, even before the USB capture starts.
+            print("%s gdeck: %s %s" % (time.strftime("%F %T"), kind,
+                                       " ".join("%s=%s" % kv for kv in sorted(info.items()))),
+                  flush=True)
         in_job = self.run.running()
         self.panel.on_event(kind, **info)
         self.run.on_event(kind, **info)
         self.tools.on_event(kind, **info)
         self.probe.on_event(kind, **info)
         m = self.conn.machine
-        if kind == "error" and not in_job:          # in a job the Run card shows it
+        # In a job the Run card shows it; during a routine the routine's own failure message does
+        # (the machine stops the routine right after this event, with the reason).
+        # A manual jog the controller refuses (travel exceeded at the end of travel): no popup, the
+        # axis just stays at the end (owner's choice, 2026-11-23).
+        quiet_jog = kind == "error" and info.get("jog") and info.get("code") == 4
+        if kind == "error" and not in_job and not quiet_jog and \
+                not (m is not None and m.routine is not None):
             line = info.get("line")
             self.popups.message("Controller error", info.get("text", "error") +
                                 (" (line %s)" % line if line else ""))
+        if kind == "motor_errors" and (any(info["errors"]) or self._motor_popup_open()):
+            self._motor_errors_popup(info["errors"])
         if kind == "routine_done" and not info.get("ok") and info.get("name") == "homing":
             self.popups.message("Homing failed", info.get("message", ""))
         if kind == "setting":
@@ -294,6 +315,44 @@ class App:
                 self.run.current_prompt() is not None and \
                 self.stack.get_visible_child_name() != "run":
             self.show("run")             # the job needs the user: show its card
+
+    # ------------------------------------------------------------ motor errors (RTS-X MessageMotorError)
+
+    def _motor_popup_open(self):
+        return getattr(self, "_motor_popup", None) is not None and \
+            self.popups.current is self._motor_popup
+
+    def _motor_errors_popup(self, errors):
+        """Which motor is in error, a Reset per motor (0x07), Dismiss. Rebuilt on every change, so
+        it turns into "cleared" once the controller reports all motors ready."""
+        m = self.conn.machine
+        rows = motor_error_rows(errors, features.ROTARY)
+        bad = any(err for _n, _i, err in rows)
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        v.pack_start(W.label("Motor error" if bad else "Motor errors cleared", "title"), False, False, 0)
+        v.pack_start(W.label(
+            "A closed-loop motor stalled or its driver faulted (for example a crash into an end "
+            "stop). Make sure the axis is free, then tap Reset for each motor in error."
+            if bad else "All motors are ready. Home all axes again before you cut: the controller "
+            "forgot its home position.", wrap=True), False, False, 0)
+        for name, i, err in rows:
+            row = Gtk.Box(spacing=18)
+            row.pack_start(W.label("%s axis: %s" % (name, "Error" if err else "Ready"),
+                                   "title" if err else ""), True, True, 0)
+            if err and m is not None:
+                row.pack_start(W.button("Reset %s" % name, lambda i=i: m.reset_motor(i), "big",
+                                        "value"), False, False, 0)
+            v.pack_start(row, False, False, 0)
+        v.pack_start(self.popups._buttons(("Dismiss", self.popups.close, ())), False, False, 0)
+        self.popups._show(v)
+        self._motor_popup = self.popups.current
+
+    def _shutdown(self):
+        """Same command as RTS-X's Shutdown (sudo nohup shutdown -h now, seen in the journal)."""
+        self.popups.confirm("Shut down", "Shut the touchscreen down now? Wait until the screen "
+                            "goes dark before switching the machine off.",
+                            lambda: subprocess.call(["sudo", "-n", "/usr/bin/nohup", "/sbin/shutdown",
+                                                     "-h", "now"]), yes="Shut down")
 
     def _reboot(self):
         self.popups.confirm("Reboot", "Reboot the touchscreen now?",
