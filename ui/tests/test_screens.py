@@ -123,6 +123,15 @@ class FilesTests(unittest.TestCase):
 
 
 class RunTests(unittest.TestCase):
+    def test_debug_spindle_off_warns_and_strips(self):
+        rig = Rig(debug_no_spindle=True)
+        rig.run_panel.load(rig.write("s.nc", ["G21", "M3 S10000", "G1 X5 F500", "M5", "M30"]))
+        self.assertTrue(any("DEBUG" in w for w in rig.run_panel.start_warnings()))
+        self.assertIsNone(rig.run_panel.start())
+        rig.until(lambda: rig.run_panel.last_result == "complete")
+        self.assertNotIn("M3S10000", rig.fake.executed)
+        self.assertIn("S10000", rig.fake.executed)
+
     def test_load_checks_every_line(self):
         rig = Rig()
         p = rig.write("bad.nc", ["G0 X1", "G38.2 Z-10", "G1 X2 F100"])
@@ -334,7 +343,7 @@ class ProbeToolsTests(unittest.TestCase):
 
 
 class ToolModeTests(unittest.TestCase):
-    """Setup > Tool > Manual tool changes (ui/tooling.py): table / diameter / none."""
+    """Setup > Tools > Tool tracking (ui/tooling.py): number / name / diameter switches."""
     TC = dict(toolchange_mode=1, toolset_enable=True, toolset_location=[10.0, 20.0, -50.0],
               manual_toolchange_location=[300.0, 10.0, -20.0])
 
@@ -371,18 +380,26 @@ class ToolModeTests(unittest.TestCase):
         rig.until(lambda: rig.run_panel.last_result == "complete")
         self.assertFalse(any(k == "routine_done" for k, _ in rig.events))
 
-    def test_diameter_mode_asks_every_time(self):
-        rig = Rig(current_tool=3, tool_select="diameter", tool_diameters=[6.35, 3.175],
-                  current_diameter=6.35, **self.TC)
-        self.assertEqual(rig.tools.tooling.current_text(True), "⌀0.25 in")
-        # same T number as before, same diameter: the change still runs
-        pr = self._job_change(rig, ["G21", "T3 M6", "G1 X20 F500", "M30"])
+    PICK = dict(tool_track_number=False, tool_track_name=True, tool_track_diameter=True)
+
+    def test_pick_mode_asks_which_tool_every_time(self):
+        """Number off, name / diameter on: every M6 stops and asks which listed tool went in."""
+        rig = Rig(current_tool=1, **self.PICK, **self.TC)
+        rig.tools.save_tool(1, 6.35, "1/4 downcut")
+        rig.tools.save_tool(2, 3.175, "")
+        self.assertEqual(rig.tools.tooling.mode(), "pick")
+        self.assertEqual(rig.tools.tooling.current_text(False), "1/4 downcut")
+        # the program asks for T1, which is "in": the change still runs (numbers aren't tracked)
+        pr = self._job_change(rig, ["G21", "T1 M6", "G1 X20 F500", "M30"])
         self.assertEqual(pr.title, "Tool change")
-        self.assertEqual([b[1] for b in pr.buttons], ["3.175 mm", "6.35 mm", "Abort job"])
+        self.assertEqual([b[1] for b in pr.buttons],
+                         ["1/4 downcut  ·  ⌀6.35 mm", "no name  ·  ⌀3.175 mm", "Not in the list",
+                          "Abort job"])
         rig.run_panel.press(pr.buttons[1][0])
         rig.until(lambda: rig.run_panel.last_result == "complete")
-        self.assertEqual(rig.store.get("current_diameter"), 6.35)
-        # from the Tools screen: no tool number asked, diameter picked at the change step
+        self.assertEqual(rig.store.get("current_tool"), 2)
+        self.assertEqual(rig.tools.tooling.current_diameter(), 3.175)
+        # from the Tools screen: nothing asked up front, the tool is picked at the change step
         self.assertIsNone(rig.tools.change_tool())
         rig.until(lambda: rig.tools.waiting() == "clear")
         rig.tools.press("tc_ok")
@@ -391,11 +408,58 @@ class ToolModeTests(unittest.TestCase):
         self.assertEqual(pr.buttons[-1], ("abort", "Stop", "abort"))
         rig.tools.press(pr.buttons[0][0])
         rig.until(lambda: rig.tools.result is not None)
-        self.assertEqual(rig.tools.result, (True, "3.175 mm bit is in."))
-        self.assertEqual(rig.tools.tooling.current_diameter(), 3.175)
+        self.assertEqual(rig.tools.result, (True, "1/4 downcut  ·  ⌀6.35 mm is in."))
+        self.assertEqual(rig.store.get("current_tool"), 1)
+
+    def test_pick_not_in_list_means_unknown(self):
+        rig = Rig(current_tool=1, **self.PICK, **self.TC)
+        rig.tools.save_tool(1, 6.35, "a")
+        pr = self._job_change(rig, ["G21", "T5 M6", "G1 X20 F500", "M30"])
+        rig.run_panel.press("tc_tool:0")
+        rig.until(lambda: rig.run_panel.last_result == "complete")
+        self.assertEqual(rig.store.get("current_tool"), 0)
+        self.assertIsNone(rig.tools.tooling.current_diameter())
+
+    def test_labels_follow_the_switches(self):
+        rig = Rig()
+        tl = rig.tools.tooling
+        rig.tools.save_tool(3, 6.35, "downcut")
+        combos = {(True, True, True): ("downcut", "T3  ·  downcut  ·  ⌀6.35 mm"),
+                  (True, False, False): ("T3", "T3"),
+                  (False, True, False): ("downcut", "downcut"),
+                  (False, False, True): ("⌀6.35 mm", "⌀6.35 mm"),
+                  (True, False, True): ("T3", "T3  ·  ⌀6.35 mm")}
+        for (n, nm, d), want in combos.items():
+            rig.store.set("tool_track_number", n)
+            rig.store.set("tool_track_name", nm)
+            rig.store.set("tool_track_diameter", d)
+            self.assertEqual((tl.label(3), tl.full_label(3)), want, (n, nm, d))
+        rig.store.set("tool_track_number", False)
+        rig.store.set("tool_track_name", False)
+        rig.store.set("tool_track_diameter", False)
+        self.assertEqual(tl.mode(), "none")
+        self.assertFalse(tl.probe_uses_diameter())
+
+    def test_diameter_shown_in_the_unit_it_was_entered_in(self):
+        """Owner, 2026-11-24: sizes entered in inches showed in mm in the list."""
+        from ui.tooling import fmt_tool_dia
+        rig = Rig(current_tool=1)
+        tl = rig.tools.tooling
+        rig.tools.save_tool(1, 6.35, "downcut", unit="in")
+        rig.tools.save_tool(2, 5.0, "", unit="in")
+        rig.tools.save_tool(3, 6.0, "", unit="mm")
+        rig.tools.save_tool(4, 3.175, "")                 # no unit: the machine's (mm here)
+        self.assertEqual(tl.full_label(1), 'T1  ·  downcut  ·  ⌀1/4"')
+        self.assertEqual(tl.full_label(2), 'T2  ·  ⌀0.1969"')
+        self.assertEqual(tl.full_label(3), "T3  ·  ⌀6 mm")
+        self.assertEqual(tl.full_label(4), "T4  ·  ⌀3.175 mm")
+        self.assertEqual(tl.full_label(4, imperial=True), 'T4  ·  ⌀1/8"')
+        rig.tools.save_tool(1, 6.35, "downcut v2")        # editing without a new unit keeps it
+        self.assertEqual(tl.tool_unit(1), "in")
+        self.assertEqual(fmt_tool_dia(12.7, "in"), '1/2"')
 
     def test_none_mode_just_changes(self):
-        rig = Rig(tool_select="none", **self.TC)
+        rig = Rig(tool_track_number=False, tool_track_name=False, tool_track_diameter=False, **self.TC)
         self.assertEqual(rig.tools.tooling.current_text(False), "")
         pr = self._job_change(rig, ["G21", "M6", "G1 X20 F500", "M30"])   # no T: fine here
         self.assertEqual(pr.buttons[0], ("tc_ok", "Done: new bit is in", "go"))
@@ -403,11 +467,6 @@ class ToolModeTests(unittest.TestCase):
         rig.run_panel.press("tc_ok")
         rig.until(lambda: rig.run_panel.last_result == "complete")
         self.assertIsNone(rig.tools.tooling.current_diameter())
-
-    def test_diameter_mode_needs_tracking(self):
-        rig = Rig(tool_select="diameter", tool_track_diameter=False)
-        self.assertEqual(rig.tools.tooling.mode(), "none")
-        self.assertFalse(rig.tools.tooling.probe_uses_diameter())
 
     def test_probe_asks_for_missing_diameter_and_can_save_it(self):
         rig = Rig(current_tool=2)
@@ -433,12 +492,13 @@ class ToolModeTests(unittest.TestCase):
         self.assertEqual(rig.probe.tool_diameter(), (6.35, "vee"))
 
     def test_probe_checkbox_only_with_a_tool_to_save_to(self):
-        rig = Rig(tool_select="none")
+        rig = Rig(tool_track_number=False, tool_track_name=False, tool_track_diameter=False)
         self.assertIsNone(rig.probe.ask_diameter()[1])
-        rig = Rig(tool_select="table", current_tool=0)
+        rig = Rig(current_tool=0)
         self.assertIsNone(rig.probe.ask_diameter()[1])
-        rig = Rig(tool_select="diameter")
-        self.assertEqual(rig.probe.ask_diameter()[1], "Set this diameter on the loaded bit")
+        rig = Rig(current_tool=4, **self.PICK)
+        rig.tools.save_tool(4, 0.0, "")
+        self.assertEqual(rig.probe.ask_diameter()[1], "Set this diameter on Tool")
         rig.tools.tooling.save_current_diameter(3.175)
         self.assertEqual(rig.probe.tool_diameter()[0], 3.175)
 

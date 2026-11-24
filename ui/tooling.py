@@ -1,29 +1,23 @@
 """How the UI keeps track of the tool in the spindle, without GTK (unit-tested). Used by the Tools,
 Run and Probe screens and the top bar, so the rules live in one place.
 
-Setup > Tool > Manual tool changes (owner's design, 2026-11-16; no ATC in this version):
-
-  "When changing tools, ask for" (store key tool_select):
-    table     Which tool goes in, from the tool table (as RTS-X). Each tool can have a name, shown
-              instead of "T3", and a diameter. A program's M6 with the tool already in is skipped.
-    diameter  Only the new bit's diameter, picked from a list set in Setup (tool_diameters). Asked
-              at the "change the tool" step, every time, even for the same diameter. Every M6
-              runs the change: tool numbers aren't tracked.
-    none      Nothing: every tool change just runs (move, change, measure). No diameter.
-  "Track tool diameter" (tool_track_diameter): table mode keeps diameters in the tool table;
-    off hides them (and makes "diameter" mode unavailable).
-  "Use tool diameter for probing" (tool_probe_diameter, needs tracking): X/Y probing uses the
-    loaded tool's diameter. If it has none, the Probe screen asks for one; in table / diameter mode
-    a checkbox (default off) also saves it to the tool. Off: the Probe screen's typed-in diameter.
+Setup > Tools > Tool tracking (owner's design, 2026-11-24; no ATC in this version): three switches,
+any combination, all off = nothing tracked.
+  Track tool number (tool_track_number): the program's T number says which tool goes in; an M6
+      for the tool already in is skipped (as RTS-X).
+  Track tool name (tool_track_name): each tool has a name ("1/4 downcut"), shown instead of T3.
+  Track tool diameter (tool_track_diameter): each tool has a diameter; "Use the diameter for
+      probing" (tool_probe_diameter) lets X/Y probing use the loaded tool's.
+One tool list ("tools": [{"number", "name", "diameter"}]); "number" is the T number when numbers
+are tracked, otherwise a hidden id. Entry (Tools screen) asks for and shows only tracked fields.
+At a tool change: numbers tracked -> "Done: T3 is in"; only name / diameter -> every M6 runs and
+the card asks which tool from the list was put in; nothing tracked -> just "Done".
 
 Units: diameters are stored in mm; display helpers take `imperial`.
 """
 from .card import Prompt
 
 MM_PER_IN = 25.4
-MODES = (("table", "Which tool, from the tool table (T1, T2 or their names)"),
-         ("diameter", "Only the new bit's diameter, from the list below"),
-         ("none", "Nothing: just run the tool change"))
 MAX_DIAMETER = 100.0
 
 
@@ -48,6 +42,18 @@ def standard_diameters(imperial):
     return [("%g mm" % d, float(d)) for d in STANDARD_MM]
 
 
+def fmt_tool_dia(mm, unit=None, imperial=False):
+    """A tool's diameter in the unit it was entered in ("in" / "mm"; None = the machine's):
+    6.35 + "in" -> '1/4"' (a standard size, as in the picker), 5.0 + "in" -> '0.1969"'."""
+    inch = unit == "in" or (unit is None and imperial)
+    if not inch:
+        return "%g mm" % round(mm, 3)
+    for name, v in STANDARD_IN:
+        if abs(v * MM_PER_IN - mm) < 0.001:
+            return '%s"' % name
+    return '%g"' % round(mm / MM_PER_IN, 4)
+
+
 def same_diameter(a_mm, b_mm):
     return a_mm is not None and b_mm is not None and abs(a_mm - b_mm) < 0.001
 
@@ -63,26 +69,29 @@ class Tooling:
 
     # ------------------------------------------------------------ settings
 
-    def mode(self):
-        m = self.store.get("tool_select")
-        if m not in ("table", "diameter", "none"):
-            return "table"
-        if m == "diameter" and not self.tracks_diameter():
-            return "none"
-        return m
+    def tracks_number(self):
+        return bool(self.store.get("tool_track_number"))
+
+    def tracks_name(self):
+        return bool(self.store.get("tool_track_name"))
 
     def tracks_diameter(self):
         return bool(self.store.get("tool_track_diameter"))
+
+    def tracks_any(self):
+        return self.tracks_number() or self.tracks_name() or self.tracks_diameter()
+
+    def mode(self):
+        """'number' (the T number decides), 'pick' (choose from the list at the change) or 'none'."""
+        if self.tracks_number():
+            return "number"
+        return "pick" if self.tracks_any() else "none"
 
     def probe_uses_diameter(self):
         """X/Y probing takes the loaded tool's diameter (else the Probe screen's typed-in one)."""
         return self.tracks_diameter() and bool(self.store.get("tool_probe_diameter"))
 
-    def diameters(self):
-        """The Setup list for "diameter" mode, mm, smallest first."""
-        return sorted(float(d) for d in self.store.get("tool_diameters"))
-
-    # ------------------------------------------------------------ tool table
+    # ------------------------------------------------------------ tool list
 
     def table(self):
         return sorted(self.store.get("tools"), key=lambda t: t.get("number", 0))
@@ -93,21 +102,51 @@ class Tooling:
                 return t
         return None
 
-    def label(self, n):
-        """What the UI calls tool n: its name if it has one, else "T3"."""
-        t = self.tool(n)
-        name = (t.get("name") or "").strip() if t else ""
-        return name or "T%d" % n
+    def next_id(self):
+        return max([t.get("number", 0) for t in self.store.get("tools")] + [0]) + 1
 
-    def save_tool(self, number, diameter=0.0, name=""):
-        """diameter 0 = not set. Returns None or a message."""
+    def label(self, n, imperial=False):
+        """Short name for tool n: its name (if tracked and set), T3 (numbers), its diameter, or
+        "Tool"."""
+        t = self.tool(n) or {}
+        name = (t.get("name") or "").strip()
+        if self.tracks_name() and name:
+            return name
+        if self.tracks_number():
+            return "T%d" % n
+        d = t.get("diameter") or 0.0
+        if self.tracks_diameter() and d:
+            return "⌀" + fmt_tool_dia(d, t.get("unit"), imperial)
+        return name or "Tool"
+
+    def full_label(self, n, imperial=False):
+        """Every tracked field: 'T3 · 1/4 downcut · ⌀6.35 mm'."""
+        t = self.tool(n) or {}
+        bits = []
+        if self.tracks_number():
+            bits.append("T%d" % n)
+        if self.tracks_name():
+            bits.append((t.get("name") or "").strip() or ("no name" if not self.tracks_number() else ""))
+        if self.tracks_diameter():
+            d = t.get("diameter") or 0.0
+            bits.append("⌀" + fmt_tool_dia(d, t.get("unit"), imperial) if d else "no diameter")
+        return "  ·  ".join(b for b in bits if b) or "Tool"
+
+    def save_tool(self, number, diameter=0.0, name="", unit=None):
+        """diameter 0 = not set (mm); unit: "in" / "mm" it was entered in (kept for display; None =
+        keep the tool's, or the machine's units). Returns None or a message."""
         if number < 1 or number > 255:
             return "Tool number must be 1 to 255."
         diameter = float(diameter or 0.0)
         if diameter < 0 or diameter > MAX_DIAMETER:
             return "Diameter must be 0 to 100 mm."
+        old = self.tool(number) or {}
+        unit = unit if unit in ("in", "mm") else old.get("unit")
         tools = [t for t in self.store.get("tools") if t.get("number") != number]
-        tools.append({"number": int(number), "diameter": diameter, "name": (name or "").strip()})
+        entry = {"number": int(number), "diameter": diameter, "name": (name or "").strip()}
+        if unit:
+            entry["unit"] = unit
+        tools.append(entry)
         self.store.set("tools", tools)
         return None
 
@@ -123,92 +162,76 @@ class Tooling:
         """Diameter of the loaded tool in mm, or None if not known (or not tracked)."""
         if not self.tracks_diameter():
             return None
-        mode = self.mode()
-        if mode == "table":
-            t = self.tool(self.current_tool())
-            d = float(t.get("diameter") or 0.0) if t else 0.0
-        elif mode == "diameter":
-            d = self.store.get("current_diameter")
-        else:
-            d = 0.0
+        t = self.tool(self.current_tool())
+        d = float(t.get("diameter") or 0.0) if t else 0.0
         return d if d > 0 else None
 
     def current_text(self, imperial):
-        """For the top bar: 'T3', '1/4 downcut', '⌀6.35 mm', '' (none mode)."""
-        mode = self.mode()
-        if mode == "table":
-            n = self.current_tool()
-            return self.label(n) if n else "no tool"
-        if mode == "diameter":
-            d = self.current_diameter()
-            return "⌀" + fmt_dia(d, imperial) if d else "⌀ unknown"
-        return ""
+        """For the top bar: '1/4 downcut', 'T3', '⌀6.35 mm', 'no tool', '' (nothing tracked)."""
+        if not self.tracks_any():
+            return ""
+        n = self.current_tool()
+        return self.label(n, imperial) if n else "no tool"
 
     def can_save_diameter(self):
         """Whether a diameter typed at probing time can be saved to the loaded tool."""
-        mode = self.mode()
-        if not self.tracks_diameter():
-            return False
-        return mode == "diameter" or (mode == "table" and self.current_tool() > 0)
+        return self.tracks_diameter() and self.current_tool() > 0
+
+    def tool_unit(self, n):
+        """"in" / "mm" the tool's diameter was entered in, or None."""
+        return (self.tool(n) or {}).get("unit")
 
     def save_current_diameter(self, mm):
-        """Give the loaded tool this diameter (table: its tool table entry; diameter mode: the
-        loaded diameter). Returns None or a message."""
+        """Give the loaded tool this diameter. Returns None or a message."""
         if not self.can_save_diameter():
             return "No tool to save the diameter to."
         if mm <= 0 or mm > MAX_DIAMETER:
             return "Diameter must be more than 0 and at most 100 mm."
-        if self.mode() == "diameter":
-            self.store.set("current_diameter", float(mm))
-            return None
         n = self.current_tool()
         t = self.tool(n) or {"name": ""}
         return self.save_tool(n, mm, t.get("name", ""))
 
     def set_current_tool(self, n):
-        """Table mode: which tool is in the spindle (no motion)."""
+        """Which tool is in the spindle (no motion). 0 = none / unknown."""
         if n < 0 or n > 255:
             return "Tool number must be 0 (none) to 255."
+        if n and not self.tracks_number() and self.tool(n) is None:
+            return "That tool isn't in the list."
         self.store.set("current_tool", int(n))
-        return None
-
-    def set_current_diameter(self, mm):
-        """Diameter mode: which diameter is in the spindle (no motion). 0 = unknown."""
-        if mm < 0 or mm > MAX_DIAMETER:
-            return "Diameter must be 0 to 100 mm."
-        self.store.set("current_diameter", float(mm))
         return None
 
     # ------------------------------------------------------------ tool changes
 
     def skip_program_change(self, tool):
         """A program's M6 Tn with Tn already in: skip it (RTS-X). Only when tracking tool numbers;
-        in the other modes every M6 runs the change."""
-        return self.mode() == "table" and tool == self.current_tool()
+        otherwise every M6 runs the change."""
+        return self.tracks_number() and tool == self.current_tool()
 
     def change_labels(self, next_tool):
         """(next_label, current_label) for ManualToolChange."""
-        if self.mode() == "table":
-            cur = self.current_tool()
-            return self.label(next_tool), (self.label(cur) if cur else "the tool")
-        return "the new bit", "the bit"
+        cur = self.current_tool()
+        now = self.label(cur) if cur and self.tracks_any() else "the tool"
+        if self.tracks_number():
+            return self.label(next_tool), now
+        return "the new bit", now
 
     def changed(self, tc):
         """A tool change finished: record what's in the spindle now."""
-        self.store.set("current_tool", int(tc.next_tool))
-        if self.mode() == "diameter":
-            self.store.set("current_diameter", float(tc.chosen_diameter or 0.0))
+        if self.tracks_number():
+            self.store.set("current_tool", int(tc.next_tool))
+        else:
+            self.store.set("current_tool", int(getattr(tc, "chosen_tool", 0) or 0))
 
     def lost(self):
         """A tool change failed half-way: we don't know what's in the spindle."""
         self.store.set("current_tool", 0)
-        self.store.set("current_diameter", 0.0)
 
     def done_text(self, tc, imperial):
-        if self.mode() == "table":
-            return "%s is in." % self.label(tc.next_tool)
-        if self.mode() == "diameter" and tc.chosen_diameter:
-            return "%s bit is in." % fmt_dia(tc.chosen_diameter, imperial)
+        if self.tracks_number():
+            return "%s is in." % self.label(tc.next_tool, imperial)
+        chosen = getattr(tc, "chosen_tool", 0)
+        if self.tracks_any() and chosen:
+            return "%s is in." % self.full_label(chosen, imperial)
         return "Tool changed."
 
     STEPS = ["Raise Z, spindle off", "Move to the change position", "Change the tool",
@@ -217,18 +240,20 @@ class Tooling:
     def prompt(self, tc, imperial, abort_label="Abort job", steps=True):
         """The tool-change card for routine `tc` (in a job or from the Tools screen)."""
         mode = self.mode()
-        title = ("Tool change: %s" % self.label(tc.next_tool)) if mode == "table" else "Tool change"
+        title = ("Tool change: %s" % self.label(tc.next_tool, imperial)) if mode == "number" \
+            else "Tool change"
         text = tc.status or "Working..."
         buttons = []
         if tc.waiting == "clear":
             buttons = [("tc_ok", "Machine is clear: move", "go")]
         elif tc.waiting == "change":
-            dias = self.diameters() if mode == "diameter" else []
-            if dias:
-                text = "Put in the new bit, then tap its diameter."
-                buttons = [("tc_dia:%r" % d, fmt_dia(d, imperial), "go") for d in dias]
-            elif mode == "table":
-                buttons = [("tc_ok", "Done: %s is in" % self.label(tc.next_tool), "go")]
+            if mode == "number":
+                buttons = [("tc_ok", "Done: %s is in" % self.label(tc.next_tool, imperial), "go")]
+            elif mode == "pick":
+                text = "Put in the new bit, then tap which one it is."
+                buttons = [("tc_tool:%d" % t["number"], self.full_label(t["number"], imperial), "go")
+                           for t in self.table()]
+                buttons.append(("tc_tool:0", "Not in the list", "go"))
             else:
                 buttons = [("tc_ok", "Done: new bit is in", "go")]
         buttons.append(("abort", abort_label, "abort"))
@@ -247,9 +272,9 @@ class Tooling:
         if button == "tc_ok":
             tc.confirm()
             return True
-        if button.startswith("tc_dia:"):
+        if button.startswith("tc_tool:"):
             if tc.waiting == "change":
-                tc.chosen_diameter = float(button.split(":", 1)[1])
+                tc.chosen_tool = int(button.split(":", 1)[1])
             tc.confirm()
             return True
         return False

@@ -57,8 +57,9 @@ TRASH_CHECK_MS = 3600 * 1000
 class Connection:
     """Owns the Machine: finds the port, polls it, drops it when the port goes away."""
 
-    def __init__(self, on_change, on_event, fake=False, setup=None):
+    def __init__(self, on_change, on_event, fake=False, setup=None, trace=None):
         self.on_change, self.on_event, self.fake = on_change, on_event, fake
+        self.trace = trace              # fn() -> bool: Setup > Debug > Log controller traffic
         self.setup = setup              # -> (frames, block reason, note): ui.settings.sync.plan
         self.machine, self.link = None, None
         self.error = None
@@ -81,6 +82,8 @@ class Connection:
                     self.error = "no controller on USB"
                     return
                 self.link = L.SerialLink(port)
+                if self.trace is not None:
+                    self.link = L.TraceLink(self.link, self.trace)
             self.machine = Machine(self.link, on_event=self.on_event)
             if self.setup is not None:
                 frames, block, note = self.setup()
@@ -125,7 +128,8 @@ class App:
         self.store = Store(store_dir, rtsx_conf=rtsx_conf)
         self.editor = Editor(self.store, None, units=self._units)
         self.conn = Connection(self._connection_changed, self._machine_event, fake=fake,
-                               setup=self._controller_setup)
+                               setup=self._controller_setup,
+                               trace=lambda: self.store.get("debug_trace"))
         self.exit_code = 0
         self._outputs_done_for = None
         os.makedirs(F.job_dir(), exist_ok=True)
@@ -138,6 +142,7 @@ class App:
         overlay = Gtk.Overlay()
         self.win.add(overlay)
         self.popups = W.Popups(overlay)
+        W.set_help_popups(self.popups)    # long-press help on every button (ui/help.py)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         overlay.add(root)
@@ -157,7 +162,7 @@ class App:
             pick_file=lambda title, fn: pick_file(self.popups, title, fn))
         self.machine_screen.on_motor_error = self._motor_errors_popup
         self.run_screen = RunScreen(self.run, self.panel, self.popups,
-                                    on_files=lambda: self.show("files"), tool_text=tool_text)
+                                    on_files=self._files_from_run, tool_text=tool_text)
         self.probe_screen = ProbeScreen(self.probe, self.panel, self.popups, tool_text=tool_text)
         self.files_screen = FilesScreen(self.store, self.popups, self.panel, self.trash,
                                         on_load=self._load_file, tool_text=tool_text,
@@ -168,7 +173,7 @@ class App:
         self.network = Network()
         self.network.web_port = None
         self.settings = SettingsScreen(self.editor, self.popups, network=self.network,
-                                       gamepad=self.gamepad)
+                                       gamepad=self.gamepad, on_restart=lambda: self.quit(0))
         self.screens = {"machine": self.machine_screen, "run": self.run_screen,
                         "probe": self.probe_screen, "files": self.files_screen,
                         "tools": self.tools_screen, "settings": self.settings}
@@ -202,7 +207,14 @@ class App:
         v.pack_start(row, False, False, 0)
         self.popups._show(v)
 
+    def _files_from_run(self):
+        """Run's "Change file": Files with a Cancel back to Run (the loaded file stays)."""
+        self.show("files")
+        self.files_screen.set_return(lambda: self.show("run"))
+
     def show(self, name):
+        if name != "files" and hasattr(self, "files_screen"):
+            self.files_screen.set_return(None)
         if self.stack.get_visible_child_name() in ("machine", "probe") and name != \
                 self.stack.get_visible_child_name():
             self.panel.stop()            # never leave a jog running behind another screen
@@ -362,6 +374,8 @@ class App:
 
     def start(self):
         self.win.show_all()
+        if self.win.get_window() is not None and not isinstance(self.win, Gtk.OffscreenWindow):
+            W.hide_cursor(self.win)
         self.show("machine")
         self.conn.start()
         GLib.timeout_add(REFRESH_MS, self._refresh)
@@ -408,6 +422,7 @@ class App:
             scr.refresh()
         elif name == "settings":
             self.settings._pad_refresh()
+            self.settings.tick()
         # a job card can be needed while another screen is shown
         if name != "run" and self.run.current_prompt() is not None and \
                 self.run.current_prompt().kind == "toolchange":

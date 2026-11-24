@@ -167,6 +167,19 @@ class Readiness(unittest.TestCase):
         rig.run(200)
         self.assertEqual([p[0] for p in rig.sent(0x13)], [2])
 
+    def test_vfd_starting_up_message_when_its_output_is_on(self):
+        """Owner, 2026-11-24: output on but "VFD isn't answering. Turn it on" looked broken;
+        a cold VFD takes ~40 s to 2 min to answer on RS-485 after its power output switches."""
+        rig = Rig(homed=True)
+        rig.fake.state = P.MachState.SPINDLE_ERROR
+        rig.run(2)
+        why = [c.fix for c in rig.panel.checks() if c.title == "Spindle answering"][0]
+        self.assertIn("Turn it on", why)
+        rig.machine.set_output(3, True)
+        rig.run(12)
+        why = [c.fix for c in rig.panel.checks() if c.title == "Spindle answering"][0]
+        self.assertIn("Waiting for the VFD", why)
+
     def test_spindle_error_does_not_block_manual_moves(self):
         rig = Rig(homed=True)
         rig.fake.state = P.MachState.SPINDLE_ERROR

@@ -70,6 +70,16 @@ class Parse(unittest.TestCase):
             with self.assertRaises(GcodeError, msg=bad):
                 parse(bad)
 
+    def test_brackets_inside_comments(self):
+        """Fusion: "(ROUGHING OUT RECESS (3))" ran on stock RTS-X (owner's bowl file, 2026-11-24)."""
+        b = parse("(ROUGHING OUT RECESS (3))")
+        self.assertTrue(b.empty)
+        self.assertEqual(b.comment, "ROUGHING OUT RECESS (3)")
+        b = parse("G0 X1 (a (b) c) Y2")
+        self.assertEqual((b.codes, b.words), (["G0"], {"X": 1.0, "Y": 2.0}))
+        with self.assertRaises(GcodeError):
+            parse("(open (inner)")
+
     def test_empty(self):
         self.assertTrue(parse("(just a comment)").empty)
         self.assertTrue(parse("%").empty)
@@ -439,6 +449,23 @@ class MachineTests(unittest.TestCase):
         self.assertEqual(fc.executed, native)               # every line once, in order, NACKs resent
         self.assertIn(0x06, fc.opcodes())
         self.assertEqual(ev[-1], ("done", {"job": "program"}))
+
+    def test_strip_codes(self):
+        from comm.gcode import strip_codes
+        sk = {"M3", "M4", "M8", "M9"}
+        self.assertEqual(strip_codes("M3 S12000 G1 X10", sk), "S12000G1X10")
+        self.assertEqual(strip_codes("M8", sk), "")
+        self.assertEqual(strip_codes("M30", sk), "M30")           # not M3
+        self.assertEqual(strip_codes("M03 S100 (spindle)", sk), "S100")
+        self.assertEqual(strip_codes("G0 X1", sk), "G0 X1")       # untouched lines stay as they are
+
+    def test_debug_skip_leaves_spindle_and_coolant_out(self):
+        """Setup > Debug: keep the spindle off / ignore M8 M9 (owner, 2026-11-24)."""
+        m, fc, clock, ev = make()
+        prog = ["G21", "M3 S12000", "M8", "G1 X5 F500", "M9", "M5", "M30"]
+        m.run(prog, skip={"M3", "M4", "M8", "M9"})
+        run_until(m, clock, lambda: not m.busy)
+        self.assertEqual(fc.executed, ["G21", "S12000", "G1X5F500", "M5", "M30"])
 
     def test_program_with_g10_waits_for_motion(self):
         m, fc, clock, _ = make()

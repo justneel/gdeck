@@ -54,3 +54,53 @@ class SerialLink:
 
     def close(self):
         os.close(self.fd)
+
+
+# Opcodes left out of the traffic log: the 10/s status polls and their replies.
+_QUIET = {0xB0, 0xB1, 0xB2, 0xBA, 0xBC, 0xBF, 0xD2, 0xD3, 0xD8}
+
+
+def _frames(data, host):
+    """Split bytes into frames: host 01 LEN_lo LEN_hi OP .. FF, controller 01 LEN OP .. FF."""
+    out, i = [], 0
+    while i < len(data):
+        if data[i] == 0x01 and i + 3 < len(data):
+            n = data[i + 1] | (data[i + 2] << 8) if host else data[i + 1]
+            if n >= 4 and i + n <= len(data) and data[i + n - 1] == 0xFF:
+                out.append(bytes(data[i:i + n]))
+                i += n
+                continue
+        out.append(bytes(data[i:i + 1]))
+        i += 1
+    return out
+
+
+class TraceLink:
+    """Wraps a link; while enabled() is true, prints every frame (except status polls) as
+    "trace TX/RX <hex>" to stdout, i.e. gdeck/launcher.log (Setup > Debug > Log controller traffic)."""
+
+    def __init__(self, link, enabled):
+        self.link, self.enabled = link, enabled
+        self._rx = b""
+
+    def _log(self, tag, data, host):
+        import time
+        for f in _frames(data, host):
+            op = f[3] if host and len(f) > 3 else f[2] if len(f) > 2 else None
+            if op in _QUIET:
+                continue
+            print("%s trace %s %s" % (time.strftime("%H:%M:%S"), tag, f.hex(" ")), flush=True)
+
+    def write(self, data):
+        if self.enabled():
+            self._log("TX", data, True)
+        self.link.write(data)
+
+    def read(self):
+        data = self.link.read()
+        if data and self.enabled():
+            self._log("RX", data, False)
+        return data
+
+    def close(self):
+        self.link.close()

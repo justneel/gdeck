@@ -194,12 +194,12 @@ class Machine:
         preflight; run() does the same check again."""
         return self.gcode.translate_program(lines, self.modal)
 
-    def run(self, lines, start_line=1):
+    def run(self, lines, start_line=1, skip=()):
         """Run a program (list of lines). Translates it all first; raises GcodeError listing every
         problem before anything is sent. start_line > 1 skips earlier lines' actions but keeps
-        their modal state (units, WCS, ...)."""
+        their modal state (units, WCS, ...). skip: M codes left out (debug: no spindle / coolant)."""
         self._require_idle()
-        prog = self.gcode.translate_program(lines, self.modal)
+        prog = self.gcode.translate_program(lines, self.modal, skip=skip)
         if not prog.ok:
             raise GcodeError("program has errors:\n" + "\n".join(map(str, prog.errors)))
         q = deque()

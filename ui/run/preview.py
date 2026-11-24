@@ -1,13 +1,24 @@
 """3D toolpath preview with multi-touch: one finger orbits, two fingers pinch-zoom and pan,
 double-tap fits. Buttons for Top / Front / Iso / Fit.
 
+Pinch: GTK on the Redline only gets the touchscreen as a mouse (no touch events, so GtkGestureZoom
+never fires; 2026-11-24), so two-finger pinch / pan comes from ui/touch.py, which reads the panel's
+multi-touch device directly. The GTK zoom gesture stays for systems where touch does arrive.
+
 RTS-X draws its preview with vispy (OpenGL) and a camera that only handles mouse events, picked
 by Rotate / Pan / Zoom mode buttons, so it can't do two-finger gestures. This one uses cairo
 (already part of GTK, nothing to install) with GTK's touch gestures. Big files: while a finger is
 down only every n-th segment is drawn (at most INTERACTIVE_SEGMENTS), and the full path is drawn
 once the gesture ends; the full drawing is cached until the view or progress changes.
 
-Colours: rapids dim dashed, cut moves blue, the part already run green, tool position orange.
+Colours (readability, 2026-11-24): cut moves shaded by depth, light cyan at the top to deep blue at
+the bottom (DEPTH_BANDS bands, grouped once per file), thick; rapids thin, faint and dashed; the part
+already run green; tool position orange; work zero as labelled X / Y / Z arrows.
+
+Machine envelope (owner, 2026-11-24): the machine's travel box, given in work coordinates (machine
+limits minus the active work offset), is drawn as a dim wireframe with its floor shaded, so the job
+shows where it really sits on the machine. "Fit" / double-tap frames the job (the default); "Machine"
+frames the whole envelope.
 """
 import bisect
 import math
@@ -20,6 +31,18 @@ from gi.repository import GLib, Gdk, Gtk  # noqa: E402
 import cairo  # noqa: E402
 
 INTERACTIVE_SEGMENTS = 12000
+DEPTH_BANDS = 6
+SHALLOW, DEEP = (0.62, 0.9, 1.0), (0.12, 0.32, 0.95)     # cut colours: top -> bottom
+
+
+def pinch_view(scale0, pan0, c0, d0, c, d, mid):
+    """Two fingers that started d0 px apart around c0 are now d apart around c: the new
+    (scale, pan), zooming about the fingers' midpoint (the point under them stays under them)
+    and panning with it. mid: the view's centre in px (screen = mid + pan + scale * model)."""
+    f = max(d, 1.0) / max(d0, 1.0)
+    scale = max(1e-3, scale0 * f)
+    pan = [c[i] - mid[i] - (c0[i] - mid[i] - pan0[i]) * f for i in (0, 1)]
+    return scale, pan
 VIEWS = {"top": (0.0, 0.0), "front": (0.0, 90.0), "iso": (-35.0, 55.0)}
 
 
@@ -37,6 +60,9 @@ class Preview(Gtk.DrawingArea):
         self._cache = None                # (key, ImageSurface)
         self._redraw_id = None
         self._auto_fit = True             # fit again when resized, until the user moves the view
+        self.envelope = None              # (lo, hi) machine travel in work coordinates, mm
+        self.fit_target = "job"           # what fit() frames: "job" | "machine" (envelope + job)
+        self._bands = None                # (tp id, [[segment index, ...] per depth band])
         self._size = None
         self.set_size_request(-1, 600)
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
@@ -58,6 +84,13 @@ class Preview(Gtk.DrawingArea):
         self.zoom.group(self.drag)        # the two-finger gesture takes over from the drag
         self.tap = Gtk.GestureMultiPress.new(self)
         self.tap.connect("pressed", self._tapped)
+        self._pinch = None                # (scale0, pan0, c0, d0) while two fingers are down
+        self._pinch_hold = False          # after a pinch: the remaining finger doesn't orbit
+        try:
+            from ..touch import Touchscreen
+            Touchscreen.get().add_listener(self._touches)
+        except Exception:                 # no touchscreen device (desktop): mouse wheel zooms
+            pass
 
     # ------------------------------------------------------------ data
 
@@ -76,6 +109,16 @@ class Preview(Gtk.DrawingArea):
         self._auto_fit = True
         self.fit()
 
+    def set_envelope(self, lo, hi):
+        """Machine travel box in work coordinates (None, None = unknown)."""
+        env = None if lo is None else (tuple(lo), tuple(hi))
+        if env != self.envelope:
+            self.envelope = env
+            if self._auto_fit:
+                self.fit()
+            else:
+                self._invalidate()
+
     def set_progress(self, line, tool=None):
         if line != self.done_line or tool != self.tool:
             self.done_line, self.tool = line, tool
@@ -83,7 +126,8 @@ class Preview(Gtk.DrawingArea):
 
     def set_view(self, name):
         self._auto_fit = True
-        if name == "fit":
+        if name in ("fit", "machine"):
+            self.fit_target = "job" if name == "fit" else "machine"
             self.fit()
             return
         self.yaw, self.pitch = VIEWS[name]
@@ -93,11 +137,17 @@ class Preview(Gtk.DrawingArea):
         tp = self.tp
         w, h = max(self.get_allocated_width(), 200), max(self.get_allocated_height(), 200)
         self.pan = [0.0, 0.0]
-        if tp is None or not len(tp):
+        boxes = []
+        if tp is not None and len(tp):
+            boxes.append((tp.lo, tp.hi) if tp.has_cuts else _bounds(tp))
+        if self.envelope is not None and (self.fit_target == "machine" or not boxes):
+            boxes.append(self.envelope)
+        if not boxes:
             self.center, self.scale = (0.0, 0.0, 0.0), 2.0
             self._invalidate()
             return
-        lo, hi = (tp.lo, tp.hi) if tp.has_cuts else (_bounds(tp))
+        lo = [min(b[0][i] for b in boxes) for i in range(3)]
+        hi = [max(b[1][i] for b in boxes) for i in range(3)]
         self.center = tuple((lo[i] + hi[i]) / 2 for i in range(3))
         corners = [(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
         self.scale = 1.0
@@ -138,7 +188,7 @@ class Preview(Gtk.DrawingArea):
         w, h = self.get_allocated_width(), self.get_allocated_height()
         cr.set_source_rgb(0.05, 0.06, 0.07)
         cr.paint()
-        if self.tp is None:
+        if self.tp is None and self.envelope is None:
             cr.set_source_rgb(0.45, 0.5, 0.55)
             cr.select_font_face("Sans", 0, 0)
             cr.set_font_size(30)
@@ -148,7 +198,7 @@ class Preview(Gtk.DrawingArea):
             cr.show_text(text)
             return
         key = (w, h, self.yaw, self.pitch, self.scale, tuple(self.pan), self.done_line,
-               self.interacting)
+               self.interacting, self.envelope, id(self.tp))
         if self._cache is None or self._cache[0] != key:
             surf = cairo.ImageSurface(cairo.FORMAT_RGB24, max(w, 1), max(h, 1))
             self._render(cairo.Context(surf), w, h)
@@ -162,51 +212,120 @@ class Preview(Gtk.DrawingArea):
         cr.paint()
         a, b, c, d, e, kx, ky = self._projector()
         tp = self.tp
-        # work origin axes (X red, Y green, Z blue), 20 mm or 60 px
-        L = max(20.0, 60.0 / max(self.scale, 1e-6))
-        for (vx, vy, vz), col in (((L, 0, 0), (0.85, 0.3, 0.3)), ((0, L, 0), (0.3, 0.8, 0.4)),
-                                  ((0, 0, L), (0.35, 0.55, 0.95))):
+        if self.envelope is not None:
+            self._draw_envelope(cr, a, b, c, d, e, kx, ky)
+        n = len(tp) if tp is not None else 0
+        if n:
+            self._draw_path(cr, a, b, c, d, e, kx, ky)
+        self._draw_origin(cr, a, b, c, d, e, kx, ky)
+
+    def _depth_bands(self):
+        """Cut segments grouped by depth (by their deeper end), cached per toolpath."""
+        tp = self.tp
+        if self._bands is not None and self._bands[0] == id(tp):
+            return self._bands[1]
+        bands = [[] for _ in range(DEPTH_BANDS)]
+        lo, hi = tp.lo[2], tp.hi[2]
+        span = (hi - lo) or 1.0
+        pts, kind = tp.pts, tp.kind
+        for i in range(len(tp)):
+            if not kind[i]:
+                continue
+            z = min(pts[6 * i + 2], pts[6 * i + 5])
+            k = int((hi - z) / span * DEPTH_BANDS)
+            bands[min(max(k, 0), DEPTH_BANDS - 1)].append(i)
+        self._bands = (id(tp), bands)
+        return bands
+
+    def _segments(self, cr, idx, a, b, c, d, e, kx, ky):
+        pts = self.tp.pts
+        last = None
+        drawn = 0
+        for i in idx:
+            j = 6 * i
+            x0, y0, z0, x1, y1, z1 = pts[j:j + 6]
+            p0 = (a * x0 + b * y0 + kx, c * x0 + d * y0 + e * z0 + ky)
+            if last is None or abs(last[0] - p0[0]) > 0.5 or abs(last[1] - p0[1]) > 0.5:
+                cr.move_to(*p0)
+            p1 = (a * x1 + b * y1 + kx, c * x1 + d * y1 + e * z1 + ky)
+            cr.line_to(*p1)
+            last = p1
+            drawn += 1
+            if drawn % 4000 == 0:
+                cr.stroke()
+                last = None
+        cr.stroke()
+
+    def _draw_path(self, cr, a, b, c, d, e, kx, ky):
+        tp = self.tp
+        n = len(tp)
+        step = max(1, n // INTERACTIVE_SEGMENTS) if self.interacting else 1
+        split = bisect.bisect_right(tp.line, self.done_line) if self.done_line else 0
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        # rapids: thin, faint, dashed
+        cr.set_source_rgba(0.55, 0.58, 0.62, 0.45)
+        cr.set_line_width(1.0)
+        cr.set_dash([5, 7])
+        self._segments(cr, [i for i in range(0, n, step) if not tp.kind[i]], a, b, c, d, e, kx, ky)
+        cr.set_dash([])
+        # cuts not run yet, shallow first so the deep ones are on top
+        wide = 1.8 if n > 20000 else 2.8
+        cr.set_line_width(wide)
+        for k, idx in enumerate(self._depth_bands()):
+            t = k / max(DEPTH_BANDS - 1, 1)
+            cr.set_source_rgb(*(SHALLOW[m] + (DEEP[m] - SHALLOW[m]) * t for m in range(3)))
+            self._segments(cr, [i for i in idx[::step] if i >= split], a, b, c, d, e, kx, ky)
+        # cuts already run
+        if split:
+            cr.set_source_rgb(0.35, 0.85, 0.45)
+            self._segments(cr, [i for i in range(0, min(split, n), step) if tp.kind[i]],
+                           a, b, c, d, e, kx, ky)
+
+    def _draw_origin(self, cr, a, b, c, d, e, kx, ky):
+        """Work zero: X / Y / Z arrows, 90 px long whatever the zoom, labelled."""
+        L = 90.0 / max(self.scale, 1e-6)
+        cr.select_font_face("Sans", 0, 1)
+        cr.set_font_size(22)
+        for (vx, vy, vz), col, name in (((L, 0, 0), (0.95, 0.35, 0.35), "X"),
+                                        ((0, L, 0), (0.35, 0.9, 0.45), "Y"),
+                                        ((0, 0, L), (0.45, 0.65, 1.0), "Z")):
+            ex, ey = a * vx + b * vy + kx, c * vx + d * vy + e * vz + ky
             cr.set_source_rgb(*col)
             cr.set_line_width(3)
             cr.move_to(kx, ky)
-            cr.line_to(a * vx + b * vy + kx, c * vx + d * vy + e * vz + ky)
+            cr.line_to(ex, ey)
             cr.stroke()
-        n = len(tp)
-        if not n:
-            return
-        step = max(1, n // INTERACTIVE_SEGMENTS) if self.interacting else 1
-        pts, kind = tp.pts, tp.kind
-        split = bisect.bisect_right(tp.line, self.done_line) if self.done_line else 0
-        cr.set_line_width(1.4 if n > 20000 else 2.0)
-        cr.set_line_cap(cairo.LINE_CAP_ROUND)
-        # pass 1: rapids (dashed, dim); pass 2: cuts not yet run; pass 3: cuts already run
-        for which, rgb, dash in ((0, (0.4, 0.42, 0.45), [6, 6]), (1, (0.35, 0.6, 0.95), []),
-                                 (2, (0.35, 0.85, 0.45), [])):
-            cr.set_source_rgb(*rgb)
-            cr.set_dash(dash)
-            last = None
-            drawn = 0
-            for i in range(0, n, step):
-                k = kind[i]
-                if which == 0:
-                    if k:
-                        continue
-                elif not k or (which == 1) == (i < split):
-                    continue
-                j = 6 * i
-                x0, y0, z0, x1, y1, z1 = pts[j:j + 6]
-                p0 = (a * x0 + b * y0 + kx, c * x0 + d * y0 + e * z0 + ky)
-                if last is None or abs(last[0] - p0[0]) > 0.5 or abs(last[1] - p0[1]) > 0.5:
-                    cr.move_to(*p0)
-                p1 = (a * x1 + b * y1 + kx, c * x1 + d * y1 + e * z1 + ky)
-                cr.line_to(*p1)
-                last = p1
-                drawn += 1
-                if drawn % 4000 == 0:
-                    cr.stroke()
-                    last = None
-            cr.stroke()
+            cr.move_to(ex + 4, ey - 4)
+            cr.show_text(name)
+        cr.arc(kx, ky, 6, 0, 2 * math.pi)
+        cr.set_source_rgb(1, 1, 1)
+        cr.fill()
+
+    def _draw_envelope(self, cr, a, b, c, d, e, kx, ky):
+        """Machine travel: shaded floor (lowest Z) and a dim wireframe box."""
+        (x0, y0, z0), (x1, y1, z1) = self.envelope
+
+        def P(x, y, z):
+            return a * x + b * y + kx, c * x + d * y + e * z + ky
+        floor = [P(x0, y0, z0), P(x1, y0, z0), P(x1, y1, z0), P(x0, y1, z0)]
+        cr.set_source_rgba(0.35, 0.4, 0.45, 0.18)
+        cr.move_to(*floor[0])
+        for p in floor[1:]:
+            cr.line_to(*p)
+        cr.close_path()
+        cr.fill()
+        cr.set_source_rgb(0.32, 0.36, 0.4)
+        cr.set_line_width(1.5)
         cr.set_dash([])
+        corners = {(i, j, k): P((x0, x1)[i], (y0, y1)[j], (z0, z1)[k])
+                   for i in (0, 1) for j in (0, 1) for k in (0, 1)}
+        for (i, j, k), p in corners.items():
+            for q in ((1 - i, j, k), (i, 1 - j, k), (i, j, 1 - k)):
+                if q > (i, j, k):
+                    cr.move_to(*p)
+                    cr.line_to(*corners[q])
+        cr.stroke()
 
     def _draw_tool(self, cr):
         if self.tool is None:
@@ -223,13 +342,42 @@ class Preview(Gtk.DrawingArea):
 
     # ------------------------------------------------------------ gestures
 
+    def _touches(self, touches):
+        """ui/touch.py: all fingers on the screen, screen px. Two on the preview = pinch / pan."""
+        if not self.get_mapped() or self.tp is None:
+            return
+        win = self.get_window()
+        if win is None:
+            return
+        _ok, ox, oy = win.get_origin()
+        w, h = self.get_allocated_width(), self.get_allocated_height()
+        pts = [(x - ox, y - oy) for x, y in touches.values() if 0 <= x - ox < w and 0 <= y - oy < h]
+        if len(pts) >= 2:
+            (x0, y0), (x1, y1) = pts[:2]
+            c, d = ((x0 + x1) / 2, (y0 + y1) / 2), math.hypot(x1 - x0, y1 - y0)
+            if self._pinch is None:
+                if getattr(self, "_start", None) is not None:
+                    self.yaw, self.pitch = self._start    # undo the orbit the first finger began
+                self._pinch = (self.scale, list(self.pan), c, d)
+                self._pinch_hold = True
+                self._auto_fit = False
+                self.interacting = True
+            else:
+                s0, p0, c0, d0 = self._pinch
+                self.scale, self.pan = pinch_view(s0, p0, c0, d0, c, d, (w / 2, h / 2))
+            self.queue_draw()
+        elif self._pinch is not None:
+            self._pinch = None
+            self._gesture_end()
+
     def _drag_begin(self, _g, _x, _y):
         self._auto_fit = False
         self._start = (self.yaw, self.pitch)
         self.interacting = True
+        self._pinch_hold = self._pinch is not None
 
     def _drag_update(self, g, dx, dy):
-        if self.zoom.is_recognized():
+        if self.zoom.is_recognized() or self._pinch is not None or self._pinch_hold:
             return
         y0, p0 = self._start
         self.yaw = y0 + dx * 0.3

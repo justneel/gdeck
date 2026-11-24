@@ -147,6 +147,18 @@ def main():
             snap(win, "10_nav_" + name)
     app.nav.tabs["machine"][0].clicked()
 
+    # long press: help card on top, and the button's own tap doesn't happen
+    hits = []
+    b = button_labelled(scr, "Home all")
+    b.connect("clicked", lambda _b: hits.append(1))
+    b._long_press.emit("pressed", 10.0, 10.0)
+    settle(app, 2)
+    snap(win, "90_long_press_help")
+    checks.append(("long press shows help", app.popups.help_current is not None))
+    checks.append(("long press doesn't tap", not hits))
+    app.popups.help_current.get_child().get_children()[-1].get_children()[0].clicked()
+    settle(app, 1)
+    checks.append(("help OK closes", app.popups.help_current is None))
     checks.append(("fits 1080x1920", not TOO_TALL))
     for t in TOO_TALL:
         print("too tall:", t)

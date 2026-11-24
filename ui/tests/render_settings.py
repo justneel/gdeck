@@ -154,6 +154,42 @@ def main():
     pump()
     checks.append(("label renamed", app.store.get("output_labels")[2] == "OUTVac"))
 
+    # --- switches that write the store directly must not pop up "True" (owner, 2026-11-24)
+    for name, title in (("I/O", "OUT0 on at start-up"), ("Preferences", '"Program complete" popup')):
+        scr.show_page(name)
+        app.settings.refresh()
+        pump()
+        row = find(page(), lambda w: hasattr(w, "switch") and w.title.get_text() == title)[0]
+        row.switch.set_active(not row.switch.get_active())
+        pump()
+        checks.append(("no popup: " + name, app.popups.current is None))
+    checks.append(("start-up output stored", app.store.get("output_startup")[0] is True))
+
+    # --- one-finger drag scrolling (touchscreen arrives as a mouse; owner, 2026-11-24)
+    scr.show_page("Jogging")
+    pump()
+    sw = page()
+    adj = sw.get_vadjustment()
+    adj.set_value(0)
+    g = sw._drag_scroll
+    g.emit("drag-begin", 500.0, 900.0)
+    g.emit("drag-update", 0.0, -5.0)                 # a wobbly tap: no scroll
+    checks.append(("tap doesn't scroll", adj.get_value() == 0))
+    g.emit("drag-update", 0.0, -400.0)               # finger up 400 px: page down 400
+    checks.append(("drag scrolls", abs(adj.get_value() - min(400, adj.get_upper() - adj.get_page_size())) < 1))
+    g.emit("drag-end", 0.0, -400.0)
+    g.emit("drag-begin", 500.0, 900.0)
+    g.emit("drag-update", 0.0, 3000.0)               # past the top: clamped
+    checks.append(("drag clamps", adj.get_value() == adj.get_lower()))
+    g.emit("drag-end", 0.0, 3000.0)
+
+    # --- Debug: live readout fills in
+    scr.show_page("Debug")
+    scr.tick()
+    pump()
+    checks.append(("debug readout", "State: IDLE" in scr.debug_state.get_text()))
+    snap(win, "98_debug")
+
     # --- Backup: preset confirm popup, then load
     scr.show_page("Backup")
     pump()
@@ -186,14 +222,15 @@ def main():
     checks.append(("share off", not app.store.get("file_share")))
 
     # --- offline: controller-held controls disabled, banner says so
+    # (checked before the snapshot: the app reconnects to the fake controller by itself soon after)
     app.conn.drop("test")
     scr.show_page("Spindle")
     app.settings.refresh()
-    snap(win, "95_spindle_offline")
     choices = find(page(), lambda w: isinstance(w, Gtk.Button) and "choice" in
                    w.get_style_context().list_classes())
     checks.append(("offline disables", bool(choices) and not choices[0].get_sensitive()))
     checks.append(("offline banner", scr.banner.get_visible()))
+    snap(win, "95_spindle_offline")
 
     ok = all(v for _, v in checks)
     for name, v in checks:

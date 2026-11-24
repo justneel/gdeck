@@ -34,6 +34,24 @@ def _fmt(v):
     return s or "0"
 
 
+def strip_codes(text, codes):
+    """Remove the M codes in `codes` (e.g. {"M3", "M4"}) from one line, keeping everything else
+    ("M3 S12000 G1 X10" -> "S12000 G1X10"). Returns the cleaned line, "" if nothing is left, or
+    the line unchanged if it has none of them (or doesn't parse: translate reports that)."""
+    import re
+    try:
+        b = parse(text)
+    except GcodeError:
+        return text
+    hit = [c for c in b.codes if c in codes]
+    if not hit:
+        return text
+    out = b.clean
+    for c in hit:
+        out = re.sub(r"%s0*%s(?![\d.])" % (c[0], c[1:]), "", out)
+    return out
+
+
 def tools_used(lines):
     """T numbers that come with an M6, in order (for the Run screen and file info)."""
     out = []
@@ -97,14 +115,19 @@ class GcodeLayer:
             return [actions.Line("T%d" % int(block.words["T"])), actions.Line("M6")]
         return [actions.Line(block.clean)]
 
-    def translate_program(self, lines, state):
+    def translate_program(self, lines, state, skip=()):
         """Whole program up front (LinuxCNC-style preflight): collects every error, so a job never
-        starts with a line that can't run. `state` is not modified; the result has end_state."""
+        starts with a line that can't run. `state` is not modified; the result has end_state.
+        skip: M codes left out of every line (Setup > Debug: no spindle, no coolant / M8 M9)."""
         st = state.copy()
         prog = Program()
+        skip = set(skip)
         for n, text in enumerate(lines, 1):
+            text = text.rstrip("\r\n")
+            if skip:
+                text = strip_codes(text, skip)
             try:
-                acts = self.translate(text.rstrip("\r\n"), st, n)
+                acts = self.translate(text, st, n)
             except GcodeError as e:
                 prog.errors.append(e)
                 continue

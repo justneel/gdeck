@@ -11,7 +11,7 @@ The controller then carries on with the program when the routine leaves system m
 `waiting` is the prompt the UI must show while the routine waits for the user (confirm()): "the
 machine will move rapidly, confirm it's clear", then "change the tool". `next_label` / `current_label` are what
 the prompts call the tools (the UI passes tool names, or "the new bit" when it doesn't track
-tool numbers); `chosen_diameter` is where the UI records the diameter the user picked.
+tool numbers); `chosen_tool` is where the UI records which listed tool the user put in.
 
 Notes:
   - Without a tool setter (toolset_enable off) the measurement is
@@ -37,7 +37,7 @@ class ManualToolChange(Routine):
         # What the prompts call the tools (the UI's names: "T3", "1/4 downcut", "the new bit").
         self.next_label = next_label or "tool T%d" % self.next_tool
         self.current_label = current_label or "tool T%d" % self.current_tool
-        self.chosen_diameter = None            # set by the UI when the user picks a diameter (mm)
+        self.chosen_tool = 0                   # set by the UI: which listed tool was put in (0 = other)
         self.return_to = list(return_to) if return_to is not None else None   # machine pos, mm
         if self.return_to is not None:
             self.return_to[2] -= float(old_tool_offset or 0.0)

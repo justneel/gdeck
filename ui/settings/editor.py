@@ -190,51 +190,15 @@ class Editor:
 
     # Manual tool changes (ours, Pi-side; rules in ui/tooling.py)
 
-    def set_tool_select(self, mode):
-        if mode not in ("table", "diameter", "none"):
-            raise ValueError(mode)
-        if mode == "diameter" and not self.store.get("tool_track_diameter"):
-            return "Turn on \"Track tool diameter\" first."
-        self.store.set("tool_select", mode)
+    TRACK_KEYS = {"number": "tool_track_number", "name": "tool_track_name",
+                  "diameter": "tool_track_diameter"}
 
-    def set_track_diameter(self, on):
-        self.store.set("tool_track_diameter", bool(on))
-        if not on and self.store.get("tool_select") == "diameter":
-            self.store.set("tool_select", "none")
-            return "Tool changes no longer ask for a diameter: set to \"Nothing\"."
+    def set_track(self, what, on):
+        """Track tool number / name / diameter (any combination; ui/tooling.py)."""
+        self.store.set(self.TRACK_KEYS[what], bool(on))
 
     def set_probe_with_diameter(self, on):
         self.store.set("tool_probe_diameter", bool(on))
-
-    def _diameter_mm(self, value):
-        mm = self.to_mm(float(value))
-        if mm <= 0 or mm > 100:
-            raise ValueError("Diameter must be more than 0 and at most 100 mm.")
-        return round(mm, 4)
-
-    def add_tool_diameter(self, value):
-        try:
-            mm = self._diameter_mm(value)
-        except ValueError as e:
-            return str(e)
-        dias = self.store.get("tool_diameters")
-        if any(abs(d - mm) < 1e-3 for d in dias):
-            return "That diameter is already in the list."
-        self.store.set("tool_diameters", sorted(dias + [mm]))
-
-    def set_tool_diameter(self, index, value):
-        try:
-            mm = self._diameter_mm(value)
-        except ValueError as e:
-            return str(e)
-        dias = sorted(self.store.get("tool_diameters"))
-        dias[index] = mm
-        self.store.set("tool_diameters", sorted(dias))
-
-    def delete_tool_diameter(self, index):
-        dias = sorted(self.store.get("tool_diameters"))
-        del dias[index]
-        self.store.set("tool_diameters", dias)
 
     def set_atc_value(self, atc, key, value):
         """Easy ATC (RapidChange) parameter: heights in length units, feed per min, RPM/input as is."""

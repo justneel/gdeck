@@ -33,10 +33,12 @@ class RunScreen(Gtk.Overlay):
         root.pack_start(self.topbar, False, False, 0)
         body = W.margins(W.vbox(12))
         root.pack_start(body, True, True, 0)
-        body.pack_start(self._file_card(), False, False, 0)
+        self.file_section = self._file_card()
+        body.pack_start(self.file_section, False, False, 0)
         body.pack_start(self._preview(), True, True, 0)
         body.pack_start(self._progress(), False, False, 0)
-        body.pack_start(self._live(), False, False, 0)
+        self.live_section = self._live()
+        body.pack_start(self.live_section, False, False, 0)
         body.pack_start(self._controls(), False, False, 0)
         self.cover = PromptCover(self._press)
         self.add_overlay(self.cover)
@@ -64,8 +66,8 @@ class RunScreen(Gtk.Overlay):
         self.delete_box.set_active(self.run.delete_after_run)
         self.delete_box.connect("toggled", lambda b: self.run.set_delete_after_run(b.get_active()))
         row.pack_start(self.delete_box, False, False, 0)
+        # "Start from line…" removed for now (owner, 2026-11-24); _start_from stays for later.
         self.from_line_btn = W.button("Start from line…", self._start_from, "seg")
-        row.pack_end(self.from_line_btn, False, False, 0)
         v.pack_start(row, False, False, 0)
         return W.section(v)
 
@@ -78,8 +80,12 @@ class RunScreen(Gtk.Overlay):
         bar.set_valign(Gtk.Align.START)
         bar.set_margin_top(10)
         bar.set_margin_end(10)
-        for name, text in (("top", "Top"), ("front", "Front"), ("iso", "3D"), ("fit", "Fit")):
+        for name, text in (("top", "Top"), ("front", "Front"), ("iso", "3D"), ("machine", "Machine"),
+                           ("fit", "Fit")):
             bar.pack_start(W.button(text, lambda n=name: self.view.set_view(n), "seg"), False, False, 0)
+        # Expand: the preview takes the file card's and Feed / Spindle's room (readability).
+        self.expand_btn = W.button("Expand", self._toggle_expand, "seg")
+        bar.pack_start(self.expand_btn, False, False, 0)
         ov.add_overlay(bar)
         hint = W.label("Drag to turn · pinch to zoom · two fingers to move · double-tap to fit",
                        "hint", xalign=0.5)
@@ -130,6 +136,15 @@ class RunScreen(Gtk.Overlay):
         return v
 
     # ------------------------------------------------------------ actions
+
+    def _toggle_expand(self):
+        big = self.file_section.get_visible()
+        self.file_section.set_visible(not big)
+        self.live_section.set_visible(not big)
+        self.expand_btn.set_label("Shrink" if big else "Expand")
+        W.set_class(self.expand_btn, "selected", big)
+        self.view._auto_fit = True
+        self.view.fit()
 
     def _files(self):
         if self.on_files:
@@ -183,6 +198,19 @@ class RunScreen(Gtk.Overlay):
 
     # ------------------------------------------------------------ refresh
 
+    def _envelope(self):
+        """Machine travel in work coordinates (mm): limits from Setup minus the active work offset,
+        so the preview shows where the job sits on the machine. (None, None) if not known."""
+        m = self.panel.machine
+        off = getattr(m, "work_offset", None) if m is not None else None
+        if off is None:
+            return None, None
+        st = self.run.store
+        lo_t, hi_t = st.get("axis_min_travel"), st.get("axis_max_travel")
+        lo = [min(lo_t[i], hi_t[i]) - off[i] for i in range(3)]
+        hi = [max(lo_t[i], hi_t[i]) - off[i] for i in range(3)]
+        return lo, hi
+
     def refresh(self):
         v = self.panel.view()
         self.topbar.refresh(v, self.tool_text())
@@ -221,8 +249,11 @@ class RunScreen(Gtk.Overlay):
         m = run.machine
         tool_pos = None
         if m is not None and m.work_offset is not None and f is not None:
-            tool_pos = tuple(m.status["mpos"][i] - m.work_offset[i] for i in range(3))
+            tlo = getattr(m, "tool_offset", None) or 0.0   # work Z also subtracts the tool offset
+            tool_pos = tuple(m.status["mpos"][i] - m.work_offset[i] - (tlo if i == 2 else 0.0)
+                             for i in range(3))
         self.view.set_progress(line if (run.running() or run.last_result) else 0, tool_pos)
+        self.view.set_envelope(*self._envelope())
         imperial = v.units == "in"
         if m is not None:
             k, u = (MM_PER_IN, "in/min") if imperial else (1.0, "mm/min")

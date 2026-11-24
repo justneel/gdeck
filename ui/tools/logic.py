@@ -50,10 +50,6 @@ class ToolsPanel:
         """Tell the UI which tool is in the spindle (no motion)."""
         return self.tooling.set_current_tool(n)
 
-    def set_current_diameter(self, mm):
-        """Diameter mode: tell the UI which diameter is in the spindle (no motion)."""
-        return self.tooling.set_current_diameter(mm)
-
     def table(self):
         return self.tooling.table()
 
@@ -63,8 +59,8 @@ class ToolsPanel:
     def current_diameter(self):
         return self.tooling.current_diameter() or 0.0
 
-    def save_tool(self, number, diameter=0.0, name=""):
-        return self.tooling.save_tool(number, diameter, name)
+    def save_tool(self, number, diameter=0.0, name="", unit=None):
+        return self.tooling.save_tool(number, diameter, name, unit)
 
     def delete_tool(self, number):
         self.tooling.delete_tool(number)
@@ -114,10 +110,10 @@ class ToolsPanel:
 
     def change_tool(self, n=None):
         """Manual tool change outside a program (moves to the change position, waits, measures).
-        Table mode: n = the tool to put in. Other modes: n is ignored (diameter mode asks for the
-        diameter at the change step, even if it's the same as before)."""
+        Tracking numbers: n = the tool to put in. Otherwise n is ignored (when names / diameters
+        are tracked, the change step asks which tool was put in)."""
         tl = self.tooling
-        if tl.mode() == "table":
+        if tl.tracks_number():
             if n is None or n < 1 or n > 255:
                 return "Tool number must be 1 to 255."
             if n == self.current_tool():
@@ -152,7 +148,7 @@ class ToolsPanel:
             self.routine.confirm()
 
     def press(self, button):
-        """A tool-change card button: 'tc_ok', 'tc_dia:<mm>' or 'abort'."""
+        """A tool-change card button: 'tc_ok', 'tc_tool:<id>' or 'abort'."""
         if button == "abort":
             self.stop()
         elif self.running() and isinstance(self.routine, ManualToolChange):

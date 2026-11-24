@@ -9,20 +9,26 @@ All behaviour is in ui.settings.editor.Editor; this file only lays out widgets, 
 keyboard or pickers, and shows the editor's messages. Not here yet (see docs/custom-ui.md): the tool
 setter / RapidChange setup wizards (they move the machine).
 """
+import os
+import shutil
+import time
+
 from gi.repository import Gtk
 
 from comm.settings import SpindleMode, ToolChangeMode
 
 from .. import widgets as W
 from .. import features
-from ..tooling import MODES as TOOL_MODES, fmt_dia
+from ..tooling import fmt_dia  # noqa: F401
 from . import presets as PR
 from .editor import MICROSTEPS
 
 AXES = "XYZA"
 RAIL_WIDTH = 230
 CATEGORIES = ("Machine", "Spindle", "Tools", "Probe", "Jogging", "I/O", "Network", "Preferences",
-              "Backup")
+              "Backup", "Debug")
+GDECK_DIR = os.path.expanduser("~/rtcnc/gdeck")
+USB_DIR = "/media/usb"
 
 
 def num(text):
@@ -46,9 +52,9 @@ def pretty(text):
 
 
 class SettingsScreen(Gtk.Box):
-    def __init__(self, editor, popups, network=None, gamepad=None):
+    def __init__(self, editor, popups, network=None, gamepad=None, on_restart=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
-        self.network, self.gamepad = network, gamepad
+        self.network, self.gamepad, self.on_restart = network, gamepad, on_restart
         W.style(self, "screen")
         self.ed, self.pop, self.store = editor, popups, editor.store
         self._refreshers = []          # fn() that re-read the store into one widget
@@ -71,7 +77,7 @@ class SettingsScreen(Gtk.Box):
         builders = {"Machine": self._machine, "Spindle": self._spindle, "Tools": self._tool,
                     "Probe": self._probe, "Jogging": self._jogging, "I/O": self._io,
                     "Network": self._network, "Preferences": self._preferences,
-                    "Backup": self._backup}
+                    "Backup": self._backup, "Debug": self._debug}
         for name in CATEGORIES:
             self.stack.add_named(builders[name](), name)
             b = W.button(name, lambda n=name: self.show_page(n), "railitem")
@@ -113,7 +119,9 @@ class SettingsScreen(Gtk.Box):
         self.banner.set_visible(not connected)
 
     def _report(self, msg, title="Setup"):
-        if msg:
+        """msg: an error/notice string from the editor, or None. Anything else (a store setter's
+        True/False) is not a message: showing it popped up "True" (owner, 2026-11-24)."""
+        if isinstance(msg, str) and msg:
             self.pop.message(title, msg)
         self.refresh()
 
@@ -225,7 +233,7 @@ class SettingsScreen(Gtk.Box):
         v.set_margin_bottom(32)
         for c in children:
             v.pack_start(c, False, False, 0)
-        sw = Gtk.ScrolledWindow()
+        sw = W.drag_scroll(Gtk.ScrolledWindow())
         sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         sw.add(v)
         return sw
@@ -460,59 +468,40 @@ class SettingsScreen(Gtk.Box):
         return self.page(*children)
 
     def _tool_tracking(self):
-        """Ours: what a manual tool change asks for, and tool diameters (ui/tooling.py)."""
+        """Ours: which tool facts gDeck keeps (ui/tooling.py). Any combination; all off = none."""
         ed, st = self.ed, self.store
-        track = self.check("Track tool diameters", lambda: st.get("tool_track_diameter"),
-                           ed.set_track_diameter)
-        probe = self.check("Use the tool's diameter for probing", lambda: st.get("tool_probe_diameter"),
+        number = self.check("Track tool number", lambda: st.get("tool_track_number"),
+                            lambda on: ed.set_track("number", on),
+                            hint="The program's T number says which tool goes in; a tool change "
+                                 "for the tool already in is skipped.")
+        name = self.check("Track tool name", lambda: st.get("tool_track_name"),
+                          lambda on: ed.set_track("name", on),
+                          hint="Each tool has a name (1/4 downcut), shown instead of T3.")
+        dia = self.check("Track tool diameter", lambda: st.get("tool_track_diameter"),
+                         lambda on: ed.set_track("diameter", on),
+                         hint="Each tool has a diameter.")
+        probe = self.check("Use the diameter for probing", lambda: st.get("tool_probe_diameter"),
                            ed.set_probe_with_diameter,
                            hint="X/Y probing uses the loaded tool's diameter; if it has none, the "
                                 "Probe screen asks.")
+        probe.set_margin_start(40)
         self._refreshers.append(lambda: probe.set_sensitive(bool(st.get("tool_track_diameter"))))
-        ask = self.choice(list((text, key) for key, text in TOOL_MODES),
-                          lambda: st.get("tool_select"), ed.set_tool_select)
-        dia_btn = ask.buttons[1][0]
-        self._refreshers.append(lambda: dia_btn.set_sensitive(bool(st.get("tool_track_diameter"))))
+        summary = self.hint("")
 
-        add = W.button("+ Add", lambda: self.pop.diameter(
-            "Add diameter", "A bit size to offer at tool changes.",
-            lambda mm: self._report(ed.add_tool_diameter(ed.from_mm(mm)), "Diameters"),
-            imperial=ed.imperial(), allow_none=False), "seg")
-        dias = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        box = self.section("Diameters to choose from", dias, head=add)
-        shown = [None]
-
-        def refresh_dias():
-            if st.get("tool_select") == "diameter" and st.get("tool_track_diameter"):
-                box.show_all()
+        def upd():
+            n, nm, d = (bool(st.get(k)) for k in ("tool_track_number", "tool_track_name",
+                                                   "tool_track_diameter"))
+            if n:
+                text = "At a tool change: the program's tool, then Done."
+            elif nm or d:
+                text = ("At a tool change: every M6 stops and asks which tool from your list you "
+                        "put in (the program's T number isn't used).")
             else:
-                box.hide()
-            key = (tuple(sorted(st.get("tool_diameters"))), ed.imperial())
-            if key == shown[0]:
-                return
-            shown[0] = key
-            for c in dias.get_children():
-                dias.remove(c)
-            if not key[0]:
-                dias.pack_start(self.hint("None yet: tool changes just ask you to tap Done."),
-                                False, False, 0)
-            for i, mm in enumerate(key[0]):
-                b = W.button(fmt_dia(mm, ed.imperial()), None, "setval")
-                b.connect("clicked", lambda _b, i=i, mm=mm: self.pop.diameter(
-                    "Diameter", "Change this bit size.",
-                    lambda new, i=i: self._report(ed.set_tool_diameter(i, ed.from_mm(new)),
-                                                  "Diameters"),
-                    initial_mm=mm, imperial=ed.imperial(), allow_none=False))
-                ctl = Gtk.Box(spacing=12)
-                ctl.pack_start(b, False, False, 0)
-                ctl.pack_start(W.button("Delete", lambda i=i: self._report(
-                    ed.delete_tool_diameter(i)), "seg"), False, False, 0)
-                dias.pack_start(self.row("Bit %d" % (i + 1), ctl), False, False, 0)
-            dias.show_all()
-        box.set_no_show_all(True)          # shown only in "diameter" mode (refresh_dias)
-        self._refreshers.append(refresh_dias)
-        return self.section("Manual tool changes", track, probe,
-                            self.row("At a tool change, ask for"), ask, box)
+                text = "Nothing is tracked: tool changes just move, wait for Done, and measure."
+            summary.set_text(text + " Your tools are listed on the Tools screen."
+                             if (n or nm or d) else text)
+        self._refreshers.append(upd)
+        return self.section("Tool tracking", number, name, dia, probe, summary)
 
     def _atc(self):
         ed, st = self.ed, self.store
@@ -754,7 +743,7 @@ class SettingsScreen(Gtk.Box):
         startup = []
         for n in range(4):
             r = self.check("", lambda n=n: st.get("output_startup")[n],
-                           lambda on, n=n: st.set_item("output_startup", n, bool(on)))
+                           lambda on, n=n: st.set_item("output_startup", n, bool(on)) and None)
             self._refreshers.append(lambda r=r, n=n: r.title.set_text(
                 "%s on at start-up" % st.get("output_labels")[n]))
             startup.append(r)
@@ -882,7 +871,7 @@ class SettingsScreen(Gtk.Box):
                        ("wcs_zero_prompt", "Before setting work zero", "Zero, Zero XY, Zero all"),
                        ("delete_prompt", "Before deleting files", None))]
         confirm.append(self.check('"Program complete" popup', lambda: st.get("program_end_popup"),
-                                  lambda on: st.set("program_end_popup", bool(on)),
+                                  lambda on: st.set("program_end_popup", bool(on)) and None,
                                   hint="When a job ends"))
         units = self.row("Units at power up", self.choice(
             [("mm", False), ("in", True)], lambda: bool(st.get("imperial_units")),
@@ -930,3 +919,102 @@ class SettingsScreen(Gtk.Box):
                          "Replace the motor settings (resolution, speeds, travel, homing) with the "
                          "%s preset? This is sent to the controller now." % preset.label, go,
                          yes="Load")
+
+    # ================================================================ Debug
+
+    def _debug(self):
+        """Testing aids (owner, 2026-11-24). The switches turn off again when gDeck restarts."""
+        st = self.store
+        nospin = self.check("Keep the spindle off during runs", lambda: st.get("debug_no_spindle"),
+                            lambda on: st.set("debug_no_spindle", bool(on)) and None,
+                            hint="M3 / M4 are left out of the program, so a job runs with the "
+                                 "spindle stopped. Air cut only: cutting material with a still "
+                                 "bit breaks it.")
+        nocool = self.check("Ignore M8 / M9", lambda: st.get("debug_no_coolant"),
+                            lambda on: st.set("debug_no_coolant", bool(on)) and None,
+                            hint="Coolant / dust output commands are left out of the program.")
+        trace = self.check("Log controller traffic", lambda: st.get("debug_trace"),
+                           lambda on: st.set("debug_trace", bool(on)) and None,
+                           hint="Every command and reply (except the status polls) goes to "
+                                "gdeck/launcher.log. Takes effect on the next connect.")
+        self.debug_state = W.label("", "small", wrap=True)
+        self.debug_state.set_selectable(False)
+        self.debug_state.set_margin_top(8)
+        self.debug_state.set_margin_bottom(8)
+        self.debug_info = W.label("", "hint", wrap=True)
+        export = W.button("Copy to USB stick", self._export_logs, "seg")
+        restart = W.button("Restart gDeck", lambda: self.pop.confirm(
+            "Restart gDeck", "Close gDeck and start it again (the selector shows for 5 s)? Nothing "
+            "moves.", self.on_restart, yes="Restart") if self.on_restart else None, "seg")
+        version = "?"
+        try:
+            version = open(os.path.join(GDECK_DIR, "VERSION")).read().strip()
+        except OSError:
+            pass
+        return self.page(
+            self.section("Job testing", nospin, nocool,
+                         self.hint("These switch off again every time gDeck starts. While one is on, "
+                                   "Start warns about it.")),
+            self.section("Controller (live)", self.debug_state, trace),
+            self.section("Logs", self.debug_info, head=export),
+            self.section("gDeck", self.row("Version", W.label(version, "small")),
+                         self.row("Restart gDeck", restart)))
+
+    def tick(self):
+        """Called about once a second while Setup is shown: the Debug page's live readout."""
+        if self.page_name != "Debug" or not hasattr(self, "debug_state"):
+            return
+        m = self.ed.machine
+        if m is None:
+            self.debug_state.set_text("Not connected.")
+        else:
+            st = m.status
+            state = st.get("state")
+            mode = st.get("sysmode")
+
+            def name(v):
+                return "%s (%d)" % (v.name, int(v)) if hasattr(v, "name") else str(v)
+
+            def bits(v, names):
+                return " ".join(n for n, on in zip(names, v or ()) if on) or "none"
+            lines = [
+                "State: %s · mode %s" % (name(state), name(mode)),
+                "Machine position: %s" % "  ".join("%.3f" % x for x in st.get("mpos") or ()),
+                "Homed: %s · home switches: %s" % (bits(m.homed, "XYZA"),
+                                                   bits(m.home_switches, ("X", "Y1", "Y2", "Z", "A"))),
+                "Motor errors: %s · outputs on: %s" % (bits(m.motor_errors, ("X", "Y1", "Y2", "Z", "A")),
+                                                       bits(m.outputs, "0123")),
+                "Spindle: %s · VFD %s" % (("%d rpm" % m.spindle.get("rpm")) if m.spindle.get("rpm")
+                                          else "stopped",
+                                          {True: "answering", False: "not answering"}.get(
+                                              m.spindle.get("connected"), "?")),
+                "Tool offset: %s mm · spindle reference: %s mm" % (
+                    "%.3f" % m.tool_offset if m.tool_offset is not None else "?",
+                    "%.3f" % m.spindle_offset if m.spindle_offset is not None else "?"),
+                "Hardware type: %s · IDENT text: %s" % (m.hardware, m.ident or "-"),
+            ]
+            self.debug_state.set_text("\n".join(lines))
+        log = os.path.join(GDECK_DIR, "launcher.log")
+        try:
+            size = os.path.getsize(log)
+            self.debug_info.set_text("gdeck/launcher.log: %d kB. The USB copy also takes gDeck's "
+                                     "settings." % (size // 1024))
+        except OSError:
+            self.debug_info.set_text("No log file here (%s)." % log)
+
+    def _export_logs(self):
+        """launcher.log and settings.json to <USB>/gdeck-logs-<date>/."""
+        if not os.path.isdir(USB_DIR) or not os.listdir(USB_DIR):
+            self._report("No USB stick found. Plug one in and try again.", "Logs")
+            return
+        dest = os.path.join(USB_DIR, "gdeck-logs-" + time.strftime("%Y%m%d-%H%M%S"))
+        try:
+            os.makedirs(dest)
+            for src in (os.path.join(GDECK_DIR, "launcher.log"), self.store.path):
+                if os.path.exists(src):
+                    shutil.copy2(src, dest)
+            os.sync()
+        except OSError as e:
+            self._report("Couldn't copy: %s" % e, "Logs")
+            return
+        self._report("Copied to the USB stick: %s" % os.path.basename(dest), "Logs")

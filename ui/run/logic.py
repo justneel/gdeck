@@ -121,7 +121,7 @@ class RunPanel:
             out.append("Lowest Z %.*f %s" % (3 if imperial else 2, tp.lo[2] / k, u))
         out.append("About %s" % fmt_duration(tp.seconds))
         if f.tools:
-            names = self.tooling.label if self.tooling.mode() == "table" else (lambda t: "T%d" % t)
+            names = self.tooling.label if self.tooling.tracks_number() else (lambda t: "T%d" % t)
             out.append("Tools: " + ", ".join(names(t) for t in f.tools))
         return out
 
@@ -197,16 +197,30 @@ class RunPanel:
             return False, "Home the machine first."
         return True, ""
 
+    def debug_skip(self):
+        """M codes Setup > Debug leaves out of the program."""
+        skip = set()
+        if self.store.get("debug_no_spindle"):
+            skip |= {"M3", "M4"}
+        if self.store.get("debug_no_coolant"):
+            skip |= {"M8", "M9"}
+        return skip
+
     def start_warnings(self):
         """Things to confirm before starting (empty = start right away)."""
         m = self.machine
         out = []
+        if self.store.get("debug_no_spindle"):
+            out.append("DEBUG: the spindle stays off (M3 / M4 left out). Air cut only: cutting "
+                       "material with a still bit breaks it.")
+        if self.store.get("debug_no_coolant"):
+            out.append("DEBUG: M8 / M9 are left out (coolant / dust output not switched).")
         if m is not None and m.status["state"] == P.MachState.SPINDLE_ERROR:
             out.append("The spindle (VFD) isn't answering. The job will run but the spindle may "
                        "not turn.")
         f = self.file
         mode = self.store.get("toolchange_mode")
-        if self.tooling.mode() == "table":
+        if self.tooling.tracks_number():
             changes = bool(f and f.tools and (len(f.tools) > 1 or
                                               f.tools[0] != self.store.get("current_tool")))
         else:
@@ -230,7 +244,7 @@ class RunPanel:
                     "version doesn't support. Use Stock RTS-X for ATC jobs, or set tool changes to "
                     "Manual.")
         try:
-            self.machine.run(self.file.lines, start_line=from_line)
+            self.machine.run(self.file.lines, start_line=from_line, skip=self.debug_skip())
         except (GcodeError, RuntimeError) as e:
             return str(e)
         self.started_at, self.ended_at = self.clock(), None
@@ -325,7 +339,7 @@ class RunPanel:
         if m is None:
             return
         cur = self.store.get("current_tool")
-        if tool == 0 and self.tooling.mode() == "table":
+        if tool == 0 and self.tooling.tracks_number():
             m.abort()
             self.prompt = Prompt("error", "Tool change", "The program asked for a tool change "
                                  "without a tool number (T). The job was stopped.",

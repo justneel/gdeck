@@ -80,7 +80,7 @@ class ProbePanel:
         if tl.probe_uses_diameter():
             d = tl.current_diameter()
             if d:
-                where = tl.label(tl.current_tool()) if tl.mode() == "table" else "loaded bit"
+                where = tl.label(tl.current_tool())
                 return d, where
             return 0.0, "not set"
         if self.diameter:
@@ -97,7 +97,7 @@ class ProbePanel:
         if not tl.probe_uses_diameter():
             return "Diameter of the bit in the spindle (X/Y probing needs it).", None
         if tl.can_save_diameter():
-            what = tl.label(tl.current_tool()) if tl.mode() == "table" else "the loaded bit"
+            what = tl.label(tl.current_tool())
             return ("%s has no diameter. Diameter of the bit in the spindle:" % what,
                     "Set this diameter on %s" % what)
         return "Diameter of the bit in the spindle (used for this probe):", None

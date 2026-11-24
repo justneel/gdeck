@@ -184,7 +184,11 @@ class MachinePanel:
         out.append(Check(st != P.MachState.MOTOR_ERROR, "Motors OK",
                          "A motor stalled or its driver faulted. Check the axis is free, then tap "
                          "Home all for the motor reset buttons."))
+        vfd_power = bool(getattr(m, "outputs", None)) and any(m.outputs)
         out.append(Check(st != P.MachState.SPINDLE_ERROR, "Spindle answering",
+                         "Waiting for the VFD: after its power comes on it can take a minute or "
+                         "two to answer. Switching it off and on again restarts the wait."
+                         if vfd_power else
                          "The VFD isn't answering. Turn it on, or set Spindle mode to None in "
                          "Setup."))
         homed = self.all_homed()
@@ -248,7 +252,9 @@ class MachinePanel:
         if not homed or m.work_offset is None:
             work = "?"
         else:
-            work = "%.*f" % (digits, (mpos - m.work_offset[i]) / f)
+            # Controller: work Z = machine Z - WCS Z - tool offset (protocol.md, "Zero axis").
+            tlo = (getattr(m, "tool_offset", None) or 0.0) if axis == "Z" else 0.0
+            work = "%.*f" % (digits, (mpos - m.work_offset[i] - tlo) / f)
         return AxisRow(axis, work, machine, homed)
 
     def _can_move(self):

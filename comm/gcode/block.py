@@ -60,14 +60,19 @@ def parse(line, line_no=None):
         b.comment = c.strip()
     out, depth, comment = [], 0, []
     for ch in text:
+        # Brackets inside a comment nest: Fusion writes "(ROUGHING OUT RECESS (3))" and stock RTS-X
+        # runs it (owner's file, 2026-11-24). LinuxCNC rejects it; we follow RTS-X.
         if ch == "(":
             if depth:
-                raise GcodeError("nested comment", line_no, line)
-            depth = 1
+                comment.append(ch)
+            depth += 1
         elif ch == ")":
             if not depth:
                 raise GcodeError("')' without '('", line_no, line)
-            depth = 0
+            depth -= 1
+            if depth:
+                comment.append(ch)
+                continue
             b.comment = (b.comment + " " + "".join(comment)).strip()
             comment = []
         elif depth:

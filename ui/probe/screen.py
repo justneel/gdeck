@@ -17,7 +17,7 @@ from comm.routines.probing import CORNERS  # noqa: E402
 from .. import widgets as W  # noqa: E402
 from ..jogpad import JogPad  # noqa: E402
 from ..topbar import TopBar  # noqa: E402
-from ..tooling import fmt_dia  # noqa: E402
+from ..tooling import fmt_dia, fmt_tool_dia  # noqa: E402
 from .logic import MODES, SOURCES  # noqa: E402
 
 
@@ -159,8 +159,10 @@ class ProbeScreen(Gtk.Box):
         self.mode_btns = self._seg(setup, MODES, probe.set_mode)
         self.src_btns = self._seg(setup, SOURCES, probe.set_source)
         self.src_row = next(iter(self.src_btns.values())).get_parent()
-        self.src_row.set_no_show_all(True)        # hidden for a hole: always the workpiece
+        # Show the buttons first: show_all() does nothing on a no_show_all widget, which left them
+        # invisible (owner couldn't find "On the workpiece", 2026-11-24).
         self.src_row.show_all()
+        self.src_row.set_no_show_all(True)        # hidden for a hole: always the workpiece
         self.picker = CornerPicker(probe, self.refresh)
         setup.pack_start(self.picker, False, False, 0)
         self.desc = W.label("", "small", wrap=True)
@@ -276,7 +278,9 @@ class ProbeScreen(Gtk.Box):
         self.desc.set_text(p.description())
         d, src = p.tool_diameter()
         imperial = v.units == "in"
-        self.dia.set_text("Tool diameter: %s (%s)" % (fmt_dia(d, imperial), src) if d else
+        tl = p.tooling
+        unit = tl.tool_unit(tl.current_tool()) if p.uses_tool_diameter() else None
+        self.dia.set_text("Tool diameter: %s (%s)" % (fmt_tool_dia(d, unit, imperial), src) if d else
                           "Tool diameter: not set" + (" (asked at Start)" if p.mode == "XYZ" else ""))
         if p.mode == "HOLE" and not d:
             self.dia.set_text("Tool diameter: not set (only the measured size needs it)")

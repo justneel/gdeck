@@ -171,12 +171,82 @@ def label(text, *classes, xalign=0.0, wrap=False):
     return style(lbl, *classes)
 
 
+_help_popups = None          # the app's Popups (set_help_popups): where long-press help shows
+LONG_PRESS_FACTOR = 1.0      # GTK's long-press delay x this (about half a second)
+
+
+def set_help_popups(popups):
+    global _help_popups
+    _help_popups = popups
+
+
+def _long_press_help(b):
+    """Holding a button shows what it does (ui/help.py); the tap that would follow is cancelled
+    (the gesture claims the press, so the button's own click never fires)."""
+    g = Gtk.GestureLongPress.new(b)
+    g.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    g.set_property("delay-factor", LONG_PRESS_FACTOR)
+
+    def pressed(gesture, _x, _y):
+        if _help_popups is None:
+            return
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        from .help import clean, help_for
+        _help_popups.help(clean(b.get_label()) or "Help", help_for(b.get_label()))
+    g.connect("pressed", pressed)
+    b._long_press = g            # PyGObject: keep the gesture alive with the button
+
+
 def button(text, on_click=None, *classes):
     b = Gtk.Button(label=text)
     style(b, *classes)
     if on_click:
         b.connect("clicked", lambda _b: on_click())
+    _long_press_help(b)
     return b
+
+
+def hide_cursor(win):
+    """No mouse pointer on the touchscreen (owner, 2026-11-24): a blank cursor on the toplevel;
+    child windows inherit it. Call after the window is realized (shown)."""
+    gw = win.get_window()
+    if gw is not None:
+        gw.set_cursor(Gdk.Cursor.new_for_display(gw.get_display(), Gdk.CursorType.BLANK_CURSOR))
+
+
+DRAG_SCROLL_PX = 14   # a finger that moves this far is scrolling, not tapping
+
+
+def drag_scroll(sw):
+    """One-finger scrolling for a Gtk.ScrolledWindow. The Redline's touchscreen reaches GTK as a
+    mouse, so a finger drag is a mouse drag (no scrolling) and only a two-finger swipe scrolled
+    (owner, 2026-11-24). Once a press moves DRAG_SCROLL_PX vertically the drag scrolls the page and
+    is claimed, which cancels the press on the button underneath (no accidental tap)."""
+    g = Gtk.GestureDrag.new(sw)
+    g.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    state = {"start": 0.0, "active": False}
+
+    def begin(_g, _x, _y):
+        state["start"] = sw.get_vadjustment().get_value()
+        state["active"] = False
+
+    def update(gesture, _dx, dy):
+        if not state["active"]:
+            if abs(dy) < DRAG_SCROLL_PX:
+                return
+            state["active"] = True
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        adj = sw.get_vadjustment()
+        top = max(adj.get_lower(), adj.get_upper() - adj.get_page_size())
+        adj.set_value(min(max(state["start"] - dy, adj.get_lower()), top))
+
+    def end(_g, _dx, _dy):
+        state["active"] = False
+    g.connect("drag-begin", begin)
+    g.connect("drag-update", update)
+    g.connect("drag-end", end)
+    sw._drag_scroll = g        # PyGObject: keep the gesture alive as long as the window
+    return sw
 
 
 def set_class(widget, cls, on):
@@ -206,6 +276,27 @@ class Popups:
         shade.show_all()
         self.current = shade
         return box
+
+    def help(self, title, text):
+        """A help card ON TOP of whatever is showing (an open dialog stays open underneath)."""
+        shade = style(Gtk.EventBox(), "popup-shade")
+        box = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24), "popup")
+        box.set_halign(Gtk.Align.CENTER)
+        box.set_valign(Gtk.Align.CENTER)
+        box.set_size_request(860, -1)
+        box.pack_start(label(title, "title"), False, False, 0)
+        box.pack_start(label(text, wrap=True), False, False, 0)
+
+        def done():
+            self.overlay.remove(shade)
+            shade.destroy()
+            if getattr(self, "help_current", None) is shade:
+                self.help_current = None
+        box.pack_start(self._buttons(("OK", done, ("value",))), False, False, 0)
+        shade.add(box)
+        self.overlay.add_overlay(shade)
+        shade.show_all()
+        self.help_current = shade
 
     def close(self):
         if self.current is not None:
@@ -290,7 +381,7 @@ class Popups:
         grid = Gtk.Grid(row_spacing=12, column_spacing=12, column_homogeneous=True)
         for i, (text, fn) in enumerate(options):
             grid.attach(button(text, lambda fn=fn: (self.close(), fn()), "big"), i % 2, i // 2, 1, 1)
-        sw = Gtk.ScrolledWindow()
+        sw = drag_scroll(Gtk.ScrolledWindow())
         sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         sw.set_propagate_natural_height(True)
         sw.set_max_content_height(1100)
@@ -302,9 +393,10 @@ class Popups:
     # ------------------------------------------------------------ diameter picker
 
     def diameter(self, title, prompt, on_mm, initial_mm=0.0, imperial=False, allow_none=True,
-                 check=None):
+                 check=None, with_unit=False):
         """Standard bit sizes (in or mm, switchable), Other... (number pad in the chosen unit) and
-        optionally None (0 = not set). on_mm(mm) or, with `check` (checkbox label), on_mm(mm, on)."""
+        optionally None (0 = not set). on_mm(mm) or, with `check` (checkbox label), on_mm(mm, on);
+        with_unit: on_mm(mm, unit) with unit "in" or "mm", the one it was picked or typed in."""
         from . import tooling as T
         state = {"imperial": bool(imperial)}
         box = Gtk.CheckButton(label=check) if check else None
@@ -313,6 +405,8 @@ class Popups:
             self.close()
             if box is not None:
                 on_mm(mm, box.get_active())
+            elif with_unit:
+                on_mm(mm, "in" if state["imperial"] else "mm")
             else:
                 on_mm(mm)
 
@@ -326,6 +420,8 @@ class Popups:
                 mm = T.manual_to_mm(v, state["imperial"])
                 if box is not None:
                     on_mm(mm, checked)
+                elif with_unit:
+                    on_mm(mm, "in" if state["imperial"] else "mm")
                 else:
                     on_mm(mm)
             self.number(title, "Diameter in %s:" % unit, typed, initial=init, negative=False,

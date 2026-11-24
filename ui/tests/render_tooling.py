@@ -1,6 +1,6 @@
 """
 Render the manual tool-change options (ui/tooling.py) offscreen at 1080x1920 with the fake
-controller: Setup > Tool in "diameter" mode, the Tools screen per mode, the tool chooser, the
+controller: Setup > Tools tracking switches, the Tools screen per combination, the tool chooser, the
 tool-change card with diameter buttons, and the Probe screen asking for a missing diameter.
 Needs GTK 3 (macOS: Homebrew python3.14).
 
@@ -61,7 +61,7 @@ def main():
     button_labelled(app.tools_screen, "Change tool…").clicked()
     settle(app)
     RM.snap(win, "60_tools_table_chooser")
-    checks.append(("chooser lists names", button_labelled(app.popups.current, "1/4 downcut (T1)")
+    checks.append(("chooser lists names", button_labelled(app.popups.current, "T1  ·  1/4 downcut  ·  ⌀6.35 mm")
                    is not None))
     app.popups.close()
     app.show("probe")
@@ -75,32 +75,35 @@ def main():
                                            _all(app.popups.current))))
     app.popups.close()
 
-    # diameter mode
-    st.set("tool_select", "diameter")
-    st.set("tool_diameters", [3.175, 6.35, 12.7, 3.0])
+    # name + diameter tracked, number off: the change asks which listed tool went in
+    st.set("tool_track_number", False)
     app.show("settings")
     app.settings.show_page("Tools")
     settle(app)
-    RM.snap(win, "63_setup_tool_diameter_mode")
+    RM.snap(win, "63_setup_tool_tracking")
     app.show("tools")
     settle(app)
-    RM.snap(win, "64_tools_diameter_mode")
+    RM.snap(win, "64_tools_pick_mode")
     app.tools.change_tool()
     checks.append(("asks clear", wait(app, lambda: app.tools.waiting() == "clear")))
     app.tools.press("tc_ok")
-    checks.append(("asks diameter", wait(app, lambda: app.tools.waiting() == "change", 30)))
+    checks.append(("asks which tool", wait(app, lambda: app.tools.waiting() == "change", 30)))
     settle(app)
-    RM.snap(win, "65_toolchange_pick_diameter")
-    app.tools.press("tc_dia:6.35")
+    RM.snap(win, "65_toolchange_pick_tool")
+    app.tools.press("tc_tool:1")
     checks.append(("change done", wait(app, lambda: app.tools.result is not None, 60)))
     settle(app)
     RM.snap(win, "66_tools_after_change")
-    checks.append(("6.35 loaded", st.get("current_diameter") == 6.35))
+    checks.append(("tool 1 loaded", st.get("current_tool") == 1))
 
-    # none mode
-    st.set("tool_select", "none")
+    # nothing tracked
+    for k in ("tool_track_name", "tool_track_diameter"):
+        st.set(k, False)
     settle(app)
-    RM.snap(win, "67_tools_none_mode")
+    RM.snap(win, "67_tools_nothing_tracked")
+    st.set("tool_track_number", True)
+    st.set("tool_track_name", True)
+    st.set("tool_track_diameter", True)
 
     checks.append(("fits 1080x1920", not RM.TOO_TALL))
     ok = all(v for _, v in checks)

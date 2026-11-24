@@ -90,18 +90,25 @@ SCHEMA = {
     "offsets_time": ("float", 0.0),               # epoch s when tool_offset / spindle_reference were current
     "current_tool": ("int", 0),
     "tools": ("json", []),                        # [{"number", "diameter", "name"}] (mm, 0 = not set)
-    # manual tool changes (ui/tooling.py)
-    "tool_select": ("str", "table"),              # tool change asks for: 'table' | 'diameter' | 'none'
+    # tool tracking (ui/tooling.py): any combination, all off = nothing tracked
+    "tool_track_number": ("bool", True),
+    "tool_track_name": ("bool", True),
     "tool_track_diameter": ("bool", True),
     "tool_probe_diameter": ("bool", True),        # X/Y probing uses the loaded tool's diameter
-    "tool_diameters": ("json", [3.175, 6.35, 12.7]),   # mm, the "diameter" mode choices
-    "current_diameter": ("float", 0.0),           # mm, "diameter" mode: the loaded bit (0 = unknown)
+    # Setup > Debug: never kept across restarts (NOT_PERSISTED), so a real cut can't run with the
+    # spindle left off by mistake
+    "debug_no_spindle": ("bool", False),          # leave M3 / M4 out of programs
+    "debug_no_coolant": ("bool", False),          # leave M8 / M9 out of programs
+    "debug_trace": ("bool", False),               # log controller traffic to launcher.log
     "files_sort": ("str", "name"),                # Files screen: 'name' | 'date'
     "spindle_rpm": ("int", 12000),                # Tools screen manual spindle speed
     "pad_config": ("json", {}),                    # ui/gamepad.py overrides of its DEFAULTS
 }
 
 # RapidChange ATC parameter defaults (as RTS-X).
+# Debug switches: off again every time gDeck starts (not read back from settings.json).
+NOT_PERSISTED = {"debug_no_spindle", "debug_no_coolant", "debug_trace"}
+
 # Keys RTS-X's config also has that gDeck keeps to itself (never imported).
 NOT_FROM_RTSX = {"macros"}
 
@@ -227,7 +234,7 @@ class Store:
         self.imported_from = data.pop("_imported_from", None)
         self.imported_mtime = float(data.pop("_imported_mtime", 0.0) or 0.0)
         for k, v in data.items():
-            if k not in SCHEMA:
+            if k not in SCHEMA or k in NOT_PERSISTED:
                 continue
             try:
                 self.values[k] = coerce(k, v)

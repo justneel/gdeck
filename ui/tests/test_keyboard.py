@@ -70,5 +70,19 @@ class DiameterTests(unittest.TestCase):
         self.assertFalse(T.same_diameter(6.0, 6.35))
 
 
+class HelpTests(unittest.TestCase):
+    """Long-press help texts (ui/help.py)."""
+
+    def test_lookup(self):
+        from ui.help import GENERIC, help_for
+        self.assertIn("Homes Z first", help_for("⌂  Home all"))
+        self.assertIn("job", help_for("▶  Start"))
+        self.assertIn("output", help_for("Dust: ON  (start-up)"))
+        self.assertIn("new bit", help_for("Done: T3 is in"))
+        self.assertIn("motor", help_for("Reset Z"))
+        self.assertIn("Jogs", help_for("X+"))
+        self.assertEqual(help_for("Something new"), GENERIC)
+
+
 if __name__ == "__main__":
     unittest.main()

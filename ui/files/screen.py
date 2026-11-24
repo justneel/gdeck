@@ -73,6 +73,12 @@ class FilesScreen(Gtk.Box):
         body.pack_start(seg, False, False, 0)
 
         nav = Gtk.Box(spacing=12)
+        # "Cancel" back to the Run screen when Files was opened from its "Change file" (owner,
+        # 2026-11-24: no way back out). Hidden when Files was opened from the bottom bar.
+        self._return = None
+        self.back_btn = W.button("Cancel", lambda: self._return and self._return(), "seg")
+        self.back_btn.set_no_show_all(True)
+        nav.pack_start(self.back_btn, False, False, 0)
         self.up_btn = W.button("↑ Up", self._up, "seg")
         nav.pack_start(self.up_btn, False, False, 0)
         self.where = W.label("", "hint")
@@ -83,7 +89,7 @@ class FilesScreen(Gtk.Box):
         nav.pack_end(self.sort_btn, False, False, 0)
         body.pack_start(nav, False, False, 0)
 
-        sw = Gtk.ScrolledWindow()
+        sw = W.drag_scroll(Gtk.ScrolledWindow())
         sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         sw.set_kinetic_scrolling(True)
         self.list = W.style(Gtk.ListBox(), "files")
@@ -109,6 +115,11 @@ class FilesScreen(Gtk.Box):
         self.set_source("jobs")
 
     # ------------------------------------------------------------ navigation
+
+    def set_return(self, fn):
+        """fn(): go back without loading (shows Cancel), or None (no Cancel)."""
+        self._return = fn
+        self.back_btn.set_visible(fn is not None)
 
     def set_source(self, key):
         self.source = key
@@ -233,8 +244,9 @@ class FilesScreen(Gtk.Box):
             else:
                 self.card_title.set_text(d["name"])
                 self.card_info.set_text("From %s" % d["from"])
-                self._action("Restore", lambda: self._restore(d), "value")
+                # primary on the right (owner, 2026-11-24)
                 self._action("Delete forever", lambda: self._purge(d), "abort")
+                self._action("Restore", lambda: self._restore(d), "value")
         elif d is None:
             self.card_title.set_text("No file selected")
             self.card_info.set_text("Tap a file to see its size and run time.")
@@ -246,11 +258,12 @@ class FilesScreen(Gtk.Box):
             self.card_title.set_text(d.name)
             self.card_info.set_text("%s · reading…" % F.human_size(d.size))
             self._load_info(d)
-            self._action("Load", lambda: self._load(d), "go")
+            # primary (Load) on the right, Delete / Copy on the left (owner, 2026-11-24)
             if self.source == "usb":
                 self._action("Copy to job files", lambda: self._copy(d), "value")
             else:
                 self._action("Delete", lambda: self._delete(d), "abort")
+            self._action("Load", lambda: self._load(d), "go")
         self.actions.show_all()
 
     def _action(self, text, fn, style):
@@ -375,7 +388,7 @@ def pick_file(popups, title, on_path, folder=None):
     folder = folder or F.job_dir()
     v = W.vbox(12)
     v.pack_start(W.label(title, "title"), False, False, 0)
-    sw = Gtk.ScrolledWindow()
+    sw = W.drag_scroll(Gtk.ScrolledWindow())
     sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
     sw.set_min_content_height(900)
     lst = W.style(Gtk.ListBox(), "files")

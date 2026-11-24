@@ -1,4 +1,4 @@
-"""The bar along the top of every screen: machine state, work offset and units, current tool,
+"""The bar along the top of every screen: machine state, current tool,
 connection, and (Machine screen only) Exit. Research: show state on every screen, one name per
 concept (docs/ui-research.md)."""
 import gi
@@ -29,8 +29,6 @@ class TopBar(Gtk.Box):
         self.pill.set_text(v.state)
         for t in ("ready", "busy", "warn", "bad"):
             W.set_class(self.pill, t, t == v.tone)
-        parts = [v.wcs, v.units]
-        if tool:
-            parts.append(tool)
-        self.info.set_text(" · ".join(parts))
+        # Only the tool: "G54 · mm" left out (owner, 2026-11-24).
+        self.info.set_text(tool or "")
         self.conn.set_text(v.connection)

@@ -164,6 +164,12 @@ def main():
     if app.run.toolchange is not None:        # first M6 (T1 is already in: no card)
         pass
     snap(win, "32_run_running")
+    app.run_screen._toggle_expand()
+    settle(app, 0.3)
+    snap(win, "32b_run_expanded")
+    checks.append(("expand hides card", not app.run_screen.file_section.get_visible()))
+    app.run_screen._toggle_expand()
+    settle(app, 0.2)
     checks.append(("job runs", ok))
     app.show("machine")
     settle(app, 0.3)
@@ -190,6 +196,8 @@ def main():
     app.probe.set_source("workpiece")
     settle(app)
     snap(win, "40_probe_workpiece_br")
+    checks.append(("probe block / workpiece buttons shown",
+                   all(b.get_mapped() for b in app.probe_screen.src_btns.values())))
     fake.mpos = [300.0, 200.0, -10.0, 0.0]
     fake.contacts = {(2, -1): -40.0, (0, -1): 290.0, (1, -1): 190.0}
     app.probe.start()
