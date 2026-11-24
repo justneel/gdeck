@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from comm import protocol as P
 from comm.machine import MANUAL_OK
 from comm.gcode import GcodeError
+from comm.gcode.operations import operation_at, operations
 from comm.gcode.toolpath import build, fmt_duration
 from comm.routines import ManualToolChange
 from comm.settings import ToolChangeMode
@@ -39,6 +40,7 @@ class Loaded:
     toolpath: object
     errors: list
     tools: list
+    ops: list = None                   # [(line, operation name)] from CAM comments
 
 
 class RunPanel:
@@ -91,7 +93,8 @@ class RunPanel:
             prog = GcodeLayer().translate_program(lines, ModalState())
         vel = self.store.get("axis_velocity")
         tp = build(lines, rapid_mm_min=min(vel[0], vel[1]))
-        return Loaded(path, os.path.basename(path), lines, tp, list(prog.errors), tp.tools)
+        return Loaded(path, os.path.basename(path), lines, tp, list(prog.errors), tp.tools,
+                      operations(lines))
 
     def unload(self):
         if not self.running():
@@ -159,6 +162,13 @@ class RunPanel:
             ratio = (elapsed / done_est) if done_est > 30 and elapsed > 30 else 1.0
             left = rest_est * max(0.5, min(ratio, 3.0))
         return line, total, frac, elapsed, left
+
+    def operation(self):
+        """Name of the CAM operation the running job is in (from its comments), or None."""
+        f = self.file
+        if f is None or not self.running():
+            return None
+        return operation_at(f.ops, self.machine.current_line)
 
     def elapsed(self):
         if self.started_at is None:

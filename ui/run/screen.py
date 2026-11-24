@@ -208,6 +208,9 @@ class RunScreen(Gtk.Overlay):
         if total:
             parts.append("Line %d / %d" % (line, total))
             parts.append("%d %%" % round(frac * 100))
+            op = run.operation()
+            if op:
+                parts.append(op)
         if elapsed:
             parts.append("%s elapsed" % fmt_duration(elapsed))
         if left is not None:
