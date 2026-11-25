@@ -65,6 +65,27 @@ class MoveBoundsTests(unittest.TestCase):
         tp = build(["G21 G90", "G0 X0 Y0", "G2 X20 Y0 I10 J0 F500"])   # CW half circle up to Y10
         self.assertAlmostEqual(tp.move_hi[1], 10.0, places=1)
 
+    def test_g18_g19_arcs_are_curved(self):
+        # Fusion's XZ / YZ lead-ins (owner's files, 2026-11-24) were drawn as straight chords.
+        # G18: G2 is clockwise looking from +Y, so X0 -> X20 around X10 dips to Z-10
+        tp = build(["G21 G90", "G0 X0 Y0 Z0", "G18 G2 X20 Z0 I10 K0 F500"])
+        self.assertGreater(len(tp), 10)
+        self.assertAlmostEqual(tp.lo[2], -10.0, places=1)
+        self.assertEqual(tp.hi[1], 0.0)
+        # G19: G2 is clockwise looking from +X, so Y0 -> Y20 around Y10 rises to Z10
+        tp = build(["G21 G90", "G0 X0 Y0 Z0", "G19 G2 Y20 Z0 J10 K0 F500"])
+        self.assertAlmostEqual(tp.hi[2], 10.0, places=1)
+        self.assertEqual(tp.hi[0], 0.0)
+        # G18 by R, with Y as the helix axis
+        tp = build(["G21 G90", "G0 X0 Y0 Z0", "G18 G3 X20 Y6 Z0 R10 F500"])
+        self.assertAlmostEqual(tp.hi[2], 10.0, places=1)
+        self.assertAlmostEqual(tp.hi[1], 6.0)
+        # a Fusion lead-in: the arc ends heading up, into the next G1
+        tp = build(["G21 G90", "G0 X76.019 Y15.177 Z-7.643",
+                    "G18 G3 X74.754 Z-7.72 I-0.635 K0 F1000"])
+        j = 6 * (len(tp) - 1)
+        self.assertGreater(tp.pts[j + 5], tp.pts[j + 2])
+
     def test_machine_moves_forget_the_axis(self):
         tp = build(["G21 G90", "G0 Z5", "G53 G0 Z0", "G0 X10"])
         self.assertEqual(tp.move_hi[2], 5.0)        # G53 Z (machine top) isn't a work Z

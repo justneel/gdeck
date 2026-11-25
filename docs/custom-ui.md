@@ -59,6 +59,7 @@ uses them). A job with tool changes while Setup > Tool is RapidChange (set in RT
 | Probe from any corner | Probe screen: 4 corners, probe block or the workpiece itself |
 | Probe a hole's center | Probe screen → Hole center (conductive workpiece); sets X0 Y0, reports the diameter |
 | 3D view with multi-touch | Run screen preview: drag = orbit, pinch = zoom, two fingers = pan, double-tap = fit |
+| Close passes hard to tell apart in 3D | Cuts darker the deeper they are (16 steps, 42 % at the bottom); cut lines thin out (2.8 → 1.2 px) when passes are close on screen and widen again when zoomed in (`preview.line_width`); G18 / G19 arcs (Fusion's lead-ins) drawn as arcs, not chords (2026-11-24) |
 | Delete file after running | Run screen checkbox (remembered); only after a job that finished normally; goes to the trash |
 | Trash empties itself | Setup > General > "Empty the trash after" (default 7 days, 0 = never) |
 | Web page on port 80 | `http://<pi>/` (2026-11-16, see the web section) |

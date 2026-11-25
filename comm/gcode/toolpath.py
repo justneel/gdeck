@@ -1,8 +1,8 @@
 """Toolpath of a program, for the preview, the file info (size, run time) and progress.
 
-Work coordinates, mm. Moves are straight segments; G2/G3 arcs (G17, I/J or R) are split into
-short chords; helical Z is spread over the arc. G53 / G28 moves (machine coordinates) are left
-out of the drawing. Time is distance / feed for cutting moves and distance / rapid speed for
+Work coordinates, mm. Moves are straight segments; G2/G3 arcs (G17 / G18 / G19, I/J/K or R) are
+split into short chords; the third axis is spread over the arc (helix). G53 / G28 moves (machine
+coordinates) are left out of the drawing. Time is distance / feed for cutting moves and distance / rapid speed for
 G0 (no acceleration, so real jobs take somewhat longer: shown as "about").
 """
 import math
@@ -156,8 +156,8 @@ def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0)):
                 new[i] = v if absolute else pos[i] + v
                 if absolute:
                     known[i] = True
-        if motion in (2, 3) and plane == "XY":
-            _arc(pos, new, b.words, units, motion == 2, lambda a, c: seg(a, c, True, n))
+        if motion in (2, 3):
+            _arc(pos, new, b.words, units, motion == 2, lambda a, c: seg(a, c, True, n), plane)
         else:
             seg(pos, new, motion != 0, n)
         mark(new)
@@ -203,47 +203,55 @@ def speed_groups(tp):
     return groups
 
 
-def _arc(p0, p1, words, units, cw, emit):
-    """G2/G3 in the XY plane: I/J centre offsets (incremental) or R."""
-    x0, y0, z0 = p0
-    x1, y1, z1 = p1
-    if "I" in words or "J" in words:
-        cx = x0 + words.get("I", 0.0) * units
-        cy = y0 + words.get("J", 0.0) * units
+# plane -> (first axis, second axis, linear axis, first offset word, second offset word); the
+# first/second pair is ordered so that G2 is clockwise looking down the plane's normal (+Z, +Y, +X)
+PLANES = {"XY": (0, 1, 2, "I", "J"), "XZ": (2, 0, 1, "K", "I"), "YZ": (1, 2, 0, "J", "K")}
+
+
+def _arc(p0, p1, words, units, cw, emit, plane="XY"):
+    """G2/G3 in the G17 / G18 / G19 plane: centre offsets (incremental I/J/K) or R. The third
+    axis moves linearly over the arc (helix)."""
+    ia, ib, il, wa, wb = PLANES[plane]
+    a0_, b0_ = p0[ia], p0[ib]
+    a1_, b1_ = p1[ia], p1[ib]
+    if wa in words or wb in words:
+        ca = a0_ + words.get(wa, 0.0) * units
+        cb = b0_ + words.get(wb, 0.0) * units
     elif "R" in words:
         r = words["R"] * units
-        dx, dy = x1 - x0, y1 - y0
-        d = math.hypot(dx, dy)
+        da, db = a1_ - a0_, b1_ - b0_
+        d = math.hypot(da, db)
         if d == 0 or abs(r) < d / 2:
             emit(p0, p1)
             return
         h = math.sqrt(max(r * r - d * d / 4, 0.0))
-        mx, my = x0 + dx / 2, y0 + dy / 2
+        ma, mb = a0_ + da / 2, b0_ + db / 2
         # centre on the left of the chord for (G3, r>0) / (G2, r<0)
         s = (1 if cw else -1) * (1 if r > 0 else -1)
-        cx, cy = mx + s * h * dy / d, my - s * h * dx / d
+        ca, cb = ma + s * h * db / d, mb - s * h * da / d
     else:
         emit(p0, p1)
         return
-    r = math.hypot(x0 - cx, y0 - cy)
-    a0 = math.atan2(y0 - cy, x0 - cx)
-    a1 = math.atan2(y1 - cy, x1 - cx)
-    sweep = a1 - a0
+    r = math.hypot(a0_ - ca, b0_ - cb)
+    t0 = math.atan2(b0_ - cb, a0_ - ca)
+    t1 = math.atan2(b1_ - cb, a1_ - ca)
+    sweep = t1 - t0
     if cw:
         if sweep >= 0:
             sweep -= 2 * math.pi
     elif sweep <= 0:
         sweep += 2 * math.pi
-    if abs(x1 - x0) < 1e-9 and abs(y1 - y0) < 1e-9:      # full circle
+    if abs(a1_ - a0_) < 1e-9 and abs(b1_ - b0_) < 1e-9:      # full circle
         sweep = -2 * math.pi if cw else 2 * math.pi
     n = int(min(MAX_ARC_SEGMENTS, max(2, math.ceil(abs(sweep) * r / ARC_CHORD_MM))))
+    l0, l1 = p0[il], p1[il]
     prev = p0
     for k in range(1, n + 1):
         t = k / n
-        a = a0 + sweep * t
-        pt = (cx + r * math.cos(a), cy + r * math.sin(a), z0 + (z1 - z0) * t)
-        if k == n:
-            pt = (x1, y1, z1)
+        ang = t0 + sweep * t
+        pt = [0.0, 0.0, 0.0]
+        pt[ia], pt[ib], pt[il] = ca + r * math.cos(ang), cb + r * math.sin(ang), l0 + (l1 - l0) * t
+        pt = tuple(p1) if k == n else tuple(pt)
         emit(prev, pt)
         prev = pt
 

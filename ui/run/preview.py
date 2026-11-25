@@ -17,6 +17,10 @@ very fast feeds (travel, usually off the workpiece; G0 thin and dashed). Groupin
 comm.gcode.toolpath.speed_groups, once per file. The part already run is dim grey; tool position
 orange; work zero as labelled X / Y / Z arrows.
 
+Close passes (owner, 2026-11-24): cuts are darker the deeper they are (16 steps, DEPTH_DIM at the
+bottom), so stacked stepdowns read as layers, and cut lines get thinner when passes are close
+together on screen (line_width), so they stay separate lines.
+
 Machine envelope (owner, 2026-11-24): the machine's travel box, given in work coordinates (machine
 limits minus the active work offset), is drawn as a dim wireframe with its floor shaded, so the job
 shows where it really sits on the machine. "Fit" / double-tap frames the job (the default); "Machine"
@@ -35,12 +39,71 @@ import cairo  # noqa: E402
 from comm.gcode.toolpath import SPEED_MAIN, SPEED_MEDIUM, SPEED_RAPID, SPEED_SLOW, speed_groups  # noqa: E402
 
 INTERACTIVE_SEGMENTS = 12000
+WIDTH_MIN, WIDTH_MAX = 1.2, 2.8                           # cut line width, px
+WIDTH_SAMPLES = 8000                                      # segments looked at to pick the width
+DEPTH_LEVELS = 16                                         # brightness steps from bottom to top
+DEPTH_DIM = 0.42                                          # brightness of the deepest cuts
+WIDTH_CELL = 10.0                                         # px, grid for the area the cuts cover
 RAPID_RGB = (1.0, 0.85, 0.2)                              # yellow
 CUT_RGB = ((SPEED_MAIN, (0.25, 0.5, 1.0)),                # blue, drawn first (most segments)
            (SPEED_MEDIUM, (0.3, 0.85, 0.4)),              # green
            (SPEED_SLOW, (1.0, 0.3, 0.3)),                 # red
            (SPEED_RAPID, RAPID_RGB))                      # fast G1 travel
 DONE_RGB = (0.38, 0.4, 0.43)
+
+
+def depth_levels(tp, idx, levels=DEPTH_LEVELS):
+    """Segment indices idx split by height (mid-point Z) into `levels` lists, deepest first:
+    drawn darkest to brightest, so the top passes end up in front."""
+    out = [[] for _ in range(levels)]
+    pts = tp.pts
+    z0 = tp.lo[2] if tp.has_cuts else 0.0
+    span = (tp.hi[2] - z0) if tp.has_cuts else 0.0
+    if span <= 1e-6:
+        out[-1] = list(idx)
+        return out
+    k = levels / span
+    for i in idx:
+        z = (pts[6 * i + 2] + pts[6 * i + 5]) / 2
+        out[max(0, min(levels - 1, int((z - z0) * k)))].append(i)
+    return out
+
+
+def depth_shade(rgb, level, levels=DEPTH_LEVELS):
+    """Colour for depth step `level` (0 = deepest): DEPTH_DIM of rgb at the bottom, full at the top."""
+    t = DEPTH_DIM + (1.0 - DEPTH_DIM) * level / max(levels - 1, 1)
+    return tuple(v * t for v in rgb)
+
+
+def line_width(tp, a, b, c, d, e):
+    """Cut line width in px for this view: half the average on-screen gap between passes, so
+    stepdowns and stepovers that are only a few px apart stay separate lines instead of merging
+    into a solid band (owner, 2026-11-24). Gap = screen area the cuts cover / their drawn length;
+    the area is counted on a WIDTH_CELL grid, not the bounding box (a diagonal part fills little
+    of its box). Zooming in widens the lines again, up to WIDTH_MAX."""
+    pts, kind = tp.pts, tp.kind
+    n = len(kind)
+    stride = max(1, n // WIDTH_SAMPLES)
+    length = 0.0
+    cells = set()
+    for i in range(0, n, stride):
+        if not kind[i]:
+            continue
+        j = 6 * i
+        x0, y0, z0, x1, y1, z1 = pts[j:j + 6]
+        u0, v0 = a * x0 + b * y0, c * x0 + d * y0 + e * z0
+        u1, v1 = a * x1 + b * y1, c * x1 + d * y1 + e * z1
+        du, dv = u1 - u0, v1 - v0
+        seg = math.hypot(du, dv)
+        length += seg
+        for k in range(int(seg // WIDTH_CELL) + 2):      # a point at least every cell
+            t = min(1.0, k * WIDTH_CELL / seg) if seg else 0.0
+            cells.add((int((u0 + du * t) // WIDTH_CELL), int((v0 + dv * t) // WIDTH_CELL)))
+    length *= stride                                     # the segments skipped are as long
+    if length <= 0:
+        return WIDTH_MAX
+    gap = len(cells) * WIDTH_CELL * WIDTH_CELL / length
+    return max(WIDTH_MIN, min(WIDTH_MAX, 0.5 * gap))
 
 
 def pinch_view(scale0, pan0, c0, d0, c, d, mid):
@@ -71,6 +134,8 @@ class Preview(Gtk.DrawingArea):
         self.envelope = None              # (lo, hi) machine travel in work coordinates, mm
         self.fit_target = "job"           # what fit() frames: "job" | "machine" (envelope + job)
         self._groups = None               # (tp id, speed_groups(tp))
+        self._levels = None               # (tp id, {speed group: depth_levels})
+        self._width = WIDTH_MAX           # cut line width for the last full drawing, px
         self._size = None
         self.set_size_request(-1, 600)
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
@@ -235,6 +300,15 @@ class Preview(Gtk.DrawingArea):
             self._groups = (id(tp), speed_groups(tp))
         return self._groups[1]
 
+    def _depth_levels(self):
+        """Cut segments per speed group, split by height (depth_levels), cached per toolpath."""
+        tp = self.tp
+        if self._levels is None or self._levels[0] != id(tp):
+            groups = self._speed_groups()
+            self._levels = (id(tp), {g: depth_levels(tp, [i for i in groups[g] if tp.kind[i]])
+                                     for g, _rgb in CUT_RGB})
+        return self._levels[1]
+
     def _segments(self, cr, idx, a, b, c, d, e, kx, ky):
         pts = self.tp.pts
         last = None
@@ -270,14 +344,19 @@ class Preview(Gtk.DrawingArea):
         self._segments(cr, [i for i in groups[SPEED_RAPID][::step] if not kind[i]],
                        a, b, c, d, e, kx, ky)
         cr.set_dash([])
-        # cuts not run yet, by speed; slow ones on top of the main feed
-        wide = 1.8 if n > 20000 else 2.8
-        cr.set_line_width(wide)
+        # cuts not run yet, by speed; slow ones on top of the main feed. Width follows how close
+        # the passes are on screen; while a finger is down the last one is kept (cheaper)
+        if not self.interacting:
+            self._width = line_width(tp, a, b, c, d, e)
+        cr.set_line_width(self._width)
+        # darker the deeper (depth_levels), so passes stacked on screen read as layers
+        levels = self._depth_levels()
         for g, rgb in CUT_RGB:
-            idx = [i for i in groups[g][::step] if i >= split and kind[i]]
-            if idx:
-                cr.set_source_rgb(*rgb)
-                self._segments(cr, idx, a, b, c, d, e, kx, ky)
+            for k, lv in enumerate(levels[g]):
+                idx = [i for i in lv[::step] if i >= split]
+                if idx:
+                    cr.set_source_rgb(*depth_shade(rgb, k))
+                    self._segments(cr, idx, a, b, c, d, e, kx, ky)
         # cuts already run
         if split:
             cr.set_source_rgb(*DONE_RGB)
