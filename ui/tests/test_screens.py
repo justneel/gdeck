@@ -359,6 +359,95 @@ class ForumFeatureTests(unittest.TestCase):
         self.assertEqual(rig.run_panel.elapsed(), took)            # the run time stays
 
 
+class LoadPauseTests(unittest.TestCase):
+    """Setup > Spindle > Pause the job on high spindle load (owner, 2026-11-25)."""
+    LONG = ["G21 G90", "G0 Z5", "G0 X0 Y0", "G1 Z-1 F300"] + \
+        ["G1 X%d Y%d F1000" % (i % 40, i % 25) for i in range(300)] + ["G0 Z5", "M30"]
+
+    def start(self, **store):
+        rig = Rig(**dict({"load_pause": True, "load_pause_pct": 80}, **store))
+        rig.fake.lines_per_poll = 1
+        rig.fake.spindle_rpm = 18000
+        rig.run_panel.load(rig.write("load.nc", self.LONG))
+        self.assertIsNone(rig.run_panel.start())
+        rig.until(lambda: (rig.machine.current_line or 0) > 20)
+        return rig
+
+    def step(self, rig, n=1, dt=0.1):
+        for _ in range(n):
+            rig.run(1, dt)
+            rig.run_panel.tick()
+
+    def test_short_spike_doesnt_pause(self):
+        rig = self.start()
+        rig.fake.spindle_load = 95.0
+        self.step(rig, 3)                        # 0.3 s
+        rig.fake.spindle_load = 30.0
+        self.step(rig, 10)
+        self.assertIsNone(rig.run_panel.overload)
+        self.assertEqual(rig.fake.sent(0x04), [])
+
+    def test_off_by_default(self):
+        rig = self.start(load_pause=False)
+        rig.fake.spindle_load = 99.0
+        self.step(rig, 20)
+        self.assertIsNone(rig.run_panel.overload)
+
+    def test_pause_raise_and_back_into_the_cut(self):
+        rig = self.start()
+        rig.fake.spindle_load = 85.0
+        self.step(rig, 10)
+        self.assertIsNotNone(rig.run_panel.overload)
+        self.assertEqual(len(rig.fake.sent(0x04)), 1)            # feed hold
+        rig.until(lambda: rig.run_panel.retract is not None and rig.run_panel.retract.waiting)
+        p = rig.run_panel.current_prompt()
+        self.assertEqual(p.kind, "load")
+        self.assertIn("85 %", p.text)
+        self.assertIn("load_resume", [b[0] for b in p.buttons])
+        cut_z = rig.run_panel.retract.return_to[2]
+        self.assertEqual(rig.fake.mpos[2], 0.0)                   # Z at the top
+        self.assertEqual(rig.fake.spindle_rpm, 0)                 # spindle off
+        line = rig.machine.current_line
+        self.step(rig, 30)
+        self.assertEqual(rig.machine.current_line, line)          # nothing runs meanwhile
+        rig.fake.spindle_load = 20.0
+        rig.run_panel.press("load_resume")
+        rig.until(lambda: rig.run_panel.retract is None)
+        last = struct.unpack("<5f", rig.fake.sent(0x25)[-1])
+        self.assertAlmostEqual(last[2], cut_z, places=3)          # back at the cut's depth
+        self.assertEqual(last[4], 300.0)                          # the last 5 mm slowly
+        self.assertGreater(rig.fake.spindle_rpm, 0)               # spindle back on
+        self.assertIsNone(rig.run_panel.overload)
+        rig.until(lambda: rig.run_panel.last_result == "complete")
+
+    def test_pause_without_raising(self):
+        rig = self.start(load_retract=False)
+        rig.fake.spindle_load = 90.0
+        self.step(rig, 10)
+        rig.until(lambda: rig.fake.state == P.MachState.HOLD)
+        self.step(rig, 2)
+        self.assertIsNone(rig.run_panel.retract)
+        self.assertEqual(rig.fake.sent(0x25), [])                 # no move
+        self.assertTrue(rig.run_panel.paused())
+        rig.fake.spindle_load = 10.0
+        rig.run_panel.resume()                                    # Start button = Resume
+        rig.until(lambda: rig.run_panel.last_result == "complete")
+
+    def test_ignored_while_spinning_up(self):
+        rig = self.start()
+        rig.fake.spindle_load = 99.0
+        for _ in range(10):
+            rig.machine.spindle["target"] = 24000            # 18000 rpm is < 90 % of it
+            self.step(rig)
+        self.assertIsNone(rig.run_panel.overload)
+
+    def test_limit_setting_is_checked(self):
+        from ui.settings.editor import Editor
+        ed = Editor(Rig().store)
+        self.assertIsNone(ed.set_load_pause_pct(75))
+        self.assertIn("10 to 100", ed.set_load_pause_pct(150))
+
+
 class ProbeToolsTests(unittest.TestCase):
     def test_probe_choices_remembered_and_run(self):
         rig = Rig()

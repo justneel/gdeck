@@ -23,13 +23,15 @@ from comm.machine import MANUAL_OK
 from comm.gcode import GcodeError, GcodeLayer
 from comm.gcode.operations import operation_at, operations
 from comm.gcode.toolpath import build, fmt_duration
-from comm.routines import ManualToolChange
+from comm.routines import LoadRetract, ManualToolChange
 from comm.settings import ToolChangeMode
 
 from ..card import Prompt
 from ..tooling import Tooling
 
 MM_PER_IN = 25.4
+LOAD_HOLD_S = 0.5          # load must stay at / over the limit this long (not one spike)
+LOAD_SPINUP = 0.9          # ignore the load until the spindle is at 90 % of its speed (spin-up)
 
 
 @dataclass
@@ -64,6 +66,9 @@ class RunPanel:
         self._spindle_prompted = None
         self._tick_at = None
         self._run_acc = 0.0                # spindle-on job seconds not yet added to the tool
+        self._load_since = None            # when the load first reached the limit
+        self.overload = None               # {"load", "limit", "stage"} while paused for load
+        self.retract = None                # LoadRetract routine while one runs
 
     @property
     def machine(self):
@@ -152,7 +157,8 @@ class RunPanel:
         """Feed hold, or stopped at an M0."""
         m = self.machine
         return self.running() and (m.status["state"] == P.MachState.HOLD or
-                                   getattr(m, "m0_pause", None) is not None)
+                                   getattr(m, "m0_pause", None) is not None or
+                                   self.overload is not None)
 
     def progress(self):
         """(current line, total lines, fraction 0..1, elapsed s, left s or None)."""
@@ -323,12 +329,15 @@ class RunPanel:
             self.machine.feed_hold()
 
     def resume(self):
-        if self.running():
+        if self.overload is not None:
+            self.press("load_resume")              # put the bit back first
+        elif self.running():
             self.machine.resume()
 
     def abort(self):
         m = self.machine
         self._flush_run_time()
+        self.overload, self.retract = None, None
         if m is not None:
             m.abort()
         self.toolchange = None
@@ -354,9 +363,11 @@ class RunPanel:
             st = info["state"]
             if st == P.MachState.HOLD and self.running() and self.paused_at is None:
                 self.paused_at = self.clock()
-            elif self.paused_at is not None and st != P.MachState.HOLD:
+            elif self.paused_at is not None and st != P.MachState.HOLD and self.overload is None:
                 self.paused_total += self.clock() - self.paused_at
                 self.paused_at = None
+            if st == P.MachState.HOLD and self.overload and self.overload["stage"] == "holding":
+                self._overload_held()
             if self.running() and st in (P.MachState.SPINDLE_USER_ON, P.MachState.SPINDLE_USER_OFF):
                 on = st == P.MachState.SPINDLE_USER_ON
                 self.prompt = Prompt("spindle", "Spindle",
@@ -383,6 +394,19 @@ class RunPanel:
         elif kind == "toolchange_request":
             self._flush_run_time()                 # the time so far belongs to the old tool
             self._start_toolchange(info.get("tool", 0))
+        elif kind == "routine_done" and info.get("name") == "retract" and self.retract:
+            self.retract = None
+            if info["ok"]:
+                self._end_overload()
+                if m is not None:
+                    m.resume()
+            else:
+                self.overload = None
+                if m is not None:
+                    m.abort()
+                self.prompt = Prompt("error", "Spindle load pause",
+                                     "%s\n\nThe job was stopped." % info.get("message", ""),
+                                     [("ok", "OK", "value")])
         elif kind == "routine_done" and info.get("name") == "toolchange" and self.toolchange:
             tc, self.toolchange = self.toolchange, None
             if info["ok"]:
@@ -456,14 +480,41 @@ class RunPanel:
             return None
         return self.tooling.prompt(tc, self._units() == "in", "Abort job")
 
+    def overload_prompt(self):
+        """The card while a job is paused for high spindle load (built fresh each time)."""
+        o = self.overload
+        if o is None:
+            return None
+        head = ("The spindle load reached %d %% (limit %d %%), so the job paused."
+                % (round(o["load"]), o["limit"]))
+        r = self.retract
+        if r is not None and r.waiting is None:
+            return Prompt("load", "Spindle load", head + "\n\n" + (r.status or "Raising the bit."),
+                          [("abort", "Abort job", "abort")])
+        if r is not None:
+            text = (head + "\n\nThe bit is raised and the spindle is off. Check the bit and the "
+                    "work, then tap Resume: the spindle starts, the bit goes back down into the "
+                    "cut and the job carries on.")
+        else:
+            text = head + "\n\nTap Resume to carry on, or Abort."
+        return Prompt("load", "Spindle load", text,
+                      [("load_resume", "Resume", "go"), ("abort", "Abort job", "abort")])
+
     def current_prompt(self):
-        return self.toolchange_prompt() or self.prompt
+        return self.toolchange_prompt() or self.overload_prompt() or self.prompt
 
     def press(self, button):
         """Answer the current prompt."""
         m = self.machine
         if self.toolchange and self.tooling.press(self.toolchange, button):
             pass
+        elif button == "load_resume":
+            if self.retract is not None:
+                self.retract.confirm()             # routine_done then resumes the job
+            elif self.overload is not None:
+                self._end_overload()
+                if m is not None:
+                    m.resume()
         elif button == "m0_resume":
             if m is not None:
                 m.resume()
@@ -487,11 +538,61 @@ class RunPanel:
         if last is None or not self.running():
             return
         m = self.machine
+        self._watch_load(now)
         on = bool(m.status.get("spindle_on") or (m.spindle.get("rpm") or 0) > 0)
         if on and not self.paused() and self.toolchange is None:
             self._run_acc += min(max(now - last, 0.0), 2.0)
         if self._run_acc >= 60.0:                   # don't write the SD card every refresh
             self._flush_run_time()
+
+    # ------------------------------------------------------------ spindle load pause
+
+    def _watch_load(self, now):
+        """Setup > Spindle: pause the job when the load stays at / over the limit."""
+        m = self.machine
+        if not self.store.get("load_pause") or self.overload is not None or self.paused() or \
+                self.toolchange is not None or m.routine is not None:
+            self._load_since = None
+            return
+        load = m.spindle.get("load")
+        rpm, target = m.spindle.get("rpm") or 0, m.spindle.get("target") or 0
+        spun_up = rpm > 0 and (not target or rpm >= LOAD_SPINUP * target * m.overrides[1] / 100.0)
+        limit = int(self.store.get("load_pause_pct"))
+        if load is None or not spun_up or load < limit:
+            self._load_since = None
+            return
+        if self._load_since is None:
+            self._load_since = now
+        if now - self._load_since < LOAD_HOLD_S:
+            return
+        self._load_since = None
+        self.overload = {"load": load, "limit": limit, "stage": "holding"}
+        if self.paused_at is None:
+            self.paused_at = now
+        m.feed_hold()
+        if m.status["state"] == P.MachState.HOLD:
+            self._overload_held()
+
+    def _overload_held(self):
+        """The job is in feed hold: raise the bit (if set), else just wait for the user."""
+        m = self.machine
+        self.overload["stage"] = "paused"
+        if not self.store.get("load_retract") or m is None:
+            return
+        r = LoadRetract(self.store, spindle_rpm=m.spindle.get("rpm", 0),
+                        spindle_target=m.spindle.get("target", 0))
+        try:
+            m.run_routine(r, during_job=True)
+            self.retract = r
+        except RuntimeError as e:
+            self.prompt = Prompt("error", "Spindle load", "Couldn't raise the bit: %s. The job is "
+                                 "paused." % e, [("ok", "OK", "value")])
+
+    def _end_overload(self):
+        self.overload = None
+        if self.paused_at is not None:
+            self.paused_total += self.clock() - self.paused_at
+            self.paused_at = None
 
     def _flush_run_time(self):
         acc, self._run_acc = self._run_acc, 0.0

@@ -431,7 +431,34 @@ class SettingsScreen(Gtk.Box):
                    controller=True))]
         return self.page(self.section("Spindle type", mode, badge="Sent to controller"),
                          self.section("Timing", delay, badge="Sent to controller"),
-                         self.section("PWM", *pwm, badge="Sent to controller"))
+                         self.section("PWM", *pwm, badge="Sent to controller"),
+                         self._load_section())
+
+    def _load_section(self):
+        """Pause on high spindle load (ours, 2026-11-25). Pi-side settings."""
+        st, ed = self.store, self.ed
+        pause = self.check("Pause the job on high spindle load", lambda: st.get("load_pause"),
+                           lambda on: st.set("load_pause", bool(on)) and None,
+                           hint="When the load (the % on the Run screen) stays at or above the "
+                                "limit for half a second. Not while the spindle is speeding up. "
+                                "Needs a VFD spindle that reports load (Redline / Huanyang).")
+        limit = self.row("Load limit", self.value_button(
+            lambda: "%d %%" % st.get("load_pause_pct"), "Load limit",
+            "Pause when the spindle load reaches (%, 10 to 100):",
+            ed.set_load_pause_pct, integer=True, negative=False,
+            initial_fn=lambda: str(st.get("load_pause_pct"))))
+        retract = self.check("Raise the bit when it pauses", lambda: st.get("load_retract"),
+                             lambda on: st.set("load_retract", bool(on)) and None,
+                             hint="Z goes straight up and the spindle stops. Resume starts the "
+                                  "spindle, lowers the bit back into the cut (the last 5 mm "
+                                  "slowly) and carries on. Air-cut test this first.")
+
+        def shown():
+            on = bool(st.get("load_pause"))
+            limit.set_sensitive(on)
+            retract.set_sensitive(on)
+        self._refreshers.append(shown)
+        return self.section("Spindle load (gDeck)", pause, limit, retract)
 
     # ================================================================ Tools
 

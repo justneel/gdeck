@@ -423,7 +423,7 @@ class App:
             self.settings.tick()
         # a job card can be needed while another screen is shown
         if name != "run" and self.run.current_prompt() is not None and \
-                self.run.current_prompt().kind == "toolchange":
+                self.run.current_prompt().kind in ("toolchange", "load"):
             self.show("run")
         return True
 

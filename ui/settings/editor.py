@@ -96,6 +96,14 @@ class Editor:
     def set_powerup_imperial(self, on):
         self.store.set("imperial_units", bool(on))
 
+    def set_load_pause_pct(self, value):
+        """Setup > Spindle > Load limit (%): pause the job at this spindle load."""
+        v = int(round(float(value)))
+        if not 10 <= v <= 100:
+            return "The load limit must be 10 to 100 %."
+        self.store.set("load_pause_pct", v)
+        return None
+
     # ------------------------------------------------------------ G-code added to every job
 
     def job_gcode(self, key):

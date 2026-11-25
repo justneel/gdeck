@@ -106,7 +106,10 @@ SCHEMA = {
     # G-code added to every job (comm.gcode.preprocess): {"start" | "tool_before" | "tool_after" |
     # "end": [lines]}, like Buildbotics' program start / tool change / program end boxes
     "job_gcode": ("json", {}),
-    "home_xy_together": ("bool", True),           # re-homing: X and Y move together near home first
+    "home_xy_together": ("bool", True),
+    "load_pause": ("bool", False),                # pause the job when spindle load stays high
+    "load_pause_pct": ("int", 90),                # ... at or above this % (0xD3 torque)
+    "load_retract": ("bool", True),               # ... and raise the bit while paused           # re-homing: X and Y move together near home first
 }
 
 # RapidChange ATC parameter defaults (as RTS-X).

@@ -300,6 +300,9 @@ class FakeController:
             data = bytes([self.state, self.sysmode]) + struct.pack("<4f", *self.mpos) \
                 + struct.pack("<2f", 0, 0) + bytes([1 if self.spindle_rpm else 0])
             self._reply(P.Reply.STATUS_LITE, data)
+            if self.spindle_rpm:                 # the real one pushes 0xD3 (speed, torque) unasked
+                self._reply(P.Reply.SPINDLE_CURRENT, struct.pack(">Hh", self.spindle_rpm,
+                                                                 int(self.spindle_load * 10)))
 
     # ------------------------------------------------------------ motion
 

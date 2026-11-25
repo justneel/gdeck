@@ -36,6 +36,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Debug switches for air cuts: run a job without M3/M4 (spindle) and/or M8/M9 (coolant/outputs); log controller traffic | ⬜ |
 | G-code added to every job: at the start, before and after every tool change (e.g. dust boot up / down), at the end; modes it changes are put back | ⬜ |
 | Spindle load (%) next to the spindle speed while a job runs | ⬜ |
+| Pause the job when the spindle load stays above a limit (off by default); optionally raise the bit and stop the spindle while paused, then Resume spins up and goes back into the cut | ⬜ |
 | The job's run time stays on the Run screen after it finishes ("finished in …") | ⬜ |
 
 ### Probing

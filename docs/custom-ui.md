@@ -165,6 +165,15 @@ the UI switches to Run and shows a full-screen card.
   nothing else does (`Machine.m0_pause` holds the stream). Stock RTS-X 1.6.3 does the same. M1 is still refused.
 - **Spindle load:** "18000 rpm · load 42 %" next to the spindle override, from the torque RTS-X
   shows as its 0-100 bar (`0xD3` bytes 2-3, |signed| / 10); red from 90 %.
+- **Pause on high load (owner, 2026-11-25; Setup > Spindle > Spindle load, off by default):** when
+  the load stays at or above the limit (default 90 %) for 0.5 s, not while the spindle is below 90 %
+  of its target speed (spin-up), the job gets a feed hold and the card "Spindle load" shows the load
+  reached. With "Raise the bit when it pauses" (on by default) `comm.routines.LoadRetract` then runs:
+  system mode, Z straight up to the top of travel, spindle off; Resume (card or Start button)
+  spins the spindle back up (within 5 %), lowers rapid to 5 mm above the spot and the last 5 mm at
+  300 mm/min, leaves system mode and sends Cycle Start. Without it, Resume just continues. Paused
+  time doesn't count as run time. **TODO(hw):** that the controller allows system-mode moves during
+  a feed hold and resumes the program after them; air-cut test with a low limit first.
 - **Job G-code (forum, 2026-11-25):** Setup > Preferences > G-code added to every job: at the start,
   before every M6, after every M6, before the first M2 / M30 (or after the last line). Typed as lines
   separated by `|`, checked when saved (no M6 inside). Added on the Pi when the job is translated
@@ -270,6 +279,7 @@ Besides the machine's settings:
 | --- | --- |
 | General > Preferences | Show "Program complete" when a job ends; Empty the trash after N days; G-code added to every job (start, before / after each tool change, end) |
 | Machine | Homing (gDeck): "Re-homing: X and Y travel home together" (on by default) |
+| Spindle | Spindle load (gDeck): pause the job on high load (off), load limit (90 %), raise the bit when it pauses (on) |
 | Tool | Manual Tool Changes: track diameter, use it for probing, what a change asks for, diameter list |
 | I/O | Outputs on at start-up (4 checkboxes) |
 | Network | name, addresses, the upload page address; job-files share for the Mac (on/off, address); Wi-Fi scan / connect / forget (`sudo nmcli`, as RTS-X) |
