@@ -95,6 +95,12 @@ the UI switches to Run and shows a full-screen card.
 - File card: name, lines, size, lowest Z, estimated time, tools; problems (lines the controller
   can't run) in red, and then Start is refused. Change file (Files), Delete file after it runs,
   Start from line (warns that modal state isn't replayed yet).
+- **Travel check (2026-11-24):** a red error in the file card, from the moment the file loads
+  (homed or not) and re-checked on every refresh so it follows the work zero and tool offset,
+  says which axis overshoots and by how much; Start stays off while it shows. It fires when any move (cuts and rapids) would leave the machine's travel from the
+  current work zero: Setup's min/max travel minus the work offset (and the tool length offset on
+  Z), the same box the preview draws (`RunPanel.travel_problem`, `Toolpath.outside`). Axes the program
+  never sets, and axes after a G53 / G28 move, aren't checked (their position isn't known).
 - **Preview:** cairo, no OpenGL needed (RTS-X uses vispy/OpenGL with mouse-only camera modes). Top /
   Front / 3D / Fit buttons; rapids dashed, cuts blue, the part already run green, the tool orange.
   Big files are thinned while a finger is down and redrawn in full after.

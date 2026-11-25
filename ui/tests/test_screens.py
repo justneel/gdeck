@@ -168,6 +168,21 @@ class RunTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("past the bottom end", why)
 
+    def test_travel_problem_shows_on_load_and_follows_the_work_zero(self):
+        # Owner, 2026-11-24: the error must show when the file loads (before Start, even before
+        # homing) and change as soon as the work zero moves.
+        rig = Rig(homed=False)
+        self.assertIsNone(rig.run_panel.travel_problem())               # no file
+        rig.run_panel.load(rig.write("wide.nc", JOB[:-1] + ["G0 X95", "M30"]))
+        self.assertIn("X goes 0.0 to 95.0 mm", rig.run_panel.travel_problem())
+        self.assertEqual(rig.run_panel.can_start()[1], "Home the machine first.")
+        rig.fake.offset[0] = 0.0                                         # re-zero X further left
+        rig.run(10)
+        self.assertIsNone(rig.run_panel.travel_problem())
+        rig.fake.offset[0] = 20.0
+        rig.run(10)
+        self.assertIn("15.0 mm past the + end", rig.run_panel.travel_problem())
+
     def test_run_to_completion_with_popup_and_progress(self):
         rig = Rig()
         rig.run_panel.load(rig.write("job.nc", JOB))

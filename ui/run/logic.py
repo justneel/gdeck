@@ -195,13 +195,24 @@ class RunPanel:
             return False, "Machine not ready (%s)" % getattr(st, "name", st)
         if m.homed is None or not all(m.homed[:3]):
             return False, "Home the machine first."
+        if self.envelope()[0] is None:
+            return False, "Waiting for the work offset from the controller."
+        problem = self.travel_problem()
+        if problem:
+            return False, problem
+        return True, ""
+
+    def travel_problem(self):
+        """None, or why the loaded file would leave the machine's travel from the current work zero
+        (and tool length offset). Doesn't need homing or an idle machine, so the Run screen shows it
+        from the moment the file loads and updates it as the work zero changes (owner, 2026-11-24)."""
+        if self.file is None:
+            return None
         lo, hi = self.envelope()
         if lo is None:
-            return False, "Waiting for the work offset from the controller."
+            return None
         out = self.file.toolpath.outside(lo, hi)
-        if out:
-            return False, self._outside_text(out, lo, hi)
-        return True, ""
+        return self._outside_text(out, lo, hi) if out else None
 
     def envelope(self):
         """Machine travel in work coordinates (mm), as the controller counts work Z:

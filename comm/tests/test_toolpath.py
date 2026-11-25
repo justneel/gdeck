@@ -62,8 +62,8 @@ class MoveBoundsTests(unittest.TestCase):
         self.assertEqual((tp.move_lo[1], tp.move_hi[1]), (0.0, 0.0))
 
     def test_arc_bulge_counts(self):
-        tp = build(["G21 G90", "G0 X0 Y0", "G2 X20 Y0 I10 J0 F500"])   # half circle down to Y-10
-        self.assertAlmostEqual(tp.move_lo[1], -10.0, places=1)
+        tp = build(["G21 G90", "G0 X0 Y0", "G2 X20 Y0 I10 J0 F500"])   # CW half circle up to Y10
+        self.assertAlmostEqual(tp.move_hi[1], 10.0, places=1)
 
     def test_machine_moves_forget_the_axis(self):
         tp = build(["G21 G90", "G0 Z5", "G53 G0 Z0", "G0 X10"])

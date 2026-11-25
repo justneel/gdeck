@@ -128,7 +128,8 @@ class RunScreen(Gtk.Overlay):
         self.abort_btn = W.button("■  Abort", self._abort, "abort")
         for b in (self.start_btn, self.hold_btn, self.abort_btn):
             row.pack_start(b, True, True, 0)
-        self.why = W.label("", "hint", xalign=0.5)
+        self.why = W.label("", "hint", xalign=0.5, wrap=True)   # out-of-travel reasons are long
+        self.why.set_justify(Gtk.Justification.CENTER)
         v = W.vbox(6)
         v.pack_start(row, False, False, 0)
         v.pack_start(self.why, False, False, 0)
@@ -201,6 +202,22 @@ class RunScreen(Gtk.Overlay):
     def _envelope(self):
         return self.run.envelope()
 
+    def _show_problems(self, f):
+        """Red text in the file card: lines the controller can't run, and (checked on every
+        refresh, so it follows the work zero and tool offset) moves outside the machine's travel."""
+        parts = []
+        if f and f.errors:
+            first = "\n".join(str(e) for e in f.errors[:4])
+            more = "" if len(f.errors) <= 4 else "\n… and %d more" % (len(f.errors) - 4)
+            parts.append("Can't run this file:\n" + first + more)
+        travel = None if self.run.running() else self.run.travel_problem()
+        if travel:
+            parts.append(travel)
+        text = "\n\n".join(parts)
+        if text != self.problems.get_text() or bool(text) != self.problems.get_visible():
+            self.problems.set_text(text)
+            self.problems.set_visible(bool(text))
+
     def refresh(self):
         v = self.panel.view()
         self.topbar.refresh(v, self.tool_text())
@@ -211,15 +228,9 @@ class RunScreen(Gtk.Overlay):
             self.name.set_text(f.name if f else "No file loaded")
             self.info.set_text(" · ".join(run.info()) if f else
                                "Load a file from Files (or upload one from a laptop).")
-            if f and f.errors:
-                first = "\n".join(str(e) for e in f.errors[:4])
-                more = "" if len(f.errors) <= 4 else "\n… and %d more" % (len(f.errors) - 4)
-                self.problems.set_text("Can't run this file:\n" + first + more)
-                self.problems.show()
-            else:
-                self.problems.hide()
             if self.view.tp is not (f.toolpath if f else None):
                 self.view.set_toolpath(f.toolpath if f else None)
+        self._show_problems(f)
         line, total, frac, elapsed, left = run.progress()
         self.bar.set_fraction(frac)
         parts = []
@@ -261,5 +272,7 @@ class RunScreen(Gtk.Overlay):
         self.abort_btn.set_sensitive(running)
         self.from_line_btn.set_sensitive(ok)
         self.delete_box.set_sensitive(not running)
+        if not ok and why == run.travel_problem():
+            why = "Can't start: the job leaves the machine's travel (see above)."
         self.why.set_text("" if ok or running else why)
         self.cover.show_prompt(run.current_prompt())

@@ -160,6 +160,22 @@ def main():
     checks.append(("envelope Z counts the tool offset",
                    lo is not None and abs(lo[2] - (zmin - m.work_offset[2] - tlo)) < 1e-6))
 
+    # Work zero too close to the X end: the job would leave the machine, Start is refused
+    saved = list(fake.offset)
+    fake.offset[0] = app.store.get("axis_max_travel")[0] - 5.0
+    settle(app, 0.5)
+    app.run_screen.refresh()
+    snap(win, "30b_run_out_of_travel")
+    rs = app.run_screen
+    checks.append(("out of travel: red error, Start off",
+                   not rs.start_btn.get_sensitive() and rs.problems.get_visible() and
+                   "outside the machine's travel" in rs.problems.get_text()))
+    fake.offset[:] = saved
+    settle(app, 0.5)
+    app.run_screen.refresh()
+    checks.append(("re-zeroed: error gone", not rs.problems.get_visible() and
+                   rs.start_btn.get_sensitive()))
+
     # Run with the tool change
     rs = app.run_screen
     button_labelled(rs, "▶  Start").clicked()
