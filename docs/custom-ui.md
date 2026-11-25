@@ -52,7 +52,7 @@ uses them). A job with tool changes while Setup > Tool is RapidChange (set in RT
 
 | Request | Done how |
 | --- | --- |
-| More interactive web interface | Owner chose **upload only** for now: `ui/web/`. The touchscreen stays the only thing that moves the machine. |
+| More interactive web interface | 2026-11-25: status, Hold / Abort, alerts, file manager, HA API (`docs/web-ui.md`). Starting motion stays on the touchscreen. |
 | File list: bigger font, space between files | Files screen: 104 px rows, 34 px names, 10 px gaps |
 | Remember the movement method everywhere | Step / Joystick, step size and top speed are stored and shared by every jog panel (one `MachinePanel`) |
 | Setting for the "program ended" popup | Setup > General > Preferences |
@@ -301,7 +301,13 @@ Controller-held settings are sent with `0x82` as they change (as RTS-X) and read
 controller; Pi-side settings are ours (`~/.config/gdeck/settings.json`, seeded once from RTS-X.conf).
 Not here: RTS-X's tool setter **setup wizard**; RapidChange and the A axis are hidden (see above).
 
-## Web upload page (`ui/web/server.py`)
+## Web page (`ui/web/server.py`, `api.py`, `page.py`)
+
+Web interface v2 (2026-11-25, owner's picks in `docs/web-ui.md`): live status with a top-view
+toolpath, Hold / Abort (no Resume), "needs you" alerts with sound, a file manager over the job
+files, and a JSON / Server-Sent Events API for Home Assistant. Nothing starts motion from the web;
+anyone on the network can use it; alerts are a banner + beep in an open tab (no HTTPS). The
+paragraph below is about the address and the port.
 
 `http://<pi address>/` (port 80; Setup > Network shows it). The UI runs as `rtcnc`, which can't
 listen below 1024, and ufw only lets in 22/8000/8080, so the server listens on 8000 and at start-up
@@ -311,8 +317,7 @@ boot by netfilter-persistent, for RTS-X's own web UI on 8000. So normally our ch
 we only add it (not saved) if someone removed it. If that fails the page is
 on `:8000` and Setup > Network says so. Drop or choose G-code files; "Load it on
 the Run screen when it arrives" (remembered by the browser) loads the last uploaded file if no
-program is running, otherwise it is only saved. Lists the job files and the machine state. Nothing
-on the page moves the machine (owner's decision).
+program is running, otherwise it is only saved.
 
 ## Job-files share for the Mac (`ui/web/dav.py`, 2026-11-19)
 

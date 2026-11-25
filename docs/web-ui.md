@@ -1,4 +1,4 @@
-# Web interface v2: scope (2026-11-25, not built yet)
+# Web interface v2 (2026-11-25, built; fake controller only)
 
 Forum requests (Home Assistant patch for RTS-X, "remote UI needs a kill switch", file manager
 asks) and the owner's "more robust web interface". Today `ui/web/server.py` is **upload only**
@@ -65,11 +65,28 @@ the camera yet); MQTT client; a copy of stock RTS-X's remote UI.
 - Path handling as in `dav.py`: no `..`, symlinks resolved, must stay inside `~/gcode`.
 - Tests in `ui/tests/test_screens.py` (WebTests) through the real server, like ShareTests.
 
-## Decisions for the owner
+## Decisions (owner, 2026-11-25: "use your picks")
 
-1. Remote **Resume** after Hold: allow it, or Hold / Abort only?
-2. **Access:** anyone on the home network (as today), or a PIN for the stop buttons / file deletes?
-3. **Alerts:** banner + sound in an open tab is enough, or set up HTTPS (self-signed) so the browser
-   can show real notifications?
-4. **Phase 4** (Home Assistant API): build it, and may it switch outputs?
-5. Order: files first (1 → 4), or live status + stop buttons first?
+1. No remote Resume: Hold and Abort only.
+2. Anyone on the home network, no PIN (as the upload page and the share).
+3. Alerts: banner, page title and a beep in an open tab ("Sound on" button: browsers only play
+   sound after a click). No HTTPS, so no system notifications.
+4. Phase 4 built; outputs switch from the API only while no job or routine runs.
+5. Order: status and stop buttons, then files, then the API (all in the first version).
+
+## As built
+
+- `ui/web/api.py` (`WebApi`, no HTTP, tested directly and through the server), `ui/web/page.py`
+  (the page), `ui/web/server.py` (routes, listed in its docstring). The app feeds it Machine events
+  and a tick per refresh (`ui/app.py`).
+- Toolpath: `/api/toolpath.bin` sends the loaded file's segments as float32 / int32 / uint8 arrays
+  (about 21 bytes a segment, cached per file); the page draws cuts in blue, the done part grey
+  (by file line), rapids dashed, the bit orange.
+- Files: paths are relative to `~/gcode`; `..`, hidden names and symlinks out are refused. The
+  running file (or a folder holding it) can't be moved, renamed or deleted; renaming or moving the
+  loaded file keeps it loaded. Delete goes to the gDeck trash.
+- POSTs need the header `X-gDeck: 1` (no CORS is ever allowed, so another website can't use your
+  browser to abort a job). HA example: `rest_command` with that header for `/api/abort`, a
+  `rest` sensor on `/api/status`.
+- Unverified on the Pi: load of a 1 s status poll per open tab, SSE through the port-80 redirect,
+  folder upload from Safari / Chrome on the owner's Mac and phone.

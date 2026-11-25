@@ -1,7 +1,12 @@
-"""Web upload page: send G-code files to the machine from a laptop or phone on the same network.
+"""Web page: live status, job files and the stop buttons, from a laptop or phone on the same network.
 
-Upload only, by the owner's choice (2026-11-15): the touchscreen stays the only place that moves
-the machine. Address: http://<pi address>/ (port 80, owner's choice 2026-11-16).
+Scope (owner, 2026-11-25; docs/web-ui.md): watch the job (state, position, progress, top-view
+toolpath, spindle load, "needs you" alerts with sound), manage the job files (folders, rename,
+move, delete to the trash, folder uploads, download, load on the touchscreen) and Hold / Abort a
+running job. Nothing here starts motion: Start, Resume, jog, home, probe, zero and settings stay on
+the touchscreen (the 2026-11-15 "upload only" rule, widened only by the stop buttons). Hold / Abort
+are not an E-stop: they need the network, the Pi and gDeck working. Anyone on the network can use
+it (owner's choice). Address: http://<pi address>/ (port 80, owner's choice 2026-11-16).
 
 Port 80: the UI runs as rtcnc, which can't listen below 1024, and ufw on the factory image only
 lets in 22, 8000 and 8080. So the server listens on 8000 (as before; stock RTS-X uses 8000 for its
@@ -16,14 +21,29 @@ Python stdlib only (http.server in a background thread). Files go into the job f
 Each upload can ask to be loaded on the Run screen ("Load it"); that happens only if no program
 is running (RunPanel.upload decides, on the GTK main thread).
 
-  GET  /              the page
-  GET  /api/files     job files [{name, size, mtime}]
-  GET  /api/status    {state, file, running}
-  PUT  /api/upload?name=<file>&load=0|1   body = the file  ->  {ok, loaded, message}
+  GET  /                      the page (ui/web/page.py)
+  GET  /api/status            live status (WebApi.status); also for Home Assistant
+  GET  /api/events            Server-Sent Events: job_started / job_finished / job_aborted / error /
+                              m0_pause / toolchange_waiting / hold / abort / estop (JSON per event)
+  GET  /api/events/recent?after=<id>   the same, as a list (for pollers)
+  GET  /api/toolpath          loaded file's toolpath summary; /api/toolpath.bin the segments
+  GET  /api/ls?dir=<rel>      folders and files; /api/info?path= details; /api/download?path=
+  GET  /api/trash             trash items
+  GET  /api/files             job files in the top folder [{name, size, mtime}] (old page)
+  POST /api/hold | /api/abort                         a running job only
+  POST /api/mkdir {dir, name} | /api/rename {path, name} | /api/move {paths, to}
+       /api/delete {paths} | /api/restore {ids} | /api/purge {ids} | /api/load {path}
+       /api/output {n, on}                            only while no job or routine runs
+  PUT  /api/upload?name=<file or sub/folder/file>&dir=<rel>&load=0|1   body = the file
   /carve/...          the job-files share (WebDAV for Finder, ui/web/dav.py), only while it's on
+
+POSTs must carry the header "X-gDeck: 1": a page on another site can't add it without a CORS
+preflight, which this server never allows, so it can't make your browser abort a job.
 """
 import json
 import os
+import queue
+import shutil
 import subprocess
 import threading
 import urllib.parse
@@ -31,6 +51,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ..files import logic as F
 from . import dav
+from .api import WebError, file_info
+from .page import PAGE
 
 PORT = 8000            # what the server listens on
 PUBLIC_PORT = 80       # what people type (redirected to PORT)
@@ -57,12 +79,13 @@ class Bridge:
     """What the page needs from the app. Calls that touch the UI run through `in_main`
     (GLib.idle_add in the app, direct in tests)."""
 
-    def __init__(self, job_dir, status, uploaded, in_main=None, share=None):
+    def __init__(self, job_dir, status, uploaded, in_main=None, share=None, api=None):
         self.job_dir = job_dir          # callable -> folder
         self.status = status            # callable -> dict
         self.uploaded = uploaded        # callable(path, load) -> (loaded, message)
         self.in_main = in_main or (lambda fn: fn())
         self.share = None               # dav.Share while the job-files share is on, else None
+        self.api = api                  # ui.web.api.WebApi (None: only the old upload routes)
 
     def call(self, fn, timeout=10.0):
         """Run fn on the main thread and wait for its result."""
@@ -116,29 +139,172 @@ def make_handler(bridge):
         def do_HEAD(self):
             self._dav()
 
+        def _send(self, code, data, ctype, extra=()):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            for k, v in extra:
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _api(self, fn, timeout=10.0):
+            """Run fn on the main thread; WebError -> its code, anything else -> 500."""
+            try:
+                return 200, bridge.call(fn, timeout)
+            except WebError as e:
+                return e.code, {"ok": False, "message": e.message}
+            except TimeoutError as e:
+                return 503, {"ok": False, "message": str(e)}
+            except Exception as e:                       # noqa: BLE001  report, keep serving
+                return 500, {"ok": False, "message": "%s: %s" % (type(e).__name__, e)}
+
         def do_GET(self):
             if self._is_dav():
                 return self._dav()
             url = urllib.parse.urlparse(self.path)
-            if url.path in ("/", "/index.html"):
-                data = PAGE.encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-            elif url.path == "/api/files":
+            q = urllib.parse.parse_qs(url.query)
+            arg = lambda k, d="": (q.get(k) or [d])[0]      # noqa: E731
+            api = bridge.api
+            path = url.path
+            if path in ("/", "/index.html"):
+                self._send(200, PAGE.encode(), "text/html; charset=utf-8")
+            elif path == "/api/files":
                 folder = bridge.job_dir()
                 files = [{"name": e.name, "size": e.size, "mtime": e.mtime}
                          for e in F.list_dir(folder, "date") if not e.is_dir]
                 self._json(200, files)
-            elif url.path == "/api/status":
+            elif path == "/api/status":
+                code, obj = self._api(api.status if api else bridge.status, 3.0)
+                self._json(code, obj)
+            elif api is None:
+                self._json(404, {"error": "not found"})
+            elif path == "/api/events":
+                self._events(api, int(arg("after", "0") or 0))
+            elif path == "/api/events/recent":
+                self._json(200, api.events.recent(int(arg("after", "0") or 0)))
+            elif path == "/api/toolpath":
+                self._json(*self._api(api.toolpath_meta))
+            elif path == "/api/toolpath.bin":
+                code, data = self._api(api.toolpath_bin, 20.0)
+                if code == 200:
+                    self._send(200, data, "application/octet-stream")
+                else:
+                    self._json(code, data)
+            elif path == "/api/ls":
+                self._json(*self._api(lambda: api.ls(arg("dir"))))
+            elif path == "/api/trash":
+                self._json(*self._api(api.trash_list))
+            elif path == "/api/info":
                 try:
-                    self._json(200, bridge.call(bridge.status, 3.0))
-                except Exception as e:
-                    self._json(503, {"error": str(e)})
+                    p = api.path(arg("path"))
+                    if not os.path.isfile(p):
+                        raise WebError(400, "Not a file.")
+                    vel = api.store.get("axis_velocity")
+                    self._json(200, file_info(p, min(vel[0], vel[1])))
+                except WebError as e:
+                    self._json(e.code, {"ok": False, "message": e.message})
+                except OSError as e:
+                    self._json(500, {"ok": False, "message": str(e)})
+            elif path == "/api/download":
+                self._download(api, arg("path"))
             else:
                 self._json(404, {"error": "not found"})
+
+        def _download(self, api, rel):
+            try:
+                p = api.path(rel)
+                if not os.path.isfile(p):
+                    raise WebError(400, "Not a file.")
+                size = os.path.getsize(p)
+                name = os.path.basename(p)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(size))
+                self.send_header("Content-Disposition",
+                                 "attachment; filename*=UTF-8''%s" % urllib.parse.quote(name))
+                self.end_headers()
+                with open(p, "rb") as f:
+                    shutil.copyfileobj(f, self.wfile, 65536)
+            except WebError as e:
+                self._json(e.code, {"ok": False, "message": e.message})
+
+        def _events(self, api, after):
+            """Server-Sent Events until the client goes away (keep-alive comment every 15 s)."""
+            q = api.events.subscribe()
+            self.close_connection = True
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                for ev in api.events.recent(after):
+                    self._sse(ev)
+                while True:
+                    try:
+                        ev = q.get(timeout=15.0)
+                    except queue.Empty:
+                        self.wfile.write(b": keep-alive\n\n")
+                        self.wfile.flush()
+                        continue
+                    if ev is None:
+                        return
+                    if ev["id"] > after:
+                        self._sse(ev)
+            except (OSError, ValueError):
+                pass
+            finally:
+                api.events.unsubscribe(q)
+
+        def _sse(self, ev):
+            self.wfile.write(("id: %d\nevent: %s\ndata: %s\n\n" % (
+                ev["id"], ev["type"], json.dumps(ev))).encode())
+            self.wfile.flush()
+
+        def do_POST(self):
+            url = urllib.parse.urlparse(self.path)
+            api = bridge.api
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                n = -1
+            if n < 0 or n > 1 << 20:
+                self.close_connection = True
+                return self._json(413, {"ok": False, "message": "Too big"})
+            raw = self.rfile.read(n) if n else b""
+            if api is None:
+                return self._json(404, {"error": "not found"})
+            if self.headers.get("X-gDeck") != "1":
+                return self._json(403, {"ok": False, "message": "Missing X-gDeck header"})
+            try:
+                body = json.loads(raw or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError
+            except ValueError:
+                return self._json(400, {"ok": False, "message": "Body must be a JSON object"})
+            g = body.get
+            lst = lambda k: [str(x) for x in (g(k) or []) if isinstance(x, str)]   # noqa: E731
+            routes = {
+                "/api/hold": lambda: api.hold(),
+                "/api/abort": lambda: api.abort(),
+                "/api/mkdir": lambda: api.mkdir(str(g("dir", "")), str(g("name", ""))),
+                "/api/rename": lambda: api.rename(str(g("path", "")), str(g("name", ""))),
+                "/api/move": lambda: api.move(lst("paths"), str(g("to", ""))),
+                "/api/delete": lambda: api.delete(lst("paths")),
+                "/api/restore": lambda: api.restore(lst("ids")),
+                "/api/purge": lambda: api.purge(lst("ids")),
+                "/api/load": lambda: api.load(str(g("path", ""))),
+                "/api/output": lambda: api.set_output(g("n"), bool(g("on"))),
+            }
+            fn = routes.get(url.path)
+            if fn is None:
+                return self._json(404, {"error": "not found"})
+            code, res = self._api(fn)
+            if code == 200:
+                res = {"ok": True, "message": res}
+            self._json(code, res)
 
         def do_PUT(self):
             if self._is_dav():
@@ -150,6 +316,7 @@ def make_handler(bridge):
                 return
             q = urllib.parse.parse_qs(url.query)
             name = (q.get("name") or [""])[0]
+            sub = (q.get("dir") or [""])[0]
             load = (q.get("load") or ["0"])[0] == "1"
             try:
                 n = int(self.headers.get("Content-Length", "0"))
@@ -161,7 +328,14 @@ def make_handler(bridge):
                 return
             data = self.rfile.read(n)
             try:
-                path = F.save_upload(name, data, bridge.job_dir())
+                if bridge.api is not None:
+                    folder, name = bridge.api.upload_target(sub, name)
+                else:
+                    folder = bridge.job_dir()
+                path = F.save_upload(name, data, folder)
+            except WebError as e:
+                self._json(e.code, {"ok": False, "loaded": False, "message": e.message})
+                return
             except (ValueError, OSError) as e:
                 self._json(400, {"ok": False, "loaded": False, "message": str(e)})
                 return
@@ -204,94 +378,9 @@ class UploadServer:
         return True
 
     def stop(self):
+        if self.bridge.api is not None:
+            self.bridge.api.events.close()
         if self.httpd:
             self.httpd.shutdown()
             self.httpd.server_close()
             self.httpd = None
-
-
-PAGE = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CNC upload</title>
-<style>
-:root { --bg:#16191d; --card:#1f252b; --line:#2f3840; --text:#e8ecef; --dim:#9aa7b2;
-        --go:#138a6a; --warn:#c98a1b; --bad:#b3362c; }
-* { box-sizing:border-box; }
-body { margin:0; background:var(--bg); color:var(--text); font:17px/1.45 system-ui, sans-serif; }
-main { max-width:760px; margin:0 auto; padding:20px 16px 48px; }
-h1 { font-size:24px; margin:0 0 4px; } .dim { color:var(--dim); }
-#status { margin:0 0 18px; }
-.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; margin-bottom:18px; }
-#drop { border:2px dashed #3a4b59; border-radius:10px; padding:34px 16px; text-align:center; cursor:pointer; }
-#drop.over { border-color:var(--go); background:#13261f; }
-label.opt { display:flex; gap:10px; align-items:flex-start; margin-top:14px; }
-label.opt input { width:22px; height:22px; margin-top:2px; }
-button { font:inherit; background:var(--go); color:#fff; border:0; border-radius:8px; padding:10px 18px; }
-.bar { height:10px; background:#0d0f12; border-radius:6px; overflow:hidden; margin-top:12px; display:none; }
-.bar > div { height:100%; width:0; background:var(--go); }
-#log div { padding:6px 0; border-bottom:1px solid var(--line); }
-.ok { color:#6fd58a; } .err { color:#ff8a7e; }
-table { width:100%; border-collapse:collapse; } td { padding:8px 4px; border-bottom:1px solid var(--line); }
-td.r { text-align:right; color:var(--dim); white-space:nowrap; }
-</style></head><body><main>
-<h1>Send files to the CNC</h1>
-<p id="status" class="dim">Connecting...</p>
-<div class="card">
-  <div id="drop">Drop G-code files here, or <button id="pick" type="button">Choose files</button>
-    <input id="file" type="file" multiple accept=".nc,.gcode,.ngc,.tap,.cnc,.gc,.txt" hidden></div>
-  <label class="opt"><input type="checkbox" id="load">
-    <span>Load it on the Run screen when it arrives<br><span class="dim">Only if no program is
-    running. With several files, the last one is loaded.</span></span></label>
-  <div class="bar" id="bar"><div></div></div>
-  <div id="log"></div>
-</div>
-<div class="card"><b>Job files</b> <span class="dim">(newest first)</span>
-  <table id="files"></table></div>
-<p class="dim">Upload only. Start, stop and jog from the touchscreen.</p>
-</main><script>
-const $ = s => document.querySelector(s);
-const loadBox = $("#load");
-try { loadBox.checked = localStorage.getItem("gdeck-load") === "1"; } catch (e) {}
-loadBox.onchange = () => { try { localStorage.setItem("gdeck-load", loadBox.checked ? "1" : "0"); } catch (e) {} };
-function size(n) { return n < 1024 ? n + " B" : n < 1048576 ? (n/1024).toFixed(1) + " KB" : (n/1048576).toFixed(1) + " MB"; }
-function esc(s) { return s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
-function log(text, cls) { const d = document.createElement("div"); d.className = cls || ""; d.textContent = text; $("#log").prepend(d); }
-async function refresh() {
-  try {
-    const s = await (await fetch("/api/status")).json();
-    $("#status").textContent = (s.state || "?") + (s.file ? " · loaded: " + s.file : " · no file loaded") + (s.running ? " · program running" : "");
-  } catch (e) { $("#status").textContent = "Touchscreen not answering"; }
-  try {
-    const f = await (await fetch("/api/files")).json();
-    $("#files").innerHTML = f.slice(0, 60).map(x => "<tr><td>" + esc(x.name) + "</td><td class=r>" + size(x.size) + "</td><td class=r>" + new Date(x.mtime*1000).toLocaleString() + "</td></tr>").join("") || "<tr><td class=dim>No files yet</td></tr>";
-  } catch (e) {}
-}
-function upload(file, load) {
-  return new Promise(res => {
-    const x = new XMLHttpRequest();
-    x.open("PUT", "/api/upload?name=" + encodeURIComponent(file.name) + "&load=" + (load ? 1 : 0));
-    const bar = $("#bar"), fill = bar.firstElementChild;
-    bar.style.display = "block"; fill.style.width = "0";
-    x.upload.onprogress = e => { if (e.lengthComputable) fill.style.width = (100 * e.loaded / e.total) + "%"; };
-    x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch (e) {}
-      log(r.message || (file.name + ": " + x.status), r.ok ? "ok" : "err"); res(); };
-    x.onerror = () => { log(file.name + ": upload failed", "err"); res(); };
-    x.send(file);
-  });
-}
-async function send(files) {
-  files = Array.from(files);
-  for (let i = 0; i < files.length; i++) await upload(files[i], loadBox.checked && i === files.length - 1);
-  $("#bar").style.display = "none"; refresh();
-}
-$("#pick").onclick = e => { e.stopPropagation(); $("#file").click(); };
-$("#drop").onclick = () => $("#file").click();
-$("#file").onchange = e => send(e.target.files);
-const drop = $("#drop");
-drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
-drop.ondragleave = () => drop.classList.remove("over");
-drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); send(e.dataTransfer.files); };
-refresh(); setInterval(refresh, 5000);
-</script></body></html>
-"""

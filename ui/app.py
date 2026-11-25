@@ -48,6 +48,7 @@ from .tools.logic import ToolsPanel, startup_outputs  # noqa: E402
 from .tools.screen import ToolsScreen  # noqa: E402
 from .web.dav import Share  # noqa: E402
 from .web.server import Bridge, UploadServer  # noqa: E402
+from .web.api import WebApi  # noqa: E402
 
 POLL_MS = 10
 REFRESH_MS = 100
@@ -186,9 +187,14 @@ class App:
         self.nav = NavBar(self.show)
         root.pack_start(self.nav, False, False, 0)
         self.web = None
+        self.web_api = None
         if web:
-            self.web = UploadServer(Bridge(F.job_dir, self._web_status, self.run.upload,
-                                           in_main=GLib.idle_add))
+            bridge = Bridge(F.job_dir, self._web_status, self.run.upload, in_main=GLib.idle_add)
+            self.web_api = WebApi(lambda: self.conn.machine, self.run, self.panel, self.store,
+                                  self.trash, job_dir=F.job_dir,
+                                  busy_paths=lambda: bridge.share.busy_paths() if bridge.share else ())
+            bridge.api = self.web_api
+            self.web = UploadServer(bridge)
         self.store.listen(lambda key, _v: key == "file_share" and self._apply_share())
 
     # ------------------------------------------------------------ pages
@@ -306,6 +312,8 @@ class App:
         in_job = self.run.running()
         self.panel.on_event(kind, **info)
         self.run.on_event(kind, **info)
+        if self.web_api is not None:
+            self.web_api.on_event(kind, **info)
         self.tools.on_event(kind, **info)
         self.probe.on_event(kind, **info)
         m = self.conn.machine
@@ -483,6 +491,8 @@ class App:
 
     def _refresh(self):
         self.run.tick()                  # tool run time, whatever screen is shown
+        if self.web_api is not None:
+            self.web_api.tick()          # web page "needs you" alerts
         name = self.stack.get_visible_child_name()
         scr = self.screens.get(name)
         if scr is not None and name != "settings":

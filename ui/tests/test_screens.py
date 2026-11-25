@@ -835,7 +835,7 @@ class WebTests(unittest.TestCase):
         base = "http://127.0.0.1:%d" % port
         try:
             page = urllib.request.urlopen(base + "/").read().decode()
-            self.assertIn("Send files to the CNC", page)
+            self.assertIn("Job files", page)
             req = urllib.request.Request(base + "/api/upload?name=part.nc&load=1",
                                          data="\n".join(JOB).encode(), method="PUT")
             r = json.loads(urllib.request.urlopen(req).read())
@@ -846,6 +846,185 @@ class WebTests(unittest.TestCase):
             self.assertEqual(rig.run_panel.file.name, "part.nc")
         finally:
             srv.stop()
+
+
+class WebPageTests(unittest.TestCase):
+    """Web interface v2 (docs/web-ui.md, owner 2026-11-25) through the real server."""
+
+    def setUp(self):
+        from ui.web.api import WebApi
+        self.rig = rig = Rig()
+        rig.machine_panel = rig.panel
+        self.api = WebApi(lambda: rig.machine, rig.run_panel, rig.panel, rig.store, rig.trash,
+                          job_dir=lambda: rig.jobs, clock=rig.clock)
+        b = Bridge(lambda: rig.jobs, lambda: {}, rig.run_panel.upload, api=self.api)
+        self.srv = UploadServer(b, port=0, public_port=None, host="127.0.0.1")
+        self.assertTrue(self.srv.start(), self.srv.error)
+        self.base = "http://127.0.0.1:%d" % self.srv.httpd.server_address[1]
+
+    def tearDown(self):
+        self.srv.stop()
+
+    def get(self, path):
+        import urllib.error
+        try:
+            r = urllib.request.urlopen(self.base + path)
+            return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.read()
+
+    def jget(self, path):
+        code, data = self.get(path)
+        return code, json.loads(data)
+
+    def post(self, path, body=None, header=True):
+        import urllib.error
+        req = urllib.request.Request(self.base + path, data=json.dumps(body or {}).encode(),
+                                     method="POST", headers={"X-gDeck": "1"} if header else {})
+        try:
+            r = urllib.request.urlopen(req)
+            return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read())
+
+    def put(self, name, text, d="", load=0):
+        req = urllib.request.Request(self.base + "/api/upload?name=%s&dir=%s&load=%d" % (
+            urllib.parse.quote(name), urllib.parse.quote(d), load), data=text.encode(), method="PUT")
+        return json.loads(urllib.request.urlopen(req).read())
+
+    def test_status_and_toolpath(self):
+        rig = self.rig
+        rig.run_panel.load(rig.write("job.nc", JOB))
+        code, st = self.jget("/api/status")
+        self.assertEqual(code, 200)
+        self.assertEqual(st["file"], "job.nc")
+        self.assertEqual([a["axis"] for a in st["axes"]], ["X", "Y", "Z"])
+        self.assertFalse(st["can_stop"])
+        for k in ("progress", "feed", "spindle", "outputs", "prompt", "tool_pos"):
+            self.assertIn(k, st)
+        code, meta = self.jget("/api/toolpath")
+        n = meta["segments"]
+        self.assertGreater(n, 0)
+        code, data = self.get("/api/toolpath.bin")
+        self.assertEqual(len(data), n * 21)
+        x1 = struct.unpack("<%df" % n, data[8 * n:12 * n])
+        self.assertIn(50.0, [round(v, 3) for v in x1])
+
+    def test_hold_and_abort_only_while_running_and_need_the_header(self):
+        rig = self.rig
+        code, r = self.post("/api/hold")
+        self.assertEqual(code, 409)
+        rig.run_panel.load(rig.write("long.nc", ["G21", "G0 Z5"] + ["G1 X%d F100" % (i % 40) for i in range(400)]
+                                     + ["M30"]))
+        self.assertIsNone(rig.run_panel.start())
+        rig.until(lambda: rig.machine.status["state"] == P.MachState.CYCLE)
+        self.assertEqual(self.post("/api/abort", header=False)[0], 403)      # another site can't
+        self.assertTrue(rig.run_panel.running())
+        code, r = self.post("/api/hold")
+        self.assertEqual(code, 200, r)
+        rig.run(5)
+        self.assertTrue(rig.run_panel.paused())
+        self.assertIn(0x04, rig.fake.opcodes())
+        self.assertEqual(self.post("/api/output", {"n": 0, "on": True})[0], 409)   # not during a job
+        code, r = self.post("/api/abort")
+        self.assertEqual(code, 200, r)
+        self.assertFalse(rig.run_panel.running())
+        self.assertEqual(self.post("/api/resume")[0], 404)                   # no remote Resume
+
+    def test_files(self):
+        rig = self.rig
+        self.assertEqual(self.post("/api/mkdir", {"dir": "", "name": "signs"})[0], 200)
+        r = self.put("a.nc", "G0 X1\n")
+        self.assertTrue(r["ok"], r)
+        r = self.put("project/parts/b.nc", "G0 X2\n", d="signs")        # folder upload
+        self.assertTrue(os.path.exists(os.path.join(rig.jobs, "signs", "project", "parts", "b.nc")))
+        code, ls = self.jget("/api/ls?dir=")
+        self.assertEqual([f["name"] for f in ls["folders"]], ["signs"])
+        self.assertEqual([f["name"] for f in ls["files"]], ["a.nc"])
+        self.assertEqual(self.post("/api/rename", {"path": "a.nc", "name": "front.nc"})[0], 200)
+        self.assertEqual(self.post("/api/rename", {"path": "front.nc", "name": "front.pdf"})[0], 400)
+        self.assertEqual(self.post("/api/move", {"paths": ["front.nc"], "to": "signs"})[0], 200)
+        self.assertTrue(os.path.exists(os.path.join(rig.jobs, "signs", "front.nc")))
+        self.assertEqual(self.post("/api/move", {"paths": ["signs"], "to": "signs/project"})[0], 400)
+        # outside the job files
+        self.assertEqual(self.jget("/api/ls?dir=..")[0], 400)
+        self.assertEqual(self.post("/api/delete", {"paths": ["../cfg"]})[0], 400)
+        self.assertEqual(self.get("/api/download?path=../cfg/settings.json")[0], 400)
+        code, data = self.get("/api/download?path=signs/front.nc")
+        self.assertEqual(data, b"G0 X1\n")
+        code, info = self.jget("/api/info?path=signs/front.nc")
+        self.assertEqual((info["lines"], info["error_count"]), (1, 0))
+        # delete -> trash -> restore / purge
+        self.assertEqual(self.post("/api/delete", {"paths": ["signs/front.nc", "signs/project"]})[0], 200)
+        code, trash = self.jget("/api/trash")
+        self.assertEqual(sorted(t["name"] for t in trash), ["front.nc", "project"])
+        fid = next(t["id"] for t in trash if t["name"] == "front.nc")
+        self.assertEqual(self.post("/api/restore", {"ids": [fid]})[0], 200)
+        self.assertTrue(os.path.exists(os.path.join(rig.jobs, "signs", "front.nc")))
+        pid = next(t["id"] for t in trash if t["name"] == "project")
+        self.assertEqual(self.post("/api/purge", {"ids": [pid]})[0], 200)
+        self.assertEqual(self.jget("/api/trash")[1], [])
+        # load on the touchscreen
+        code, r = self.post("/api/load", {"path": "signs/front.nc"})
+        self.assertEqual(code, 200, r)
+        self.assertEqual(rig.run_panel.file.name, "front.nc")
+        self.assertEqual(self.jget("/api/ls?dir=signs")[1]["loaded"], "signs/front.nc")
+        self.post("/api/rename", {"path": "signs/front.nc", "name": "back.nc"})   # loaded: follows
+        self.assertEqual(rig.run_panel.file.name, "back.nc")
+
+    def test_running_file_cant_be_moved_or_deleted(self):
+        rig = self.rig
+        os.makedirs(os.path.join(rig.jobs, "d"))
+        p = os.path.join(rig.jobs, "d", "run.nc")
+        with open(p, "w") as f:
+            f.write("\n".join(["G21", "G0 Z5"] + ["G1 X%d F100" % (i % 40) for i in range(400)] + ["M30"]))
+        rig.run_panel.load(p)
+        rig.run_panel.start()
+        rig.run(3)
+        self.assertEqual(self.post("/api/delete", {"paths": ["d"]})[0], 409)
+        self.assertEqual(self.post("/api/move", {"paths": ["d/run.nc"], "to": ""})[0], 409)
+        self.assertEqual(self.post("/api/load", {"path": "d/run.nc"})[0], 409)
+        self.assertTrue(os.path.exists(p))
+        rig.run_panel.abort()
+
+    def test_events_stream_and_alerts(self):
+        import threading
+        rig, got = self.rig, []
+
+        def reader():
+            r = urllib.request.urlopen(self.base + "/api/events", timeout=10)
+            for raw in r:
+                line = raw.decode().strip()
+                if line.startswith("data:"):
+                    got.append(json.loads(line[5:]))
+                    if got[-1]["type"] == "job_finished":
+                        return
+        t = threading.Thread(target=reader, daemon=True)
+        t.start()
+        time.sleep(0.2)
+        rig.run_panel.load(rig.write("e.nc", JOB))
+        self.api.on_event("program_start")
+        rig.run_panel.start()
+        rig.until(lambda: rig.run_panel.last_result == "complete")
+        self.api.on_event("done", job="program")
+        t.join(5)
+        self.assertEqual([e["type"] for e in got], ["job_started", "job_finished"])
+        self.assertEqual(got[1]["file"], "e.nc")
+        code, recent = self.jget("/api/events/recent?after=%d" % got[0]["id"])
+        self.assertEqual([e["type"] for e in recent], ["job_finished"])
+
+    def test_toolchange_waiting_alert_repeats_after_a_minute(self):
+        from ui.card import Prompt
+        rig = self.rig
+        rig.run_panel.prompt = Prompt("toolchange", "Tool change", "Put T2 in")
+        self.api.tick()
+        rig.clock.t += 61
+        self.api.tick()
+        self.api.tick()
+        kinds = [(e["type"], e.get("again")) for e in self.api.events.recent()]
+        self.assertEqual(kinds, [("toolchange_waiting", False), ("toolchange_waiting", True)])
 
 
 class ShareTests(unittest.TestCase):

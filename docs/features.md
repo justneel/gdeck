@@ -62,6 +62,11 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Feature | Status |
 | --- | --- |
 | Network drive for job files: Finder → Connect to Server `http://<pi>/carve/` (WebDAV, nothing to install on the Pi; off by default) | ⬜ |
+| Web page `http://<pi>/`: live job status (progress, time left, feed, spindle speed and load, positions) with a top-view toolpath that greys out as it cuts | ⬜ |
+| Web page: Hold and Abort a running job (nothing on the page starts motion; not an E-stop) | ⬜ |
+| Web page: "needs you" banner and beep for a tool change (again after a minute), M0 pause, error, E-stop, job finished | ⬜ |
+| Web page: job files with folders, rename, move, multi-select, delete to the trash and restore, folder uploads, download, file details, load on the touchscreen | ⬜ |
+| Home Assistant / script API: `/api/status` (incl. outputs and inputs), `/api/events` (Server-Sent Events), outputs switchable while no job runs | ⬜ |
 | Trash with restore; empties itself after N days | ⬜ |
 
 ### Machine, jogging and setup
@@ -118,8 +123,8 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 - **Tool setter setup wizard.**
 - **Spindle warm-up button.**
 - **USB camera.**
-- **Stock's remote web UI.** gDeck's web page only uploads files and shows the machine state;
-  nothing on it moves the machine.
+- **Starting a job, jogging, homing or settings from the web.** gDeck's web page watches the job,
+  manages files and can Hold or Abort; everything that starts motion stays on the touchscreen.
 - **G92.** Not supported, same as stock today.
 - **Updates.** gDeck doesn't update itself or RTS-X; stock RTS-X still installs its own updates.
 - Only the Redline HMI's Pi image (not the Windows / Mac / Linux desktop versions of RTS-X).
