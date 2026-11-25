@@ -31,6 +31,11 @@ from comm import protocol as P
 from comm.gcode import GcodeError
 from comm.machine import MANUAL_OK
 from comm.routines import Homing
+from comm.routines.homing import AXES as HOME_AXES
+
+# Park before shutdown: this far from each X/Y/Z home end = homing's coarse back-off, where its slow
+# (fine) pass starts. The next homing then only needs the slow pass (comm.routines.homing).
+PARK_CLEARANCE_MM = {a: abs(HOME_AXES[a][3]) for a in "XYZ"}
 
 from .. import features
 
@@ -110,6 +115,7 @@ class MachinePanel:
         self.distance_index = _clamp(store.get("jog_distance_index"), 0, 3)
         self.mode = store.get("jog_mode") if store.get("jog_mode") in ("step", "joystick") else "step"
         self._queue = []               # MDI lines still to send (park)
+        self._park_done = None         # park_near_home's callback, until its last move ends
         self._stick = (0.0, 0.0, 0.0, 0.0)
 
     # ------------------------------------------------------------ state
@@ -293,6 +299,56 @@ class MachinePanel:
         self._queue = ["G53 G0 X0 Y0"]
         return self._mdi("G53 G0 Z0")
 
+    def park_targets(self):
+        """Machine position (mm) PARK_CLEARANCE_MM from each X/Y/Z home end: the ends homing seeks
+        (comm.routines.homing.AXES: X and Y at their low end, Z at the top), from the travel
+        settings, as Home all's X/Y-together move uses."""
+        # TODO(hw): assumes homing sets the home end to the travel limit (axis_home_position 0).
+        lo, hi = self.store.get("axis_min_travel"), self.store.get("axis_max_travel")
+        out = []
+        for a in "XYZ":
+            i, toward = HOME_AXES[a][0], HOME_AXES[a][4]
+            end = min(lo[i], hi[i]) if toward < 0 else max(lo[i], hi[i])
+            out.append(end + (PARK_CLEARANCE_MM[a] if toward < 0 else -PARK_CLEARANCE_MM[a]))
+        return out
+
+    def park_unavailable(self):
+        """Why park_near_home can't run now ("Home first", "Not connected", ...), or ""."""
+        return self._can_move()[1]
+
+    def park_near_home(self, on_done):
+        """Before a shutdown / reboot: G53 G0 to park_targets(), so the next homing (after
+        power-on the controller has forgotten where it is) only needs its slow pass, and doesn't
+        start pressed against the end. Once parked, "parked_axes" is saved: the next homing of
+        those axes (while not homed) goes straight to the slow pass, and falls back to full
+        homing if it travels further than expected. Z moves first when that lifts it, last when it lowers it,
+        so XY never travels with the bit lower than it was.
+        Returns None and calls on_done(ok, message) once the last move ends, or returns why it
+        can't (not connected / not idle / not homed). Moves the machine: air-cut test first."""
+        ok, why = self._can_move()
+        if not ok:
+            return why
+        self.store.set("parked_axes", "")
+        f = MM_PER_IN if self.units() == "in" else 1.0
+        x, y, z = (("%.4f" % (t / f)).rstrip("0").rstrip(".") for t in self.park_targets())
+        xy, zl = "G53 G0 X%s Y%s" % (x, y), "G53 G0 Z%s" % z
+        lines = [zl, xy] if self.park_targets()[2] >= self.machine.status["mpos"][2] else [xy, zl]
+        self._queue = lines[1:]
+        self._park_done = on_done
+        err = self._mdi(lines[0])
+        if err:
+            self._park_done = None
+        return err
+
+    def cancel_park(self):
+        """Stop a park_near_home (abort: the controller drops the queued move)."""
+        cb, self._park_done, self._queue = self._park_done, None, []
+        m = self.machine
+        if m is not None:
+            m.abort()
+        if cb:
+            cb(False, "Parking cancelled")
+
     def spindle_error(self):
         """True while the controller reports SPINDLE_ERROR (the VFD isn't answering)."""
         return self._state() == P.MachState.SPINDLE_ERROR
@@ -310,8 +366,14 @@ class MachinePanel:
             return "Wait for the jog to finish."
         if not self._idle():
             return "Machine not idle"
+        # Parked near home before the last power-off: those axes (only while not homed, i.e. the
+        # controller was off) start with the slow pass. Used once, whatever the outcome.
+        parked = self.store.get("parked_axes") or ""
+        quick = "".join(a for a in self.homed_axes(axis) if a in parked and not self.homed(a))
         try:
-            m.run_routine(Homing(self.store, axis, rotary=features.ROTARY))
+            m.run_routine(Homing(self.store, axis, rotary=features.ROTARY, parked=quick))
+            self.store.set("parked_axes", "".join(a for a in parked
+                                                   if a not in self.homed_axes(axis)))
             # Unless kept: once homing succeeds, clear the active work zero of the homed axes.
             self._clear_work_after_home = None if keep_work else self.homed_axes(axis)
         except RuntimeError as e:
@@ -363,9 +425,21 @@ class MachinePanel:
             axes, self._pending_clear = self._pending_clear, None
             self.clear_work_zero(axes)
         if kind == "done" and info.get("job") == "mdi" and self._queue:
-            self._mdi(self._queue.pop(0))
+            err = self._mdi(self._queue.pop(0))
+            if err:
+                self._end_park(False, err)
+        elif kind == "done" and info.get("job") == "mdi":
+            self._end_park(True, "Parked")
         elif kind in ("error", "aborted"):
             self._queue = []
+            self._end_park(False, info.get("text") or "The move was stopped")
+
+    def _end_park(self, ok, message):
+        cb, self._park_done = self._park_done, None
+        if cb and ok:
+            self.store.set("parked_axes", "XYZ")
+        if cb:
+            cb(ok, message)
 
     # ------------------------------------------------------------ jogging
 

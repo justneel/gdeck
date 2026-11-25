@@ -314,7 +314,12 @@ class FakeController:
             self._status(P.Status.STEPPERS_STARTED)
         stop = list(target)
         hit = None
-        if self.homing_axis is not None and self.homing_axis in moving:
+        home = self.homing_axis is not None and self.homing_axis in moving and \
+            float(self.settings["home_pos"][self.homing_axis]) - 1e-3 <= \
+            max(start[self.homing_axis], target[self.homing_axis]) and \
+            float(self.settings["home_pos"][self.homing_axis]) + 1e-3 >= \
+            min(start[self.homing_axis], target[self.homing_axis])   # the move reaches home
+        if home:
             hit = ax = self.homing_axis
             stop[ax] = float(self.settings["home_pos"][ax])
             self.homed[ax] = True

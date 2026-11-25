@@ -6,7 +6,8 @@
 
 Screens (bottom tabs): Machine (home), Run, Probe, Files, Tools, Setup. A web upload page runs on
 port 80 (ui/web/), and, if switched on in Setup > Network, the job files are shared with a
-Mac's Finder from the same server (ui/web/dav.py). Exit (Machine screen top bar) offers Shut down and Reboot (the selector shows after a reboot).
+Mac's Finder from the same server (ui/web/dav.py). Exit (Machine screen top bar) offers Shut down and Reboot (the selector shows after a reboot),
+with a remembered "Park near home first" checkbox (MachinePanel.park_near_home).
 
 The machine state drives the screen: when a running job needs the user (M6 tool change, manual
 spindle, an error) the UI switches to Run, where a full-screen card says what to do.
@@ -30,7 +31,7 @@ from . import widgets as W  # noqa: E402
 from .files import logic as F  # noqa: E402
 from .files.screen import FilesScreen, pick_file  # noqa: E402
 from .gamepad import Gamepad  # noqa: E402
-from .machine.logic import MachinePanel, motor_error_rows  # noqa: E402
+from .machine.logic import PARK_CLEARANCE_MM, MachinePanel, motor_error_rows  # noqa: E402
 from .machine.screen import MachineScreen  # noqa: E402
 from .macros import Macros  # noqa: E402
 from .navbar import NavBar  # noqa: E402
@@ -52,6 +53,7 @@ POLL_MS = 10
 REFRESH_MS = 100
 RECONNECT_MS = 2000
 TRASH_CHECK_MS = 3600 * 1000
+POWER_OFF_NOTE_MS = 3000       # "Parking failed" note shown this long before shutting down anyway
 
 
 class Connection:
@@ -131,6 +133,7 @@ class App:
                                setup=self._controller_setup,
                                trace=lambda: self.store.get("debug_trace"))
         self.exit_code = 0
+        self._powering_off = False       # a shutdown / reboot is under way (parking first)
         self._outputs_done_for = None
         os.makedirs(F.job_dir(), exist_ok=True)
         self.trash = F.Trash()
@@ -197,6 +200,19 @@ class App:
         v.pack_start(W.label("Shut the touchscreen down, or reboot it. The selector "
                              "(Stock RTS-X / gDeck) shows after a reboot.", wrap=True),
                      False, False, 0)
+        why = self.panel.park_unavailable()
+        park = Gtk.CheckButton(label="Park near home first")
+        park.set_active(bool(self.store.get("park_before_power_off")) and not why)
+        park.set_sensitive(not why)     # the saved choice stays as it was while greyed out
+        park.connect("toggled", lambda b: self.store.set("park_before_power_off", b.get_active()))
+        v.pack_start(park, False, False, 0)
+        hint = ("Moves to %g mm from each X, Y and Z home end (Z lifts first). The next homing "
+                "then starts with its slow pass right there, and homes at full speed if the "
+                "machine was moved." % PARK_CLEARANCE_MM["X"])
+        if why:
+            hint = "Only available once the machine is homed%s. " % (
+                "" if why == "Home first" else " and idle (now: %s)" % why) + hint
+        v.pack_start(W.label(hint, "hint", wrap=True), False, False, 0)
         row = Gtk.Box(spacing=18, homogeneous=True)
         row.pack_start(W.button("Shut down", self._shutdown, "big"), True, True, 0)
         row.pack_start(W.button("Reboot", self._reboot, "big"), True, True, 0)
@@ -298,12 +314,15 @@ class App:
         # A manual jog the controller refuses (travel exceeded at the end of travel): no popup, the
         # axis just stays at the end (owner's choice, 2026-11-23).
         quiet_jog = kind == "error" and info.get("jog") and info.get("code") == 4
-        if kind == "error" and not in_job and not quiet_jog and \
+        if self._powering_off:
+            pass         # the Parking card / "Parking failed" note says what happened
+        elif kind == "error" and not in_job and not quiet_jog and \
                 not (m is not None and m.routine is not None):
             line = info.get("line")
             self.popups.message("Controller error", info.get("text", "error") +
                                 (" (line %s)" % line if line else ""))
-        if kind == "motor_errors" and (any(info["errors"]) or self._motor_popup_open()):
+        if kind == "motor_errors" and not self._powering_off and \
+                (any(info["errors"]) or self._motor_popup_open()):
             self._motor_errors_popup(info["errors"])
         if kind == "routine_done" and not info.get("ok") and info.get("name") == "homing":
             self.popups.message("Homing failed", info.get("message", ""))
@@ -356,16 +375,66 @@ class App:
         self.popups._show(v)
         self._motor_popup = self.popups.current
 
+    def _will_park(self):
+        return bool(self.store.get("park_before_power_off")) and not self.panel.park_unavailable()
+
     def _shutdown(self):
         """Same command as RTS-X's Shutdown (sudo nohup shutdown -h now, seen in the journal)."""
-        self.popups.confirm("Shut down", "Shut the touchscreen down now? Wait until the screen "
-                            "goes dark before switching the machine off.",
-                            lambda: subprocess.call(["sudo", "-n", "/usr/bin/nohup", "/sbin/shutdown",
-                                                     "-h", "now"]), yes="Shut down")
+        self.popups.confirm("Shut down", ("Park near home, then shut" if self._will_park() else
+                                          "Shut") +
+                            " the touchscreen down now? Wait until the screen goes dark before "
+                            "switching the machine off.",
+                            lambda: self._power_off("Shut down", ["sudo", "-n", "/usr/bin/nohup",
+                                                                  "/sbin/shutdown", "-h", "now"]),
+                            yes="Shut down")
 
     def _reboot(self):
-        self.popups.confirm("Reboot", "Reboot the touchscreen now?",
-                            lambda: subprocess.call(["sudo", "-n", "/sbin/reboot"]), yes="Reboot")
+        self.popups.confirm("Reboot", "Park near home, then reboot the touchscreen?"
+                            if self._will_park() else "Reboot the touchscreen now?",
+                            lambda: self._power_off("Reboot", ["sudo", "-n", "/sbin/reboot"]),
+                            yes="Reboot")
+
+    def _power_off(self, verb, cmd):
+        """Run `cmd` (shutdown / reboot), parking near home first when the Exit checkbox is on
+        and the machine is homed. A park that fails still runs `cmd` (after a short note); it isn't
+        remembered as parked, so the next homing is the normal one. Stop on the Parking card
+        stops the move and runs nothing."""
+        run = lambda: subprocess.call(cmd)          # noqa: E731
+        if not self._will_park():
+            return run()
+        stopped = []
+
+        def done(ok, message):
+            self._powering_off = not stopped
+            self.popups.close()
+            if ok:
+                run()
+                return
+            print("%s gdeck: park before %s failed: %s" % (time.strftime("%F %T"), verb.lower(),
+                                                          message), flush=True)
+            if stopped:
+                return
+            v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
+            v.pack_start(W.label("Parking failed", "title"), False, False, 0)
+            v.pack_start(W.label("%s. %s anyway; the next homing will be the normal one." % (
+                message, "Shutting down" if verb == "Shut down" else "Rebooting"), wrap=True),
+                False, False, 0)
+            self.popups._show(v)
+            GLib.timeout_add(POWER_OFF_NOTE_MS, lambda: run() and False)
+
+        def stop():
+            stopped.append(True)
+            self.panel.cancel_park()
+        if self.panel.park_near_home(done):          # became unavailable just now: don't park
+            return run()
+        self._powering_off = True
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
+        v.pack_start(W.label("Parking", "title"), False, False, 0)
+        v.pack_start(W.label("Moving to %g mm from home, then: %s." % (PARK_CLEARANCE_MM["X"],
+                                                                     verb.lower()), wrap=True),
+                     False, False, 0)
+        v.pack_start(W.button("Stop (don't %s)" % verb.lower(), stop, "big"), False, False, 0)
+        self.popups._show(v)
 
     # ------------------------------------------------------------ run
 

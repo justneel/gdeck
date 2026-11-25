@@ -120,6 +120,18 @@ the UI switches to Run and shows a full-screen card.
   (`comm/routines/homing.py`). First homing after power-on is unchanged. The controller can only
   home one axis at a time (`0x10` takes one axis), so the search itself can't be shared. Setup >
   Machine > Homing (gDeck) turns it off. Air-cut test: it moves both axes at once.
+- **Park near home before power-off (owner, 2026-11-25):** Exit (top bar) has a "Park near home
+  first" checkbox, remembered (`park_before_power_off`), greyed out with "Only available once the
+  machine is homed" while it isn't (the saved choice stays). With it on, Shut down / Reboot first
+  sends `G53 G0` to 5 mm from each X/Y/Z home end (homing's coarse back-off, where its slow pass
+  starts; Z lifts first, or lowers last when it's at the very top), then runs the command. If the
+  park fails (controller error, motor error), a "Parking failed" note shows for 3 s and it shuts
+  down / reboots anyway, not remembered as parked (logged to launcher.log); Stop on the Parking
+  card stops the move and runs nothing. A finished park saves `parked_axes` = "XYZ": the next Home
+  of those axes while they aren't homed (the controller was powered off) skips the coarse seek and
+  runs the 15 mm slow pass
+  straight away; an axis not found within it (moved while off) homes the usual way at full speed.
+  Used once per axis. `MachinePanel.park_near_home`, `Homing(parked=...)`. Air-cut test first.
 - **Positions:** work and machine position per axis; Zero (`G10 L20 P0 X0`), Go 0, Home per axis;
   Zero XY, Zero all, Go to XY 0, Park, Home all. Homing asks first, then runs
   `comm.routines.Homing` (Z, X, Y, then A); the line under the buttons says what it is doing.

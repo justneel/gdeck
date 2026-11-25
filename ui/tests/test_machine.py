@@ -256,6 +256,58 @@ class Positions(unittest.TestCase):
         rig.run(12)
         self.assertEqual([p.decode() for p in rig.sent(0x40)], [">G53G0Z0", ">G53G0X0Y0"])
 
+    def _park(self, mpos):
+        rig = Rig(homed=True)
+        rig.fake.mpos = list(mpos)
+        rig.run(4)
+        rig.clear()
+        got = []
+        self.assertIsNone(rig.panel.park_near_home(lambda ok, msg: got.append((ok, msg))))
+        rig.run(20)
+        return rig, got, [p.decode() for p in rig.sent(0x40)]
+
+    def test_park_near_home_lifts_z_first_and_remembers(self):
+        """Exit > Park near home first: 5 mm (homing's coarse back-off) from each home end."""
+        rig, got, sent = self._park([50.0, 50.0, -50.0, 0.0])
+        self.assertEqual(sent, [">G53G0Z-5", ">G53G0X5Y5"])
+        self.assertEqual(got, [(True, "Parked")])
+        self.assertEqual(rig.store.get("parked_axes"), "XYZ")
+        self.assertEqual([round(v, 3) for v in rig.fake.mpos[:3]], [5.0, 5.0, -5.0])
+
+    def test_park_near_home_lowers_z_last(self):
+        _rig, got, sent = self._park([50.0, 50.0, 0.0, 0.0])    # Z at the very top
+        self.assertEqual(sent, [">G53G0X5Y5", ">G53G0Z-5"])
+        self.assertEqual(got, [(True, "Parked")])
+
+    def test_park_near_home_needs_homing_and_cancel_forgets(self):
+        rig = Rig(homed=False)
+        got = []
+        self.assertEqual(rig.panel.park_unavailable(), "Home first")   # Exit greys the checkbox
+        self.assertEqual(rig.panel.park_near_home(lambda *a: got.append(a)), "Home first")
+        self.assertEqual(got, [])
+        rig = Rig(homed=True)
+        rig.fake.mpos = [50.0, 50.0, -50.0, 0.0]
+        rig.run(4)
+        self.assertEqual(rig.panel.park_unavailable(), "")
+        self.assertIsNone(rig.panel.park_near_home(lambda *a: got.append(a)))
+        rig.panel.cancel_park()
+        rig.run(10)
+        self.assertEqual(got, [(False, "Parking cancelled")])
+        self.assertEqual(rig.store.get("parked_axes"), "")
+
+    def test_home_after_park_uses_the_slow_pass_once(self):
+        rig = Rig(homed=False, parked_axes="XYZ")
+        self.assertIsNone(rig.panel.home("X"))
+        self.assertEqual(rig.machine.routine.parked, {"X"})
+        self.assertEqual(rig.store.get("parked_axes"), "YZ")
+        rig = Rig(homed=False, parked_axes="YZ")
+        rig.fake.homed = [False, True, False, False]    # Y still homed: not trusted as parked
+        rig.run(30)
+        self.assertTrue(rig.panel.homed("Y"))
+        self.assertIsNone(rig.panel.home("all"))
+        self.assertEqual(rig.machine.routine.parked, {"Z"})
+        self.assertEqual(rig.store.get("parked_axes"), "")
+
     def test_confirm_follows_preferences(self):
         rig = Rig(homed=True)
         self.assertIsNotNone(rig.panel.confirm_text("zero", "X"))

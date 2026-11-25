@@ -21,6 +21,13 @@ Skipped (normal homing) when either axis isn't homed, the position moved since h
 both are already that close. The controller can only home one axis at a time (0x10 takes one),
 so this is the part that can be shared.
 
+Ours (owner, 2026-11-25): after Exit's "Park near home first" (ui MachinePanel.park_near_home)
+the machine sits at the coarse back-off distance (5 mm) from each home end, where the fine pass
+normally starts. The UI remembers that and passes `parked` (axes) to the next homing: those axes
+skip the coarse seek and run the fine pass (slow, 15 mm) straight away. If it finds no switch /
+stall within those 15 mm (the machine was moved while off), that axis homes the usual way, coarse
+at full speed. Each parked axis gets one quick try.
+
 Each move has a timeout (travel time at the set speed + 10 s), so a missing STEPPERS_STOPPED can't
 hang the screen. Back-offs go at speed 0 (the controller's default).
 
@@ -52,8 +59,11 @@ class Homing(Routine):
     NAME = "homing"
     SYSTEM_MODE = P.SystemMode.HOMING
 
-    def __init__(self, settings, axis="all", rotary=True):
+    def __init__(self, settings, axis="all", rotary=True, parked=""):
         super().__init__(settings)
+        self.parked = set(parked)     # axes parked near home before power-off: try fine first
+        self.quick = False            # the current axis's fine pass is the parked quick try
+        self.quick_axes = []          # axes homed by the quick try
         self.allow_rotary = rotary    # False: never home A, whatever rotary_enable says
         self.home_all = axis == "all"
         self.axis = "Z" if self.home_all else axis
@@ -154,7 +164,12 @@ class Homing(Routine):
             if self.steppers_running:
                 return
             self.state = "COARSE_START"
+        elif st == "COARSE_START" and self.axis in self.parked:
+            self.parked.discard(self.axis)
+            self.quick = True
+            self.state = "FINE_START"
         elif st == "COARSE_START":
+            self.quick = False
             self.status = "Homing %s: coarse" % self.axis
             self.stall_threshold("coarse")
             self.m.send(P.home_axis(i))
@@ -193,7 +208,7 @@ class Homing(Routine):
             if not self.in_system_mode():
                 self.enter_mode()
                 return
-            self.status = "Homing %s: fine" % self.axis
+            self.status = "Homing %s: %s" % (self.axis, "slow from parked" if self.quick else "fine")
             self.stall_threshold("fine")
             self.m.send(P.home_axis(i))
             speed = abs(self.cfg("axis_home_fine")[i])
@@ -204,7 +219,16 @@ class Homing(Routine):
         elif st == "FINE_HOMING":
             if self.steppers_running or self.need_switches():
                 return
-            if not self.found(sw_hw, "fine"):
+            if self.quick:
+                self.quick = False
+                if not self.hit(sw_hw):
+                    # Not where it was parked: home this axis the usual way, at full speed.
+                    self.status = "Homing %s: not at the parked spot, full homing" % self.axis
+                    self.switches = None
+                    self.state = "COARSE_START"
+                    return
+                self.quick_axes.append(self.axis)
+            elif not self.found(sw_hw, "fine"):
                 return
             self.done_axes.append(self.axis)
             nxt = NEXT_AXIS.get(self.axis) if self.home_all else None
@@ -249,6 +273,12 @@ class Homing(Routine):
             if self.steppers_running:
                 return
             self.state = "START"
+
+    def hit(self, sw_hw):
+        """found() without failing: the switch is pressed / the controller saw the stall."""
+        if sw_hw or self.axis == "A":
+            return self.switch_on()
+        return self.homed_flag()
 
     def found(self, sw_hw, phase):
         """After a homing move: did it hit the switch / stall? Fails the routine if not."""

@@ -70,6 +70,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | --- | --- |
 | Home all: option to keep the previous work zero | ⬜ |
 | Re-homing: X and Y travel home together, then each homes as usual (Setup → Machine; only when the machine is still homed) | ⬜ |
+| Exit → "Park near home first" (remembered, only once homed): before Shut down / Reboot, moves to 5 mm from each X/Y/Z home end (a failed park shuts down anyway, without the quick homing next time); the next homing after power-on starts with its slow pass there, and homes at full speed if an axis isn't found within 15 mm | ⬜ |
 | Jogging and homing still work when the spindle isn't answering (a job start warns) | ⬜ |
 | Outputs that switch on at start-up | ⬜ |
 | Gamepad: choose the stick axes and reverse them, dead zone, and which buttons do slower / faster / X only / Y only / Z only | ⬜ |

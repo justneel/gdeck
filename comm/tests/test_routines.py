@@ -190,6 +190,37 @@ class HomingTests(unittest.TestCase):
         self.assertEqual([p[0] for p in fc.sent(0x10)], [2, 2, 0, 0, 1, 1])   # each still homes
         self.assertEqual(fc.homed[:3], [True, True, True])
 
+    def _parked(self, mpos, parked="XYZ"):
+        m, fc, clock, ev, s = rig()
+        fc.mpos = list(mpos)
+        r = Homing(s, "all", parked=parked)
+        m.run_routine(r)
+        run(m, clock, lambda: m.routine is None)
+        self.assertTrue(done(ev)[-1]["ok"], done(ev))
+        return r, fc, [struct.unpack("<5f", p) for p in fc.sent(0x20)]
+
+    def test_parked_goes_straight_to_the_slow_pass(self):
+        """Parked 5 mm from each home end (Exit > Park near home first): one slow 15 mm pass each."""
+        r, fc, moves = self._parked([5.0, 5.0, -5.0, 0.0])
+        self.assertEqual([p[0] for p in fc.sent(0x10)], [2, 0, 1])
+        self.assertEqual([(round(v[0]), round(v[1]), round(v[2]), v[4]) for v in moves],
+                         [(0, 0, 15, 200.0), (-15, 0, 0, 200.0), (0, -15, 0, 200.0)])
+        self.assertEqual(r.quick_axes, ["Z", "X", "Y"])
+        self.assertEqual(fc.homed[:3], [True, True, True])
+
+    def test_parked_axis_moved_while_off_homes_at_full_speed(self):
+        r, fc, moves = self._parked([300.0, 5.0, -5.0, 0.0])
+        self.assertEqual([p[0] for p in fc.sent(0x10)], [2, 0, 0, 0, 1])   # X: slow miss, coarse, fine
+        x = [v for v in moves if v[0]]
+        self.assertEqual([(round(v[0]), v[4]) for v in x[:2]], [(-15, 200.0), (-1252, 2000.0)])
+        self.assertEqual(r.quick_axes, ["Z", "Y"])
+        self.assertEqual(fc.homed[:3], [True, True, True])
+
+    def test_not_parked_homes_as_usual(self):
+        r, fc, _ = self._parked([5.0, 5.0, -5.0, 0.0], parked="")
+        self.assertEqual([p[0] for p in fc.sent(0x10)], [2, 2, 0, 0, 1, 1])
+        self.assertEqual(r.quick_axes, [])
+
     def test_rehome_together_off_or_not_homed(self):
         moves, _ = self._rehome(home_xy_together=False)
         self.assertFalse(any(v[0] and v[1] for v in moves))
