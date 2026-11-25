@@ -485,6 +485,28 @@ class ToolModeTests(unittest.TestCase):
         self.assertEqual(tl.tool_unit(1), "in")
         self.assertEqual(fmt_tool_dia(12.7, "in"), '1/2"')
 
+    def test_reorder_when_numbers_are_off(self):
+        """Owner, 2026-11-24: without numbers, the tool list is in the owner's order (drag to
+        reorder); editing a tool keeps its place. With numbers it's sorted by T number."""
+        rig = Rig(**self.PICK)
+        tl = rig.tools.tooling
+        for n, name in ((1, "a"), (2, "b"), (3, "c")):
+            rig.tools.save_tool(n, 0.0, name)
+        order = lambda: [t["name"] for t in tl.table()]     # noqa: E731
+        self.assertEqual(order(), ["a", "b", "c"])
+        self.assertIsNone(rig.tools.move_tool(3, 0))
+        self.assertEqual(order(), ["c", "a", "b"])
+        self.assertIsNone(rig.tools.move_tool(3, 99))         # past the end: last
+        self.assertEqual(order(), ["a", "b", "c"])
+        rig.tools.save_tool(1, 6.35, "a2")                     # edit: stays first
+        self.assertEqual(order(), ["a2", "b", "c"])
+        rig.tools.save_tool(tl.next_id(), 0.0, "d")            # new: bottom
+        self.assertEqual(order(), ["a2", "b", "c", "d"])
+        self.assertIn("isn't in the list", rig.tools.move_tool(42, 0))
+        rig.tools.move_tool(4, 0)
+        rig.store.set("tool_track_number", True)               # numbers: sorted by T number
+        self.assertEqual([t["number"] for t in tl.table()], [1, 2, 3, 4])
+
     def test_none_mode_just_changes(self):
         rig = Rig(tool_track_number=False, tool_track_name=False, tool_track_diameter=False, **self.TC)
         self.assertEqual(rig.tools.tooling.current_text(False), "")

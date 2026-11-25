@@ -105,6 +105,9 @@ switch slider { background-color: #e8ecef; border: none; border-radius: 20px; mi
                 min-height: 40px; margin: 2px; }
 switch:disabled { background-color: #262d34; }
 button.seg { min-height: 64px; padding: 6px 28px; }
+.draghandle { background-color: #2a3036; border-radius: 6px; }
+.draghandle label { font-size: 36px; color: #9aa7b2; }
+.dragging { background-color: #22303a; }
 button.seg label { font-size: 28px; }
 button.home-all { background-color: #138a6a; border-color: #138a6a; min-height: 76px; }
 button.home-all label { font-size: 38px; font-weight: bold; }
@@ -226,11 +229,24 @@ def drag_scroll(sw):
     g.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
     state = {"start": 0.0, "active": False}
 
-    def begin(_g, _x, _y):
+    def begin(gesture, _x, _y):
         state["start"] = sw.get_vadjustment().get_value()
         state["active"] = False
+        state["skip"] = False
+        # A drag that starts on a widget marked no_drag_scroll (a reorder handle) is that
+        # widget's, not the page's.
+        ev = gesture.get_last_event(gesture.get_current_sequence())
+        w = Gtk.get_event_widget(ev) if ev is not None else None
+        while w is not None and w is not sw:
+            if getattr(w, "no_drag_scroll", False):
+                state["skip"] = True
+                gesture.set_state(Gtk.EventSequenceState.DENIED)
+                return
+            w = w.get_parent()
 
     def update(gesture, _dx, dy):
+        if state.get("skip"):
+            return
         if not state["active"]:
             if abs(dy) < DRAG_SCROLL_PX:
                 return

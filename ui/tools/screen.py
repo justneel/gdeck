@@ -267,8 +267,11 @@ class ToolsScreen(Gtk.Overlay):
             what = [w for w, on in zip(("numbers", "names", "diameters (for probing)"), tracked) if on]
             self.table.pack_start(W.label("No tools yet. Add your bits to keep their %s." %
                                           " and ".join(what), "hint", wrap=True), False, False, 0)
+        reorder = not tl.tracks_number() and len(rows) > 1     # numbers sort the list themselves
         for t in rows:
             row = Gtk.Box(spacing=12)
+            if reorder:
+                row.pack_start(self._drag_handle(row, t["number"]), False, False, 0)
             cur = "  (in the spindle)" if t["number"] == self.tools.current_tool() else ""
             lbl = W.label(tl.full_label(t["number"], imperial) + cur, "small")
             lbl.set_hexpand(True)
@@ -278,6 +281,59 @@ class ToolsScreen(Gtk.Overlay):
             row.pack_end(W.button("Edit", lambda t=dict(t): self._edit_tool(t), "seg"), False, False, 0)
             self.table.pack_start(row, False, False, 0)
         self.table.show_all()
+
+    # ------------------------------------------------------------ drag to reorder (numbers off)
+
+    def _drag_handle(self, row, n):
+        """≡ on the left of a tool row: press, drag up or down, let go. The row moves with the
+        finger; the new order is saved on release (tooling.move_tool)."""
+        h = W.style(Gtk.EventBox(), "draghandle")
+        h.no_drag_scroll = True                       # the page doesn't scroll from here
+        h.add(W.label("≡", xalign=0.5))
+        h.set_size_request(72, 64)
+        g = Gtk.GestureDrag.new(h)
+
+        def begin(gesture, x, y):
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self._drag_start(row, n)
+
+        def update(_g, _dx, dy):
+            ok, x0, y0 = g.get_start_point()
+            _x, ty = h.translate_coordinates(self.table, int(x0), int(y0 + dy))
+            self._drag_move(ty)
+        g.connect("drag-begin", begin)
+        g.connect("drag-update", update)
+        g.connect("drag-end", lambda *_a: self._drag_end())
+        h._gesture = g                                # keep it alive with the widget
+        return h
+
+    def _rows(self):
+        return [c for c in self.table.get_children() if isinstance(c, Gtk.Box)]
+
+    def _drag_start(self, row, n):
+        self._drag = {"row": row, "n": n, "index": self._rows().index(row)}
+        W.set_class(row, "dragging", True)
+
+    def _drag_move(self, y):
+        """y: finger position in the list's coordinates. Moves the row to where it would land."""
+        d = getattr(self, "_drag", None)
+        if not d:
+            return
+        others = [r for r in self._rows() if r is not d["row"]]
+        idx = sum(1 for r in others
+                  if r.get_allocation().y + r.get_allocation().height / 2 < y)
+        if idx != d["index"]:
+            self.table.reorder_child(d["row"], idx)
+            d["index"] = idx
+
+    def _drag_end(self):
+        d, self._drag = getattr(self, "_drag", None), None
+        if not d:
+            return
+        W.set_class(d["row"], "dragging", False)
+        self._report(self.tools.move_tool(d["n"], d["index"]))
+        self._table_key = None
+        self.refresh()
 
     def refresh(self):
         v = self.panel.view()

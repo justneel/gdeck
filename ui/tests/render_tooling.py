@@ -96,6 +96,25 @@ def main():
     RM.snap(win, "66_tools_after_change")
     checks.append(("tool 1 loaded", st.get("current_tool") == 1))
 
+    # drag to reorder (numbers off): move the last tool to the top with the real handle code
+    scr = app.tools_screen if hasattr(app, "tools_screen") else None
+    scr = scr or next(w for w in _all(app.window) if w.__class__.__name__ == "ToolsScreen")
+    app.show("tools")
+    settle(app)
+    rows = scr._rows()
+    handles = [w for w in _all(scr.table) if getattr(w, "no_drag_scroll", False)]
+    checks.append(("drag handles shown", len(handles) == len(rows) > 1))
+    before = [t["number"] for t in app.tools.table()]
+    scr._drag_start(rows[-1], before[-1])
+    scr._drag_move(rows[0].get_allocation().y - 5)
+    settle(app)
+    RM.snap(win, "66b_tools_dragging")
+    scr._drag_end()
+    settle(app)
+    after = [t["number"] for t in app.tools.table()]
+    checks.append(("drag reorders", after == [before[-1]] + before[:-1]))
+    RM.snap(win, "66c_tools_reordered")
+
     # nothing tracked
     for k in ("tool_track_name", "tool_track_diameter"):
         st.set(k, False)
