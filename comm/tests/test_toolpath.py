@@ -1,4 +1,4 @@
-"""Toolpath feed tracking and the preview's speed groups."""
+"""Toolpath feed tracking, the preview's speed groups and the travel check's move bounds."""
 import os
 import sys
 import unittest
@@ -43,6 +43,33 @@ class SpeedGroupTests(unittest.TestCase):
     def test_rapids_only(self):
         g = speed_groups(build(["G0 X10", "G0 Y10"]))
         self.assertEqual(g[SPEED_RAPID], [0, 1])
+
+
+class MoveBoundsTests(unittest.TestCase):
+    def test_rapids_count_and_the_start_position_does_not(self):
+        # X and Z set, Y never: Y is wherever the tool already is, so it isn't checked
+        tp = build(["G21 G90", "G0 Z25", "G0 X-5", "G1 Z-3 F300", "G1 X40"])
+        self.assertEqual(tp.move_lo[0], -5.0)
+        self.assertEqual(tp.move_hi[0], 40.0)
+        self.assertEqual((tp.move_lo[2], tp.move_hi[2]), (-3.0, 25.0))
+        self.assertEqual(tp.move_lo[1], float("inf"))
+        self.assertEqual(tp.outside([-10, -10, -5], [50, 50, 30]), [])
+        self.assertEqual(tp.outside([-10, -10, -5], [50, 50, 20]), [(2, -3.0, 25.0)])
+
+    def test_inches_and_zero_length_moves(self):
+        tp = build(["G20 G90", "G0 X0 Y0", "G0 X1"])
+        self.assertEqual((tp.move_lo[0], tp.move_hi[0]), (0.0, 25.4))
+        self.assertEqual((tp.move_lo[1], tp.move_hi[1]), (0.0, 0.0))
+
+    def test_arc_bulge_counts(self):
+        tp = build(["G21 G90", "G0 X0 Y0", "G2 X20 Y0 I10 J0 F500"])   # half circle down to Y-10
+        self.assertAlmostEqual(tp.move_lo[1], -10.0, places=1)
+
+    def test_machine_moves_forget_the_axis(self):
+        tp = build(["G21 G90", "G0 Z5", "G53 G0 Z0", "G0 X10"])
+        self.assertEqual(tp.move_hi[2], 5.0)        # G53 Z (machine top) isn't a work Z
+        tp = build(["G21 G90", "G0 X1 Y1 Z1", "G28", "G91 G0 X500"])
+        self.assertEqual(tp.move_hi[0], 1.0)        # after G28 incremental X is from an unknown place
 
 
 if __name__ == "__main__":

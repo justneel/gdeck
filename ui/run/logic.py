@@ -195,7 +195,47 @@ class RunPanel:
             return False, "Machine not ready (%s)" % getattr(st, "name", st)
         if m.homed is None or not all(m.homed[:3]):
             return False, "Home the machine first."
+        lo, hi = self.envelope()
+        if lo is None:
+            return False, "Waiting for the work offset from the controller."
+        out = self.file.toolpath.outside(lo, hi)
+        if out:
+            return False, self._outside_text(out, lo, hi)
         return True, ""
+
+    def envelope(self):
+        """Machine travel in work coordinates (mm), as the controller counts work Z:
+        work = machine - work offset - (Z only) tool length offset, the same as the Machine screen's
+        readout and the tool marker. Z is where the bit's tip can reach. (None, None) if not known.
+        Used for the preview's box and to refuse jobs that would leave it (owner, 2026-11-24)."""
+        m = self.machine
+        off = getattr(m, "work_offset", None) if m is not None else None
+        if off is None:
+            return None, None
+        tlo = getattr(m, "tool_offset", None) or 0.0
+        lo_t, hi_t = self.store.get("axis_min_travel"), self.store.get("axis_max_travel")
+        lo = [min(lo_t[i], hi_t[i]) - off[i] - (tlo if i == 2 else 0.0) for i in range(3)]
+        hi = [max(lo_t[i], hi_t[i]) - off[i] - (tlo if i == 2 else 0.0) for i in range(3)]
+        return lo, hi
+
+    def _outside_text(self, out, lo, hi):
+        imperial = self._units() == "in"
+        k, u, d = (MM_PER_IN, "in", 3) if imperial else (1.0, "mm", 1)
+        parts = []
+        for i, a, b in out:
+            ax = "XYZ"[i]
+            over = []
+            if b > hi[i]:
+                over.append("%.*f %s past the %s end" % (d, (b - hi[i]) / k, u,
+                                                         "top" if i == 2 else "+"))
+            if a < lo[i]:
+                over.append("%.*f %s past the %s end" % (d, (lo[i] - a) / k, u,
+                                                         "bottom" if i == 2 else "-"))
+            parts.append("%s goes %.*f to %.*f %s, the machine reaches %.*f to %.*f here (%s)."
+                         % (ax, d, a / k, d, b / k, u, d, lo[i] / k, d, hi[i] / k,
+                            " and ".join(over)))
+        return ("The job goes outside the machine's travel from this work zero. Move the work "
+                "zero or check the file.\n" + "\n".join(parts))
 
     def debug_skip(self):
         """M codes Setup > Debug leaves out of the program."""

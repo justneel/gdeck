@@ -7,7 +7,8 @@ This is how the UI zeroes an axis or "touches off" (LinuxCNC Axis/gmoccapy send 
 
 How: waits for motion to finish (Sync), then per axis
     L20 on the active offset   -> 0x13 set axis position (what RTS-X's own DRO entry and probing use)
-    L20 on another offset      -> 0x18 with offset = machine position - value
+    L20 on another offset      -> 0x18 with offset = machine position - value (Z: also - tool
+                                  offset, since the controller's work Z = MPOS - WCS Z - tool offset)
     L2                         -> 0x18 with the value
 Values are converted to mm (both opcodes take mm). As in LinuxCNC, G91 doesn't affect G10.
 Then asks the controller for its offsets again (0x17) so the display follows.
@@ -53,7 +54,8 @@ def translate(block, state, dialect):
             out.append(A.Command(
                 f"{name} {axis_letter} offset so position reads {mm:g} mm",
                 lambda rt, axis=axis, mm=mm, index=index:
-                    protocol.set_work_offset(index, axis, rt.mpos_mm[axis] - mm)))
+                    protocol.set_work_offset(index, axis, rt.mpos_mm[axis] - mm - (
+                        getattr(rt, "tool_offset_mm", 0.0) if axis == 2 else 0.0))))
         else:
             out.append(A.Command(f"{name} {axis_letter} offset = {mm:g} mm",
                                  protocol.set_work_offset(index, axis, mm)))

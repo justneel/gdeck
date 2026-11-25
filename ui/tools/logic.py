@@ -62,6 +62,9 @@ class ToolsPanel:
     def save_tool(self, number, diameter=0.0, name="", unit=None):
         return self.tooling.save_tool(number, diameter, name, unit)
 
+    def move_tool(self, number, index):
+        return self.tooling.move_tool(number, index)
+
     def delete_tool(self, number):
         self.tooling.delete_tool(number)
 

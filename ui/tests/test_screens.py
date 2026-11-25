@@ -43,6 +43,8 @@ class Rig:
         self.jobs = os.path.join(self.tmp, "gcode")
         os.makedirs(self.jobs)
         self.fake = FakeController()
+        # work zero inside the default travel (X/Y 0..100, Z -100..0) so JOB fits
+        self.fake.offset = [10.0, 10.0, -50.0, 0.0]
         self.clock = Clock()
         self.events = []
         self.machine = Machine(self.fake, clock=self.clock, on_event=self._event)
@@ -141,6 +143,31 @@ class RunTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("can't run", why)
 
+    def test_job_outside_travel_cannot_start(self):
+        # Owner, 2026-11-24: the preview showed a job leaving the machine from the current work
+        # zero; Start must refuse it, not just draw it.
+        rig = Rig()
+        rig.run_panel.load(rig.write("job.nc", JOB))
+        self.assertTrue(rig.run_panel.can_start()[0])
+        rig.run_panel.load(rig.write("wide.nc", JOB[:-1] + ["G0 X95", "M30"]))   # X reaches 90
+        ok, why = rig.run_panel.can_start()
+        self.assertFalse(ok)
+        self.assertIn("outside the machine's travel", why)
+        self.assertIn("X goes 0.0 to 95.0 mm", why)
+        self.assertIn("5.0 mm past the + end", why)
+        self.assertNotIn("Z goes", why)
+        self.assertIsNotNone(rig.run_panel.start())
+        self.assertEqual(rig.fake.executed, [])
+        rig.fake.offset[2] = -98.0                     # Z0 2 mm above the bottom: Z-1 still fits,
+        rig.fake.offset[0] = 0.0                       # X moved over so X95 fits
+        rig.run(10)
+        self.assertTrue(rig.run_panel.can_start()[0])
+        rig.fake.offset[2] = -99.5                     # now Z-1 is past the bottom
+        rig.run(10)
+        ok, why = rig.run_panel.can_start()
+        self.assertFalse(ok)
+        self.assertIn("past the bottom end", why)
+
     def test_run_to_completion_with_popup_and_progress(self):
         rig = Rig()
         rig.run_panel.load(rig.write("job.nc", JOB))
@@ -170,7 +197,7 @@ class RunTests(unittest.TestCase):
 
     def test_aborted_job_keeps_the_file(self):
         rig = Rig()
-        path = rig.write("long.nc", ["G1 X%d F100" % i for i in range(300)])
+        path = rig.write("long.nc", ["G1 X%.1f F100" % (i * 0.2) for i in range(300)])
         rig.run_panel.load(path)
         rig.run_panel.set_delete_after_run(True)
         rig.run_panel.start()
@@ -182,7 +209,7 @@ class RunTests(unittest.TestCase):
 
     def test_hold_and_resume(self):
         rig = Rig()
-        rig.run_panel.load(rig.write("long.nc", ["G1 X%d F100" % i for i in range(300)]))
+        rig.run_panel.load(rig.write("long.nc", ["G1 X%.1f F100" % (i * 0.2) for i in range(300)]))
         rig.run_panel.start()
         rig.until(lambda: rig.fake.state == P.MachState.CYCLE)
         rig.run_panel.hold()
@@ -538,7 +565,7 @@ class GamepadNetworkTests(unittest.TestCase):
     def test_gamepad_cannot_jog_during_a_job(self):
         from ui.gamepad import JS_AXIS, Gamepad
         rig = Rig()
-        rig.run_panel.load(rig.write("long.nc", ["G1 X%d F100" % i for i in range(300)]))
+        rig.run_panel.load(rig.write("long.nc", ["G1 X%.1f F100" % (i * 0.2) for i in range(300)]))
         rig.run_panel.start()
         rig.run(3)
         gp = Gamepad(rig.panel, rig.store)

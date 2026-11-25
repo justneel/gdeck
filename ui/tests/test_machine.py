@@ -117,6 +117,18 @@ class Readiness(unittest.TestCase):
         self.assertEqual([r.work for r in v.rows], ["0.000"] * 3)
         self.assertTrue(v.can_move)
 
+    def test_work_z_subtracts_tool_offset(self):
+        # Owner's machine 2026-11-24: Zero all left Z reading +35.865 (= the tool offset). The
+        # controller's work Z is machine Z - WCS Z - tool offset; X and Y have no tool offset.
+        rig = Rig(homed=True)
+        m = rig.panel.machine
+        m.status["mpos"] = [311.296, 310.25, -134.35, 0.0]
+        m.work_offset = (311.296, 310.25, -170.215, 0.0)
+        m.tool_offset = 35.865
+        self.assertEqual([r.work for r in rig.panel.view().rows], ["0.000"] * 3)
+        m.tool_offset = None                              # not reported yet: no tool offset
+        self.assertEqual(rig.panel.view().rows[2].work, "35.865")
+
     def test_estop_and_spindle_error(self):
         rig = Rig(homed=True)
         rig.fake.state = P.MachState.ESTOP

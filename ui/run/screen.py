@@ -199,17 +199,7 @@ class RunScreen(Gtk.Overlay):
     # ------------------------------------------------------------ refresh
 
     def _envelope(self):
-        """Machine travel in work coordinates (mm): limits from Setup minus the active work offset,
-        so the preview shows where the job sits on the machine. (None, None) if not known."""
-        m = self.panel.machine
-        off = getattr(m, "work_offset", None) if m is not None else None
-        if off is None:
-            return None, None
-        st = self.run.store
-        lo_t, hi_t = st.get("axis_min_travel"), st.get("axis_max_travel")
-        lo = [min(lo_t[i], hi_t[i]) - off[i] for i in range(3)]
-        hi = [max(lo_t[i], hi_t[i]) - off[i] for i in range(3)]
-        return lo, hi
+        return self.run.envelope()
 
     def refresh(self):
         v = self.panel.view()

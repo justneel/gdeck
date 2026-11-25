@@ -55,6 +55,7 @@ class Runtime:
     """What deferred Command frames may read at execution time."""
     mpos_mm: tuple
     wcs: int
+    tool_offset_mm: float = 0.0   # the controller's work Z = machine Z - WCS Z - this
 
 
 @dataclass
@@ -489,7 +490,7 @@ class Machine:
 
     def _runtime(self):
         mpos = tuple(self.modal.to_mm(a, v) for a, v in zip(P.AXES, self.status["mpos"]))
-        return Runtime(mpos_mm=mpos, wcs=self.modal.wcs)   # TODO(hw): MPOS units in G20
+        return Runtime(mpos_mm=mpos, wcs=self.modal.wcs, tool_offset_mm=self.tool_offset or 0.0)   # TODO(hw): MPOS units in G20
 
     def _advance(self, now):
         job = self.job

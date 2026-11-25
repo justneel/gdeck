@@ -153,6 +153,12 @@ def main():
     settle(app, 0.3)
     checks.append(("load shows run", app.stack.get_visible_child_name() == "run"))
     snap(win, "30_run_loaded")
+    m = app.conn.machine
+    lo, hi = app.run_screen._envelope()
+    tlo = m.tool_offset or 0.0
+    zmin = min(app.store.get("axis_min_travel")[2], app.store.get("axis_max_travel")[2])
+    checks.append(("envelope Z counts the tool offset",
+                   lo is not None and abs(lo[2] - (zmin - m.work_offset[2] - tlo)) < 1e-6))
 
     # Run with the tool change
     rs = app.run_screen

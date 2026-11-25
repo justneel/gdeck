@@ -120,6 +120,15 @@ class Layer(unittest.TestCase):
             mpos_mm = (100.0, 0, 0, 0)
         self.assertEqual(acts[1].build(RT), P.set_work_offset(1, 0, 95.0))
 
+    def test_g10_l20_other_wcs_z_subtracts_tool_offset(self):
+        acts = self.g.translate("G10 L20 P2 Z0", ModalState())
+
+        class RT:
+            mpos_mm = (0, 0, -134.35, 0)
+            tool_offset_mm = 35.865
+        frame = acts[1].build(RT)
+        self.assertEqual(frame, P.set_work_offset(1, 2, -134.35 - 35.865))
+
     def test_g10_l2(self):
         acts = self.g.translate("G10 L2 P3 X-12.5 A90", ModalState(units="in"))
         self.assertEqual([a.build(None) for a in acts[1:]],

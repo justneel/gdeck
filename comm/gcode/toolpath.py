@@ -22,6 +22,8 @@ class Toolpath:
         self.feed = array("f")        # feed mm/min per segment (0 for rapids)
         self.lo = [math.inf] * 3      # bounds of cutting moves
         self.hi = [-math.inf] * 3
+        self.move_lo = [math.inf] * 3  # bounds of every move (rapids too), per axis only once the
+        self.move_hi = [-math.inf] * 3  # program has set it (the start position isn't known)
         self.cut_mm = 0.0
         self.rapid_mm = 0.0
         self.seconds = 0.0
@@ -43,6 +45,18 @@ class Toolpath:
             return (0.0, 0.0, 0.0)
         return tuple(self.hi[i] - self.lo[i] for i in range(3))
 
+    def outside(self, lo, hi, eps=0.01):
+        """Where the moves leave the box lo..hi (work coordinates, mm): [(axis index, the
+        program's min, its max), ...] for every axis that goes past either end; [] = all inside."""
+        out = []
+        for i in range(3):
+            a, b = self.move_lo[i], self.move_hi[i]
+            if a == math.inf:
+                continue
+            if a < lo[i] - eps or b > hi[i] + eps:
+                out.append((i, a, b))
+        return out
+
     def seconds_until(self, line_no):
         """Estimated seconds from the start to the end of `line_no`."""
         if not self.line_seconds or line_no is None or line_no <= 0:
@@ -56,10 +70,19 @@ def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0)):
     tp = Toolpath()
     tp.lines = len(lines)
     pos = list(start)
+    known = [False] * 3           # axis set by the program (absolute) since the start / G28 / G53
     units, absolute, motion, feed, plane = 1.0, True, 0, 1000.0, "XY"
     secs = 0.0
     tp.line_seconds = array("f")
     rapid = max(float(rapid_mm_min), 1.0)
+
+    def mark(p):
+        for i in range(3):
+            if known[i]:
+                if p[i] < tp.move_lo[i]:
+                    tp.move_lo[i] = p[i]
+                if p[i] > tp.move_hi[i]:
+                    tp.move_hi[i] = p[i]
 
     def seg(a, b, cut, n):
         nonlocal secs
@@ -70,6 +93,7 @@ def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0)):
         tp.kind.append(1 if cut else 0)
         tp.line.append(n)
         tp.feed.append(feed if cut else 0.0)
+        mark(b)
         if cut:
             tp.cut_mm += d
             secs += d / max(feed, 1e-6) * 60.0
@@ -115,6 +139,11 @@ def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0)):
             if c in ("G0", "G1", "G2", "G3"):
                 motion = int(c[1:])
         if "G53" in codes or "G28" in codes:
+            # machine coordinates (the controller keeps these inside travel): where the tool ends
+            # up in work coordinates isn't known here, so those axes aren't checked until set again
+            axes = [i for i, k in enumerate("XYZ") if k in b.words]
+            for i in (axes if axes or "G53" in codes else range(3)):
+                known[i] = False
             tp.line_seconds.append(secs)
             continue
         if not any(k in b.words for k in "XYZ"):
@@ -125,10 +154,13 @@ def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0)):
             if k in b.words:
                 v = b.words[k] * units
                 new[i] = v if absolute else pos[i] + v
+                if absolute:
+                    known[i] = True
         if motion in (2, 3) and plane == "XY":
             _arc(pos, new, b.words, units, motion == 2, lambda a, c: seg(a, c, True, n))
         else:
             seg(pos, new, motion != 0, n)
+        mark(new)
         pos = new
         tp.line_seconds.append(secs)
     tp.seconds = secs

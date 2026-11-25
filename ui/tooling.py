@@ -94,7 +94,23 @@ class Tooling:
     # ------------------------------------------------------------ tool list
 
     def table(self):
-        return sorted(self.store.get("tools"), key=lambda t: t.get("number", 0))
+        """Tracking numbers: sorted by T number. Otherwise the owner's order (drag to reorder on
+        the Tools screen), which is the order stored."""
+        tools = self.store.get("tools")
+        if self.tracks_number():
+            return sorted(tools, key=lambda t: t.get("number", 0))
+        return tools
+
+    def move_tool(self, n, index):
+        """Put tool n at position `index` of the list (0 = top). Returns None or a message."""
+        tools = self.store.get("tools")
+        pos = next((i for i, t in enumerate(tools) if t.get("number") == n), None)
+        if pos is None:
+            return "That tool isn't in the list."
+        t = tools.pop(pos)
+        tools.insert(max(0, min(int(index), len(tools))), t)
+        self.store.set("tools", tools)
+        return None
 
     def tool(self, n):
         for t in self.store.get("tools"):
@@ -142,11 +158,15 @@ class Tooling:
             return "Diameter must be 0 to 100 mm."
         old = self.tool(number) or {}
         unit = unit if unit in ("in", "mm") else old.get("unit")
-        tools = [t for t in self.store.get("tools") if t.get("number") != number]
         entry = {"number": int(number), "diameter": diameter, "name": (name or "").strip()}
         if unit:
             entry["unit"] = unit
-        tools.append(entry)
+        tools = self.store.get("tools")
+        pos = next((i for i, t in enumerate(tools) if t.get("number") == number), None)
+        if pos is None:
+            tools.append(entry)                 # new tools go to the bottom
+        else:
+            tools[pos] = entry                  # edited in place: keeps its spot in the list
         self.store.set("tools", tools)
         return None
 
