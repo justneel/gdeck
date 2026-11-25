@@ -70,6 +70,35 @@ uses them). A job with tool changes while Setup > Tool is RapidChange (set in RT
 | RTS-X shows Fast but jogs slow after a run | the jog speed (0x24) is sent at the start of every joystick jog |
 | No speed changes / jogging during a job | the jog area is dimmed and covered by "Jogging disabled while a program is running"; `Machine` refuses jog and 0x24 while a program or routine runs |
 
+### From the Onefinity forum (2026-11-25, not done yet)
+
+From all 100 threads in forum.onefinitycnc.com/c/rtcnc-controller/209 (RTS-X up to 1.6.3). Already
+covered by gDeck and left out here: probe any corner, tool names, "Program complete" toggle, network
+share, run-progress colour, joypad locked during a job, home prompt, nested comments. Strongest first.
+
+| Request | Notes for gDeck |
+| --- | --- |
+| `M0 (MSG, text)`: pause and show the text (4 threads; Carbide Create emits M0) | Extension in `comm/gcode/` + Run card |
+| Program start / tool change / end macros, like Buildbotics (3) | We stream the job, so inject them; main use is an auto dust boot up/down around M6 |
+| G92 inside a file (3; broken in RTS-X 1.6.3, MDI works) | Dialect leaves G92 out; also check `G91 G0 X.. Y..` on one line in macros |
+| G81 / G83 drill cycles, G52 (2) | Expand to G0/G1 as an extension |
+| Resume after a failed tool change / "skip to next tool" (2) | Start from line with modal replay (`comm/machine.py` TODO) |
+| File's G55–G59 used by the bounds check; G53 park moves not flagged (2) | Travel check: check G53 targets in machine coordinates; confirm it follows the file's G5x |
+| Notifications and remote: job done, tool change waiting, I/O state for dust collection, remote stop (1, someone built a Home Assistant patch for RTS-X) | Web server; remote Hold/Abort would change the upload-only decision (owner's call) |
+| Run time per tool, resettable (1) | Tool table |
+| Gamepad: direct speed buttons (X/Y/A/B), assignable buttons, D-pad step jog, abort button, other pads (F310/F710/Xbox) (5) | Also: dongle plugged in at boot must work, and hot-plug |
+| Spindle load on the Run screen (1) | If the controller reports it |
+| Keep the real elapsed time after the job ends (1) | Check ours |
+| Home X and Y together (1) | Homing is Pi-driven; air-cut test |
+| Number pad doesn't hide the current value; busy indicator for Wi-Fi scan / update; text entry inserts at the cursor and deletes a selection; clock in the top bar and time zone; confirm popups easy to see (4) | Check `ui/keyboard.py` for the text-entry bugs |
+| Jog steps below 0.001" / 0.01 mm (1) | Find out if the controller limits it |
+| Go to home when already there hangs RTS-X 1.6.3 (1) | Test our Go 0 / Park with a zero-length move |
+| G38.2 / 3D touch probe, point logging like Masso G38.6 (3) | Bigger; reuse the probe routines |
+
+Not for gDeck: S-curve / jerk, feed override above 200 %, MPG pendant, output tied to E-stop
+(software only isn't safe), RTS-X's in/mm display bug (firmware or RTS-X); ATC and rotary (out of
+this version); post processors and the laser M3/M5 issue.
+
 ## Navigation
 
 A bar of six tabs along the bottom: **Machine** (home), **Run**, **Probe**, **Files**, **Tools**,
