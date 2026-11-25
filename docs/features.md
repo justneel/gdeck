@@ -1,0 +1,115 @@
+<!--
+Forum-post draft. Keep it current: every session that adds, removes or tests a feature updates
+this file. Status marks:
+  ✅ tested on the owner's machine   🔶 used on the machine, not fully checked   ⬜ not run on a machine yet
+Only the owner running it on the machine earns ✅. Emulator, fake controller and renders are ⬜.
+-->
+
+# gDeck: an alternative touchscreen app for the Onefinity Redline controller
+
+gDeck is a new touchscreen app for the Redline HMI (the Raspberry Pi screen). It talks to the same
+RealTime controller box over USB. It does **not** change the controller firmware or the stock
+RTS-X app.
+
+- **Installs next to stock RTS-X.** One update file (made from the official RTS-X update file)
+  installs gDeck through the normal Settings → Software update → Update from file menu. Stock RTS-X
+  stays byte-for-byte stock, including its own future updates.
+- **Startup selector.** At boot you choose Stock RTS-X or gDeck. The last choice is preselected and
+  starts by itself after a few seconds. You can switch back to stock at any time.
+- **Built for RTS-X 1.6.3** on the Redline HMI's factory Pi image.
+
+> **Safety:** gDeck drives homing, probing, the tool setter and tool changes itself. Air-cut test
+> everything with the spindle unplugged and a hand on the E-stop before cutting anything real.
+
+Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully checked · ⬜ not run on a machine yet
+
+## Added in gDeck (not in stock)
+
+### Running jobs
+
+| Feature | Status |
+| --- | --- |
+| 3D preview with touch: drag to orbit, pinch to zoom, two fingers to pan, double-tap to fit | ✅ pinch · ⬜ rest |
+| Preview colours moves by speed (main feed, medium, slow plunges, rapids); the part already cut turns grey; deeper cuts drawn darker; close passes drawn thinner so they stay apart; G18/G19 arcs drawn as arcs; machine travel box and Z0 height shown | ⬜ |
+| "Delete file after it runs" (only after a normal finish; goes to the trash) | ⬜ |
+| Setting to turn off the "Program complete" popup | ⬜ |
+| Debug switches for air cuts: run a job without M3/M4 (spindle) and/or M8/M9 (coolant/outputs); log controller traffic | ⬜ |
+
+### Probing
+
+| Feature | Status |
+| --- | --- |
+| Probe X/Y/Z from any of the four corners | ⬜ |
+| Probe directly on a conductive workpiece (no probe block) | ⬜ |
+| Hole center: touches the walls of a hole, sets X0 Y0 at its center and reports the diameter | ⬜ |
+| Spin the bit in reverse during X/Y probe moves only (VFD spindles), off the instant it touches | ⬜ |
+| Use the loaded tool's diameter for probing; asks for it if missing | ⬜ |
+
+### Tools and tool changes
+
+| Feature | Status |
+| --- | --- |
+| Choose what a manual tool change asks for: a tool from the table, a bit diameter from your list, or nothing | ⬜ |
+| Tool names (shown everywhere instead of "T3") and diameters in the tool table; switches for tracking number, name and diameter | 🔶 |
+
+### Files and network
+
+| Feature | Status |
+| --- | --- |
+| Network drive for job files: Finder → Connect to Server `http://<pi>/carve/` (WebDAV, nothing to install on the Pi; off by default) | ⬜ |
+| Trash with restore; empties itself after N days | ⬜ |
+
+### Machine, jogging and setup
+
+| Feature | Status |
+| --- | --- |
+| Home all: option to keep the previous work zero | ⬜ |
+| Jogging and homing still work when the spindle isn't answering (a job start warns) | ⬜ |
+| Outputs that switch on at start-up | ⬜ |
+| Gamepad: choose the stick axes and reverse them, dead zone, and which buttons do slower / faster / X only / Y only / Z only | ⬜ |
+| Long-press any button for help | 🔶 |
+| Setup redesigned: category list, one page each, axis table; stepper-only rows hidden on external-driver machines | 🔶 |
+| Setup → Debug: live controller state, copy logs to USB, restart | ⬜ |
+
+### G-code
+
+| Feature | Status |
+| --- | --- |
+| G10 L2 / G10 L20 to set work offsets from G-code | ⬜ |
+| Comments with brackets inside them, like Fusion's `(ROUGHING (3))` | ⬜ |
+
+## Same as stock (rebuilt in gDeck)
+
+| Feature | Status |
+| --- | --- |
+| Startup selector, gDeck starts and connects to the controller | ✅ |
+| Touch input rotated for the portrait screen | 🔶 |
+| Switching from gDeck back to stock RTS-X without "No controller detected" | 🔶 |
+| Step jogging (clamped to travel like stock, quick taps merged) | 🔶 |
+| Home all (switch homing, same moves as stock's) | ⬜ (first try crashed Z; fixed, not re-run yet) |
+| Motor error dialog with per-axis reset | 🔶 |
+| Zero / Go to zero / Park per axis, work offsets G54–G59 | ⬜ |
+| Run: start, hold/resume, abort; feed and spindle overrides | ⬜ |
+| Manual tool change (M6) with the tool setter; measure tool, spindle reference | ⬜ |
+| Probe block X/Y/Z and Z only | ⬜ |
+| 12 macros (gDeck keeps its own; stock's aren't imported) | ⬜ |
+| Gamepad jogging, stock's button layout by default | ⬜ |
+| Spindle on/off, outputs 0–3 with labels | ⬜ |
+| Every RTS-X 1.6.3 setting, machine presets, Wi-Fi scan / connect / forget | ⬜ |
+| E-stop handling like stock | ⬜ |
+
+## Not supported (use stock RTS-X for these)
+
+- **RapidChange / Easy ATC.** Jobs with tool changes are refused when the tool change mode is set
+  to RapidChange in RTS-X.
+- **Rotary (A) axis.**
+- **Start from line / jump to line** (hidden; modal state isn't restored yet), and **restoring a
+  job** after a power loss or communication error.
+- **Tool setter setup wizard.**
+- **Spindle warm-up button.**
+- **USB camera.**
+- **Stock's remote web UI.** gDeck's web page only uploads files and shows the machine state;
+  nothing on it moves the machine.
+- **G92.** Not supported, same as stock today.
+- **Updates.** gDeck doesn't update itself or RTS-X; stock RTS-X still installs its own updates.
+- Only the Redline HMI's Pi image (not the Windows / Mac / Linux desktop versions of RTS-X).
