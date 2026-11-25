@@ -6,7 +6,7 @@
 
 Screens (bottom tabs): Machine (home), Run, Probe, Files, Tools, Setup. A web upload page runs on
 port 80 (ui/web/), and, if switched on in Setup > Network, the job files are shared with a
-Mac's Finder from the same server (ui/web/dav.py). Exit (Machine screen top bar) offers Back to selector (exit code 0) and Reboot.
+Mac's Finder from the same server (ui/web/dav.py). Exit (Machine screen top bar) offers Shut down and Reboot (the selector shows after a reboot).
 
 The machine state drives the screen: when a running job needs the user (M6 tool change, manual
 spindle, an error) the UI switches to Run, where a full-screen card says what to do.
@@ -191,20 +191,17 @@ class App:
     # ------------------------------------------------------------ pages
 
     def _system(self):
-        """Exit menu: back to the startup selector, shut down or reboot the touchscreen."""
+        """Exit menu: shut down or reboot the touchscreen (reboot shows the startup selector)."""
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
         v.pack_start(W.label("Exit", "title"), False, False, 0)
-        v.pack_start(W.label("Back to the selector (Stock RTS-X / gDeck), shut the touchscreen "
-                             "down, or reboot it.", wrap=True), False, False, 0)
+        v.pack_start(W.label("Shut the touchscreen down, or reboot it. The selector "
+                             "(Stock RTS-X / gDeck) shows after a reboot.", wrap=True),
+                     False, False, 0)
         row = Gtk.Box(spacing=18, homogeneous=True)
         row.pack_start(W.button("Shut down", self._shutdown, "big"), True, True, 0)
         row.pack_start(W.button("Reboot", self._reboot, "big"), True, True, 0)
         v.pack_start(row, False, False, 0)
-        row = Gtk.Box(spacing=18, homogeneous=True)
-        row.pack_start(W.button("Cancel", self.popups.close, "big"), True, True, 0)
-        row.pack_start(W.button("Back to selector", lambda: self.quit(0), "big", "value"),
-                       True, True, 0)
-        v.pack_start(row, False, False, 0)
+        v.pack_start(W.button("Cancel", self.popups.close, "big"), False, False, 0)
         self.popups._show(v)
 
     def _files_from_run(self):

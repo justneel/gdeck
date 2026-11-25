@@ -12,13 +12,11 @@ GENERIC = ("No extra help for this button yet. Tap it to use it; anything that m
 
 HELP = {
     # top bar / exit
-    "Exit": "Back to the start-up selector (stock RTS-X or gDeck), shut the touchscreen down, or "
-            "reboot it.",
-    "Back to selector": "Closes gDeck and shows the start-up selector, where you can start stock "
-                        "RTS-X or gDeck again. Nothing on the machine moves.",
+    "Exit": "Shut the touchscreen down, or reboot it (the start-up selector shows after a "
+            "reboot).",
     "Shut down": "Shuts the touchscreen computer down safely. Wait until the screen goes dark "
                  "before switching the machine off.",
-    "Reboot": "Restarts the touchscreen computer. The selector shows when it's back.",
+    "Reboot": "Restarts the touchscreen computer. The start-up selector shows when it's back, where you can pick stock RTS-X or gDeck.",
     "Cancel": "Closes this without doing anything.",
     "Close": "Closes this.",
     "OK": "Closes this message.",
