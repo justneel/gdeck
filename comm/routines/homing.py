@@ -12,6 +12,15 @@ Order for "all": Z, X, Y, then A when the rotary axis is enabled. Per axis:
      0x20 15 mm toward the switch (A 20 deg) at |axis_home_fine|; check as in 3.
 The controller sets the axis position when it sees the switch / stall (it marks the axis homed).
 
+Ours (forum request, 2026-11-25): "X and Y travel home together". In Home all, when X and Y are
+still homed from before (so their machine position is known) and setting `home_xy_together` is
+on, after Z is done X and Y move together (0x20, one diagonal move at half the slower axis's top
+speed) to XY_CLEARANCE_MM from the home end of their travel (axis_min_travel), then each homes as
+usual over the short distance left. RTS-X homes them one after the other over the full travel.
+Skipped (normal homing) when either axis isn't homed, the position moved since homing began, or
+both are already that close. The controller can only home one axis at a time (0x10 takes one),
+so this is the part that can be shared.
+
 Each move has a timeout (travel time at the set speed + 10 s), so a missing STEPPERS_STOPPED can't
 hang the screen. Back-offs go at speed 0 (the controller's default).
 
@@ -30,6 +39,7 @@ AXES = {
     "A": (3, (4,), -30.0, -5.0, 20.0),
 }
 NEXT_AXIS = {"Z": "X", "X": "Y", "Y": "A"}
+XY_CLEARANCE_MM = 20.0
 
 
 def _vec(index, value):
@@ -49,6 +59,8 @@ class Homing(Routine):
         self.axis = "Z" if self.home_all else axis
         self.switches = None          # latest HOME_SWITCHES (5 bools), None = not fresh
         self.done_axes = []
+        self.xy_start = None          # (x, y) machine position at the start, if X and Y were homed
+        self.xy_moved = False         # the shared X/Y move was made
 
     # ------------------------------------------------------------ events
 
@@ -68,6 +80,9 @@ class Homing(Routine):
                 if any(errs[b] for b in AXES[a][1]):
                     self.fail("Unable to home: axis %s is in error state." % a)
                     return
+        h = machine.homed
+        if self.home_all and h and h[0] and h[1] and self.cfg("home_xy_together"):
+            self.xy_start = tuple(machine.status["mpos"][:2])
         self.enter_mode()
         self.set_timeout(2, "Failed to enter homing mode")
         self.state = "START"
@@ -114,6 +129,9 @@ class Homing(Routine):
 
     def service(self):
         st = self.state
+        if st in ("XY_TOGETHER", "XY_TRAVEL"):
+            self.service_xy_together()
+            return
         i, bits, sensor_back, coarse_back, fine_move = AXES[self.axis]
         sw_hw = self.hw() == Hardware.EXTERNAL
         if st == "START":
@@ -195,9 +213,42 @@ class Homing(Routine):
             if nxt:
                 self.axis = nxt
                 self.switches = None
-                self.state = "START"
+                self.state = "XY_TOGETHER" if nxt == "X" else "START"
             else:
                 self.finish(True, "Homing complete")
+
+    def xy_move(self):
+        """(dx, dy) for the shared X/Y move, or None to home them the usual way."""
+        if self.xy_start is None or self.xy_moved:
+            return None
+        x, y = self.mpos[:2]
+        if abs(x - self.xy_start[0]) > 0.5 or abs(y - self.xy_start[1]) > 0.5:
+            return None           # position changed since homing began: don't trust it
+        lo_t, hi_t = self.cfg("axis_min_travel"), self.cfg("axis_max_travel")
+        d = []
+        for i, p in ((0, x), (1, y)):
+            target = min(lo_t[i], hi_t[i]) + XY_CLEARANCE_MM
+            d.append(target - p if p > target + 1.0 else 0.0)
+        return tuple(d) if any(d) else None
+
+    def service_xy_together(self):
+        if self.state == "XY_TOGETHER":
+            d = self.xy_move()
+            if d is None:
+                self.state = "START"
+                return
+            vel = self.cfg("axis_velocity")
+            speed = min(abs(vel[0]), abs(vel[1])) / 2.0 or 1000.0
+            self.status = "Homing: X and Y travel home together"
+            self.xy_moved = True
+            self.move_by(d[0], d[1], 0.0, 0.0, speed)
+            self.state = "XY_TRAVEL"
+            self.set_timeout(self.travel_timeout(max(abs(d[0]), abs(d[1])) * 1.5, speed),
+                             "Homing: X and Y move didn't finish")
+        elif self.state == "XY_TRAVEL":
+            if self.steppers_running:
+                return
+            self.state = "START"
 
     def found(self, sw_hw, phase):
         """After a homing move: did it hit the switch / stall? Fails the routine if not."""

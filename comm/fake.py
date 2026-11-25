@@ -5,7 +5,8 @@ does not interpret G-code beyond the bits below.
 What it models (all instant or per status poll, none of it is the real firmware's behaviour):
   - streaming (0x41 ACK/NACK, Cycle Start, STARVED), MDI absolute G0 moves, feed hold / resume,
     CURRENT_LINE from the N number of the executing line, T words (TOOL_SELECT), M6 (stops with
-    TOOLCHANGE_REQUEST until system mode is left), M2/M30 (PROGRAM_END);
+    TOOLCHANGE_REQUEST until system mode is left), M0 (STARVED + PAUSE_STARTED until Cycle Start),
+    M2/M30 (PROGRAM_END);
   - system mode (0x0A / 0x0B), 0x25 / 0x20 moves with STEPPERS_STARTED / STOPPED;
   - manual step jogs (0x20 outside system mode) as captured on the real controller (2026-11-16):
     SYSTEM_CTRL / JOG_DISTANCE while moving (12.7 mm per poll, the 7620 mm/min rapid), then
@@ -87,6 +88,8 @@ class FakeController:
         self.contacts = {}           # (axis index, direction) -> machine coordinate of contact
         self.probe_travel = 10.0     # contact this far into an armed move when no contact is set
         self.waiting_toolchange = False
+        self.m0_wait = False             # stopped at M0 until Cycle Start
+        self.spindle_load = 0.0          # % reported with SPINDLE_CURRENT (0xD3)
         self._acc = bytearray()
 
     # link interface
@@ -150,7 +153,10 @@ class FakeController:
                 self.buffer.append(payload.decode())
                 self._status(P.Status.PLANNER_ACK)
         elif op == 0x06:
-            if self.state == P.MachState.HOLD:
+            if self.m0_wait:
+                self.m0_wait = False
+                self.state = P.MachState.CYCLE
+            elif self.state == P.MachState.HOLD:
                 self.state = P.MachState.CYCLE
             elif self.buffer and not self.waiting_toolchange:
                 self.state = P.MachState.CYCLE
@@ -242,7 +248,8 @@ class FakeController:
             self.spindle_rpm = 0
             self.spindle_dir = 0
         elif op == 0xD3:                         # big-endian speed, then torque
-            self._reply(P.Reply.SPINDLE_CURRENT, struct.pack(">Hh", self.spindle_rpm, 0))
+            self._reply(P.Reply.SPINDLE_CURRENT, struct.pack(">Hh", self.spindle_rpm,
+                                                             int(self.spindle_load * 10)))
         elif op == 0x70:
             if self.state in (P.MachState.SPINDLE_USER_ON, P.MachState.SPINDLE_USER_OFF):
                 self.state = P.MachState.CYCLE
@@ -355,6 +362,11 @@ class FakeController:
             self.waiting_toolchange = True
             self.state = P.MachState.TOOLCHANGE_START
             self._status(P.Status.TOOLCHANGE_REQUEST)
+            return False
+        if re.search(r"M0+(?![\d.])", text):     # M0: stop, PAUSE_STARTED, Cycle Start resumes
+            self.state = P.MachState.STARVED
+            self.m0_wait = True
+            self._reply(P.Reply.PAUSE_STARTED)
             return False
         if re.search(r"M(0?2|30)(?!\d)", text):
             self._status(P.Status.PROGRAM_END)

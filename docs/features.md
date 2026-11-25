@@ -34,6 +34,9 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | "Delete file after it runs" (only after a normal finish; goes to the trash) | ⬜ |
 | Setting to turn off the "Program complete" popup | ⬜ |
 | Debug switches for air cuts: run a job without M3/M4 (spindle) and/or M8/M9 (coolant/outputs); log controller traffic | ⬜ |
+| G-code added to every job: at the start, before and after every tool change (e.g. dust boot up / down), at the end; modes it changes are put back | ⬜ |
+| Spindle load (%) next to the spindle speed while a job runs | ⬜ |
+| The job's run time stays on the Run screen after it finishes ("finished in …") | ⬜ |
 
 ### Probing
 
@@ -51,6 +54,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | --- | --- |
 | Choose what a manual tool change asks for: a tool from the table, a bit diameter from your list, or nothing | ⬜ |
 | Tool names (shown everywhere instead of "T3") and diameters in the tool table; switches for tracking number, name and diameter | 🔶 |
+| Cutting time per tool (job running, spindle on), shown in the tool list with Reset time for a new or sharpened bit | ⬜ |
 
 ### Files and network
 
@@ -64,6 +68,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Feature | Status |
 | --- | --- |
 | Home all: option to keep the previous work zero | ⬜ |
+| Re-homing: X and Y travel home together, then each homes as usual (Setup → Machine; only when the machine is still homed) | ⬜ |
 | Jogging and homing still work when the spindle isn't answering (a job start warns) | ⬜ |
 | Outputs that switch on at start-up | ⬜ |
 | Gamepad: choose the stick axes and reverse them, dead zone, and which buttons do slower / faster / X only / Y only / Z only | ⬜ |
@@ -76,6 +81,9 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Feature | Status |
 | --- | --- |
 | G10 L2 / G10 L20 to set work offsets from G-code | ⬜ |
+| Drill cycles G81, G82, G83 (peck), G73 (chip break), G85, G89 with G98 / G99 and G80, drawn in the preview | ⬜ |
+| G52 local offset (repeat a part at several places in one file) | ⬜ |
+| M0 pause with its message on a full-screen card (`M0 (MSG, Flip the board)` or a comment line just above) | ⬜ |
 | Comments with brackets inside them, like Fusion's `(ROUGHING (3))` | ⬜ |
 
 ## Same as stock (rebuilt in gDeck)

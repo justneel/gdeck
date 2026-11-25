@@ -10,6 +10,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
+from comm.gcode import m0_message  # noqa: E402
 from comm.gcode.toolpath import fmt_duration  # noqa: E402
 
 from .. import widgets as W  # noqa: E402
@@ -231,21 +232,24 @@ class RunScreen(Gtk.Overlay):
             if self.view.tp is not (f.toolpath if f else None):
                 self.view.set_toolpath(f.toolpath if f else None)
         self._show_problems(f)
+        m_now = run.machine
         line, total, frac, elapsed, left = run.progress()
         self.bar.set_fraction(frac)
         parts = []
         if total:
             parts.append("Line %d / %d" % (line, total))
             parts.append("%d %%" % round(frac * 100))
-            op = run.operation()
+            op = m0_message(run.operation() or "")      # "(MSG, text)" comments read as text
             if op:
                 parts.append(op)
-        if elapsed:
+        if elapsed and run.last_result == "complete":
+            parts.append("finished in %s" % fmt_duration(elapsed))   # stays until the next start
+        elif elapsed:
             parts.append("%s elapsed" % fmt_duration(elapsed))
         if left is not None:
             parts.append("about %s left" % fmt_duration(left))
         if run.paused():
-            parts.append("HOLD")
+            parts.append("PAUSED (M0)" if getattr(m_now, "m0_pause", None) else "HOLD")
         self.prog_text.set_text(" · ".join(parts) or " ")
         m = run.machine
         tool_pos = None
@@ -261,7 +265,13 @@ class RunScreen(Gtk.Overlay):
             self.feed_lbl.set_text("%.0f / %.0f %s" % (m.status.get("feed", 0) / k,
                                                        m.status.get("target_feed", 0) / k, u))
             rpm = m.spindle.get("rpm") or 0
-            self.spindle_lbl.set_text(("%d rpm" % rpm) if m.status.get("spindle_on") or rpm else "off")
+            on = m.status.get("spindle_on") or rpm
+            load = m.spindle.get("load")
+            text = ("%d rpm" % rpm) if on else "off"
+            if on and load is not None:
+                text += " · load %d %%" % round(load)       # RTS-X's torque bar, as a number
+            self.spindle_lbl.set_text(text)
+            W.set_class(self.spindle_lbl, "danger", bool(on and load is not None and load >= 90))
             self.feed_ov.set_text("%d %%" % m.overrides[0])
             self.spin_ov.set_text("%d %%" % m.overrides[1])
         running, paused = run.running(), run.paused()

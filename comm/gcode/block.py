@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 class GcodeError(Exception):
     def __init__(self, msg, line_no=None, source=None):
-        self.line_no, self.source = line_no, source
+        self.msg, self.line_no, self.source = msg, line_no, source
         where = f"line {line_no}: " if line_no is not None else ""
         super().__init__(where + msg)
 

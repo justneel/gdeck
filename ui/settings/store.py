@@ -103,6 +103,10 @@ SCHEMA = {
     "files_sort": ("str", "name"),                # Files screen: 'name' | 'date'
     "spindle_rpm": ("int", 12000),                # Tools screen manual spindle speed
     "pad_config": ("json", {}),                    # ui/gamepad.py overrides of its DEFAULTS
+    # G-code added to every job (comm.gcode.preprocess): {"start" | "tool_before" | "tool_after" |
+    # "end": [lines]}, like Buildbotics' program start / tool change / program end boxes
+    "job_gcode": ("json", {}),
+    "home_xy_together": ("bool", True),           # re-homing: X and Y move together near home first
 }
 
 # RapidChange ATC parameter defaults (as RTS-X).

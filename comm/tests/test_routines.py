@@ -29,6 +29,7 @@ SETTINGS = {
     "probe_coarse": 1000.0, "probe_fine": 100.0, "probe_dimensions": [54.0, 54.0, 15.0],
     "toolset_location": [10.0, 20.0, -50.0], "toolset_coarse": 500.0, "toolset_fine": 100.0,
     "toolset_enable": True, "manual_toolchange_location": [300.0, 10.0, -20.0],
+    "home_xy_together": True, "axis_velocity": [15240.0, 9525.0, 7620.0, 21600.0],
 }
 
 
@@ -164,6 +165,39 @@ class HomingTests(unittest.TestCase):
         self.assertEqual(got, stock)
         self.assertEqual([p[0] for p in fc.sent(0x10)], [2, 2, 0, 0, 1, 1])
         self.assertEqual(fc.sent(0x82), [])
+
+    # ---- X and Y travel home together (forum request, 2026-11-25)
+
+    def _rehome(self, **over):
+        m, fc, clock, ev, s = rig(axis_max_travel=[816.0, 816.0, -160.0, 720.0], **over)
+        m.hardware = Hardware.EXTERNAL
+        fc.homed = [True, True, True, False]
+        fc.mpos = [500.0, 400.0, -60.0, 0.0]
+        for _ in range(60):                       # HOMED_LITE / position arrive
+            clock.t += 0.01
+            m.poll()
+        m.run_routine(Homing(s, "all"))
+        run(m, clock, lambda: m.routine is None)
+        self.assertTrue(done(ev)[-1]["ok"], done(ev))
+        return [struct.unpack("<5f", p) for p in fc.sent(0x20)], fc
+
+    def test_rehome_moves_x_and_y_together_after_z(self):
+        moves, fc = self._rehome()
+        z_moves = [v for v in moves if v[2]]
+        shared = moves[len(z_moves)]
+        self.assertEqual([round(v) for v in shared[:4]], [-480, -380, 0, 0])   # to 20 mm from home
+        self.assertEqual(shared[4], 9525.0 / 2)
+        self.assertEqual([p[0] for p in fc.sent(0x10)], [2, 2, 0, 0, 1, 1])   # each still homes
+        self.assertEqual(fc.homed[:3], [True, True, True])
+
+    def test_rehome_together_off_or_not_homed(self):
+        moves, _ = self._rehome(home_xy_together=False)
+        self.assertFalse(any(v[0] and v[1] for v in moves))
+        m, fc, clock, ev, s = rig()
+        fc.mpos = [500.0, 400.0, -60.0, 0.0]              # never homed: position unknown
+        m.run_routine(Homing(s, "all"))
+        run(m, clock, lambda: m.routine is None)
+        self.assertFalse(any(v[0] and v[1] for v in (struct.unpack("<5f", p) for p in fc.sent(0x20))))
 
     def test_no_jog_stop_reaches_the_controller_while_homing(self):
         m, fc, clock, ev, s = rig()

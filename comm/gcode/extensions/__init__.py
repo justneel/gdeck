@@ -5,6 +5,11 @@ Contract for an extension module:
     translate(block, state, dialect)      -> list of actions (comm.gcode.actions)
     (docstring: what it implements, how, and how it differs from LinuxCNC)
 
+A rewriting extension (REWRITE = True) instead turns program lines into other G-code before
+translation (comm/gcode/preprocess.py): rewrite(block, track, dialect) -> [text lines], optional
+continues(block, track) (modal: takes later lines too) and post(block, track) (sees every outgoing
+line). Its translate() is only called for MDI, where it may refuse.
+
 An extension only runs for codes the dialect does NOT list as native. So when RealTime adds a code
 to the firmware: add it to a new dialects/rts-<ver>.json and the extension stops being used for it;
 delete the module (and its line in MODULES) once no supported firmware needs it.
@@ -13,6 +18,8 @@ import importlib
 
 MODULES = [
     "g10_offsets",
+    "canned_cycles",
+    "g52_local_offset",
 ]
 
 

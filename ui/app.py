@@ -320,7 +320,7 @@ class App:
             # First status from this controller: switch on the "on at start-up" outputs once.
             self._outputs_done_for = m
             startup_outputs(m, self.store)
-        if kind in ("toolchange_request", "state", "done", "error") and \
+        if kind in ("toolchange_request", "m0_pause", "state", "done", "error") and \
                 self.run.current_prompt() is not None and \
                 self.stack.get_visible_child_name() != "run":
             self.show("run")             # the job needs the user: show its card
@@ -413,6 +413,7 @@ class App:
         return True
 
     def _refresh(self):
+        self.run.tick()                  # tool run time, whatever screen is shown
         name = self.stack.get_visible_child_name()
         scr = self.screens.get(name)
         if scr is not None and name != "settings":

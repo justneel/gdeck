@@ -387,6 +387,13 @@ class SettingsScreen(Gtk.Box):
         children = [self.section("Axes", table(rows), badge="Sent to controller", head=times),
                     self.section("Travel and homing", table(travel), badge="Sent to controller"),
                     hw,
+                    self.section("Homing (gDeck)", self.check(
+                        "Re-homing: X and Y travel home together", lambda: st.get("home_xy_together"),
+                        lambda on: st.set("home_xy_together", bool(on)) and None,
+                        hint="Home all on a machine that is still homed: after Z, X and Y move "
+                             "together to 20 mm from their home ends, then each homes as usual. "
+                             "Saves the long one-axis-at-a-time trip. The first homing after "
+                             "power-on is unchanged (the position isn't known yet).")),
                     self.hint("Changes to motion settings: home again and air-cut test with the "
                               "spindle unplugged before real use.")]
         if features.ROTARY:
@@ -881,8 +888,41 @@ class SettingsScreen(Gtk.Box):
             "Trash", "Empty the trash after how many days? 0 = never.",
             lambda v: self._trash_days(v), integer=True, negative=False,
             initial_fn=lambda: str(st.get("trash_days"))), "Deleted job files")
+        jobs = []
+        for key, title, hint in (
+                ("start", "At the start", "Before the file's first line"),
+                ("tool_before", "Before each tool change", "Right before every M6 (e.g. dust boot up)"),
+                ("tool_after", "After each tool change", "Right after every M6 (e.g. dust boot down)"),
+                ("end", "At the end", "Before M2 / M30, or after the last line")):
+            jobs.append(self.row(title, self._job_gcode_button(key, title), hint))
+        job_hint = self.hint(
+            "Runs in every job, whatever made the file (like Buildbotics' program start / tool "
+            "change / end boxes). Lines separated by |, e.g. M64 P2 | G4 P1. Units and modes it "
+            "changes (G20/G21, G90/G91, work offset, F) are put back after it. Moves move the "
+            "machine: air-cut test a job first.")
         return self.page(self.section("Confirmations", *confirm),
-                         self.section("Units and files", units, trash))
+                         self.section("Units and files", units, trash),
+                         self.section("G-code added to every job", *jobs), job_hint)
+
+    def _job_gcode_button(self, key, title):
+        ed = self.ed
+
+        def text():
+            lines = ed.job_gcode(key)
+            if not lines:
+                return "None"
+            first = lines[0] if len(lines[0]) <= 16 else lines[0][:15] + "…"
+            return first if len(lines) == 1 else "%s (+%d)" % (first, len(lines) - 1)
+
+        b = W.button("", None, "setval")
+
+        def tap():
+            self.pop.text(title, "G-code lines separated by |. Leave empty for none.",
+                          lambda t: self._report(ed.set_job_gcode(key, t), title),
+                          initial=ed.job_gcode_text(key))
+        b.connect("clicked", lambda _b: tap())
+        self._refreshers.append(lambda: b.set_label(text()))
+        return b
 
     # ================================================================ Backup (presets)
 

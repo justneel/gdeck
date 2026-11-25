@@ -65,15 +65,18 @@ class Toolpath:
         return self.line_seconds[i]
 
 
-def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0)):
-    """lines: program text lines. Returns a Toolpath (never raises on bad lines; counts them)."""
+def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0), total=None):
+    """lines: program text lines, or GcodeLayer.expand() output (Src: several lines may belong to
+    one file line, e.g. a drill cycle's moves); then `total` = the file's line count. Returns a
+    Toolpath (never raises on bad lines; counts them)."""
     tp = Toolpath()
-    tp.lines = len(lines)
+    items = [(s.n, s.block or s.text) if hasattr(s, "n") else (i, s) for i, s in enumerate(lines, 1)]
+    tp.lines = total if total is not None else len(lines)
+    ends = {}                     # file line -> estimated seconds at its end
     pos = list(start)
     known = [False] * 3           # axis set by the program (absolute) since the start / G28 / G53
     units, absolute, motion, feed, plane = 1.0, True, 0, 1000.0, "XY"
     secs = 0.0
-    tp.line_seconds = array("f")
     rapid = max(float(rapid_mm_min), 1.0)
 
     def mark(p):
@@ -107,15 +110,15 @@ def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0)):
             tp.rapid_mm += d
             secs += d / rapid * 60.0
 
-    for n, text in enumerate(lines, 1):
+    for n, text in items:
         try:
-            b = parse(text.rstrip("\r\n"), n)
+            b = text if not isinstance(text, str) else parse(text.rstrip("\r\n"), n)
         except GcodeError:
             tp.errors += 1
-            tp.line_seconds.append(secs)
+            ends[n] = secs
             continue
         if b.empty:
-            tp.line_seconds.append(secs)
+            ends[n] = secs
             continue
         codes = b.codes
         if "G20" in codes:
@@ -144,10 +147,10 @@ def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0)):
             axes = [i for i, k in enumerate("XYZ") if k in b.words]
             for i in (axes if axes or "G53" in codes else range(3)):
                 known[i] = False
-            tp.line_seconds.append(secs)
+            ends[n] = secs
             continue
         if not any(k in b.words for k in "XYZ"):
-            tp.line_seconds.append(secs)
+            ends[n] = secs
             continue
         new = list(pos)
         for i, k in enumerate("XYZ"):
@@ -162,8 +165,13 @@ def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0)):
             seg(pos, new, motion != 0, n)
         mark(new)
         pos = new
-        tp.line_seconds.append(secs)
+        ends[n] = secs
     tp.seconds = secs
+    tp.line_seconds = array("f")
+    last = 0.0
+    for k in range(1, tp.lines + 1):
+        last = ends.get(k, last)
+        tp.line_seconds.append(last)
     return tp
 
 

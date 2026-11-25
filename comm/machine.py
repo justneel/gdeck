@@ -17,6 +17,7 @@ Single-threaded and non-blocking: call poll() often (e.g. a 10 ms GLib timeout).
 Hardware-unverified heuristics are marked TODO(hw): "drained" detection, prebuffer size, MDI
 completion. Anything that moves the machine gets air-cut tested with the spindle unplugged first.
 """
+import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -48,6 +49,7 @@ MANUAL_OK = (P.MachState.IDLE, P.MachState.SPINDLE_ERROR, P.MachState.STARVED, N
 STEP_QUEUE_MAX = 20
 STEP_NO_MOTION_S = 0.5
 STEP_TIMEOUT_S = 60.0
+_M0 = re.compile(r"M0+(?![\d.])")          # M0 / M00 on a wire line (not M03, M30)
 
 
 @dataclass
@@ -70,6 +72,8 @@ class _Job:
     pending_motion: bool = False                # something sent that may still be executing
     line_no: int = None
     total: int = 0                              # program: source line count
+    messages: dict = field(default_factory=dict)  # line -> M0 message
+    m0_sent: deque = field(default_factory=deque)  # M0 lines sent and not yet resumed past
 
 
 class Machine:
@@ -97,7 +101,9 @@ class Machine:
         self.tool_offset = None            # TOOL_OFFSET, mm
         self.tool_diameter = None
         self.spindle_offset = None         # SPINDLE_OFFSET (spindle reference), mm
-        self.spindle = {"connected": None, "rpm": 0, "target": 0}
+        self.spindle = {"connected": None, "rpm": 0, "target": 0, "load": None}   # load: % (torque)
+        self.m0_pause = None               # (line, message) while a program is stopped at M0
+        self._m0_ran = True                # a non-STARVED status seen since the last M0 resume
         self.job = None
         self.routine = None
         self.held = False
@@ -190,17 +196,18 @@ class Machine:
             self.job = _Job("mdi", deque((None, a) for a in acts))
             self._emit("mdi", line=line)
 
-    def check_program(self, lines):
+    def check_program(self, lines, macros=None):
         """Translate without running: Program (steps, errors, end_state). For the Run screen's
         preflight; run() does the same check again."""
-        return self.gcode.translate_program(lines, self.modal)
+        return self.gcode.translate_program(lines, self.modal, macros=macros)
 
-    def run(self, lines, start_line=1, skip=()):
+    def run(self, lines, start_line=1, skip=(), macros=None):
         """Run a program (list of lines). Translates it all first; raises GcodeError listing every
         problem before anything is sent. start_line > 1 skips earlier lines' actions but keeps
-        their modal state (units, WCS, ...). skip: M codes left out (debug: no spindle / coolant)."""
+        their modal state (units, WCS, ...). skip: M codes left out (debug: no spindle / coolant).
+        macros: job G-code added around the file (comm.gcode.preprocess.MACRO_KEYS)."""
         self._require_idle()
-        prog = self.gcode.translate_program(lines, self.modal, skip=skip)
+        prog = self.gcode.translate_program(lines, self.modal, skip=skip, macros=macros)
         if not prog.ok:
             raise GcodeError("program has errors:\n" + "\n".join(map(str, prog.errors)))
         q = deque()
@@ -208,8 +215,9 @@ class Machine:
             if n >= start_line:
                 q.extend((n, a) for a in acts)
             # TODO: for start_line > 1, replay modal codes (units, WCS, F, S/M3) before the first line.
-        self.job = _Job("program", q, total=len(lines))
+        self.job = _Job("program", q, total=len(lines), messages=dict(prog.messages))
         self.held = False
+        self.m0_pause = None
         self.current_line = start_line - 1 if start_line > 1 else 0
         self.jog_speed = None
         self.modal = prog.end_state
@@ -233,14 +241,23 @@ class Machine:
         self.overrides = (100, 100)
 
     def resume(self):
-        """Cycle Start after a feed hold."""
+        """Cycle Start after a feed hold or an M0 pause."""
         self.held = False
+        if self.m0_pause is not None:
+            line, _msg = self.m0_pause
+            self.m0_pause = None
+            if self.job and self.job.m0_sent:
+                self.job.m0_sent.popleft()
+            self._drained = 0
+            self._m0_ran = False           # the controller may still say STARVED for a poll
+            self._emit("m0_resume", line=line)
         if self.job and self.job.lines_since_start:
             self.job.started = True
         self.link.write(P.cycle_start())
 
     def abort(self):
         self.held = False
+        self.m0_pause = None
         self._steps.clear()
         self.link.write(P.abort())
         if self.routine is not None:
@@ -502,8 +519,8 @@ class Machine:
                 job.retry_at = 0.0
                 return
             if job.waiting == "drain":
-                if self._drained < DRAINED_REPORTS:
-                    return
+                if self._drained < DRAINED_REPORTS or self.m0_pause is not None:
+                    return          # stopped at M0 isn't "finished": lines after it are still queued
                 job.waiting, job.pending_motion, job.started = None, False, False
                 job.lines_since_start = 0
                 continue
@@ -580,7 +597,14 @@ class Machine:
                 self.status.update(st)
                 self._drained = self._drained + 1 if st["state"] in DRAINED else 0
                 job = self.job
-                if (job and job.kind == "program" and job.started and job.waiting != "drain"
+                if st["state"] != P.MachState.STARVED:
+                    self._m0_ran = True
+                if (job and job.kind == "program" and job.m0_sent and self._m0_ran
+                        and st["state"] == P.MachState.STARVED):
+                    # Stopped at an M0 that was sent (PAUSE_STARTED may come after this status):
+                    # never treat it as running dry, or the next Cycle Start would skip the pause.
+                    self._m0_paused()
+                elif (job and job.kind == "program" and job.started and job.waiting != "drain"
                         and st["state"] == P.MachState.STARVED):
                     # Ran dry mid-stream (RTS-X: back to pre-buffering, then Cycle Start again).
                     job.started, job.lines_since_start = False, 0
@@ -690,10 +714,26 @@ class Machine:
             rpm = P.decode_spindle_current(data)
             if rpm is not None:
                 self.spindle["rpm"] = rpm
+            load = P.decode_spindle_load(data)
+            if load is not None:
+                self.spindle["load"] = load
+        elif kind == R.PAUSE_STARTED:
+            self._m0_paused()
         elif kind == R.SPINDLE_TARGET:
             t = P.decode_spindle_target(data)
             if t is not None:
                 self.spindle["target"] = t
+
+    def _m0_paused(self):
+        """The program stopped at an M0 (RTS-X: PAUSE_STARTED, then Start resumes with Cycle Start).
+        Held until resume(): nothing sends Cycle Start meanwhile."""
+        job = self.job
+        if self.m0_pause is not None or job is None or job.kind != "program":
+            return
+        line = job.m0_sent[0] if job.m0_sent else (self.current_line or 0)
+        self.m0_pause = (line, job.messages.get(line, ""))
+        self.held = True
+        self._emit("m0_pause", line=line, message=self.m0_pause[1])
 
     def _on_setting(self, parameter, value):
         spec = S.JSON_PARAMS.get(parameter)
@@ -712,7 +752,9 @@ class Machine:
         job = self.job
         St = P.Status
         if code == St.PLANNER_ACK and job and job.waiting == "ack":
-            job.queue.popleft()
+            line_no, act = job.queue.popleft()
+            if job.kind == "program" and isinstance(act, Line) and _M0.search(act.text):
+                job.m0_sent.append(line_no)          # in the controller's buffer now
             job.waiting = None
             job.pending_motion = True
             job.lines_since_start += 1

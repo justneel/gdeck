@@ -6,6 +6,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
+from comm.gcode.toolpath import fmt_duration  # noqa: E402
 from .. import widgets as W  # noqa: E402
 from ..prompt import PromptCover  # noqa: E402
 from ..tooling import fmt_dia  # noqa: E402
@@ -240,6 +241,12 @@ class ToolsScreen(Gtk.Overlay):
         else:
             ask_name()
 
+    def _reset_time(self, n):
+        tl = self.tools.tooling
+        self.popups.confirm("Reset run time", "Set %s's cutting time back to 0 (new or sharpened "
+                            "bit)?" % tl.full_label(n, self._imperial()),
+                            lambda: (tl.reset_run_time(n), self.refresh()), yes="Reset")
+
     def _delete_tool(self, n):
         tl = self.tools.tooling
         self.popups.confirm("Delete tool", "Remove %s from your tools?" %
@@ -256,7 +263,8 @@ class ToolsScreen(Gtk.Overlay):
         tl = self.tools.tooling
         rows = self.tools.table()
         tracked = (tl.tracks_number(), tl.tracks_name(), tl.tracks_diameter())
-        key = (tuple((t["number"], t.get("diameter"), t.get("name")) for t in rows), imperial,
+        key = (tuple((t["number"], t.get("diameter"), t.get("name"), int((t.get("run_s") or 0) // 60))
+                     for t in rows), imperial,
                self.tools.current_tool(), tracked)
         if key == self._table_key:
             return
@@ -273,11 +281,16 @@ class ToolsScreen(Gtk.Overlay):
             if reorder:
                 row.pack_start(self._drag_handle(row, t["number"]), False, False, 0)
             cur = "  (in the spindle)" if t["number"] == self.tools.current_tool() else ""
-            lbl = W.label(tl.full_label(t["number"], imperial) + cur, "small")
+            run_s = t.get("run_s") or 0.0
+            used = ("\nCut %s" % fmt_duration(run_s)) if run_s >= 60 else ""
+            lbl = W.label(tl.full_label(t["number"], imperial) + cur + used, "small")
             lbl.set_hexpand(True)
             row.pack_start(lbl, True, True, 0)
             row.pack_end(W.button("Delete", lambda n=t["number"]: self._delete_tool(n), "seg"),
                          False, False, 0)
+            if used:
+                row.pack_end(W.button("Reset time", lambda n=t["number"]: self._reset_time(n), "seg"),
+                             False, False, 0)
             row.pack_end(W.button("Edit", lambda t=dict(t): self._edit_tool(t), "seg"), False, False, 0)
             self.table.pack_start(row, False, False, 0)
         self.table.show_all()

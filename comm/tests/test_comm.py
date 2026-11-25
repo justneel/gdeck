@@ -170,7 +170,10 @@ class NativeWins(unittest.TestCase):
 
     def test_describe(self):
         self.assertEqual(GcodeLayer().describe(),
-                         {"firmware": "1.6.3", "extensions": {"g10_offsets": ["G10"]}})
+                         {"firmware": "1.6.3", "extensions": {
+                             "canned_cycles": ["G73", "G80", "G81", "G82", "G83", "G85", "G89",
+                                               "G98", "G99"],
+                             "g10_offsets": ["G10"], "g52_local_offset": ["G52"]}})
 
 
 class Clock:

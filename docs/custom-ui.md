@@ -70,7 +70,11 @@ uses them). A job with tool changes while Setup > Tool is RapidChange (set in RT
 | RTS-X shows Fast but jogs slow after a run | the jog speed (0x24) is sent at the start of every joystick jog |
 | No speed changes / jogging during a job | the jog area is dimmed and covered by "Jogging disabled while a program is running"; `Machine` refuses jog and 0x24 while a program or routine runs |
 
-### From the Onefinity forum (2026-11-25, not done yet)
+### From the Onefinity forum (2026-11-25)
+
+Done 2026-11-25 (fake controller only): `M0 (MSG, text)` card, job G-code, drill cycles + G52,
+tool run time, spindle load, final run time, X and Y homing together (see the sections below).
+The rest of the table is still open.
 
 From all 100 threads in forum.onefinitycnc.com/c/rtcnc-controller/209 (RTS-X up to 1.6.3). Already
 covered by gDeck and left out here: probe any corner, tool names, "Program complete" toggle, network
@@ -78,18 +82,18 @@ share, run-progress colour, joypad locked during a job, home prompt, nested comm
 
 | Request | Notes for gDeck |
 | --- | --- |
-| `M0 (MSG, text)`: pause and show the text (4 threads; Carbide Create emits M0) | Extension in `comm/gcode/` + Run card |
-| Program start / tool change / end macros, like Buildbotics (3) | We stream the job, so inject them; main use is an auto dust boot up/down around M6 |
+| ✅ `M0 (MSG, text)`: pause and show the text (4 threads; Carbide Create emits M0) | Done: Run card "Program paused (M0)" |
+| ✅ Program start / tool change / end macros, like Buildbotics (3) | Done: Setup > Preferences > G-code added to every job |
 | G92 inside a file (3; broken in RTS-X 1.6.3, MDI works) | Dialect leaves G92 out; also check `G91 G0 X.. Y..` on one line in macros |
-| G81 / G83 drill cycles, G52 (2) | Expand to G0/G1 as an extension |
+| ✅ G81 / G83 drill cycles, G52 (2) | Done: rewriting extensions (`comm/gcode/preprocess.py`) |
 | Resume after a failed tool change / "skip to next tool" (2) | Start from line with modal replay (`comm/machine.py` TODO) |
 | File's G55–G59 used by the bounds check; G53 park moves not flagged (2) | Travel check: check G53 targets in machine coordinates; confirm it follows the file's G5x |
 | Notifications and remote: job done, tool change waiting, I/O state for dust collection, remote stop (1, someone built a Home Assistant patch for RTS-X) | Web server; remote Hold/Abort would change the upload-only decision (owner's call) |
-| Run time per tool, resettable (1) | Tool table |
+| ✅ Run time per tool, resettable (1) | Done: Tools list "Cut 3 h 12 min", Reset time |
 | Gamepad: direct speed buttons (X/Y/A/B), assignable buttons, D-pad step jog, abort button, other pads (F310/F710/Xbox) (5) | Also: dongle plugged in at boot must work, and hot-plug |
-| Spindle load on the Run screen (1) | If the controller reports it |
-| Keep the real elapsed time after the job ends (1) | Check ours |
-| Home X and Y together (1) | Homing is Pi-driven; air-cut test |
+| ✅ Spindle load on the Run screen (1) | Done: "18000 rpm · load 42 %" (0xD3 torque, red from 90 %) |
+| ✅ Keep the real elapsed time after the job ends (1) | Done: "finished in …" stays until the next start |
+| ✅ Home X and Y together (1) | Done for re-homing (see Machine screen); the controller homes one axis at a time |
 | Number pad doesn't hide the current value; busy indicator for Wi-Fi scan / update; text entry inserts at the cursor and deletes a selection; clock in the top bar and time zone; confirm popups easy to see (4) | Check `ui/keyboard.py` for the text-entry bugs |
 | Jog steps below 0.001" / 0.01 mm (1) | Find out if the controller limits it |
 | Go to home when already there hangs RTS-X 1.6.3 (1) | Test our Go 0 / Park with a zero-length move |
@@ -110,6 +114,12 @@ the UI switches to Run and shows a full-screen card.
 
 - **Before you can cut:** shown until everything is OK (connected, E-stop, motors, spindle, homed),
   each failed check with its fix. **Home all** is the main button.
+- **Re-homing X and Y together (forum, 2026-11-25):** Home all on a machine whose X and Y are still
+  homed: after Z, one diagonal move takes X and Y to 20 mm from their home ends (half the slower
+  axis's top speed), then X and Y home one by one as before over the short distance left
+  (`comm/routines/homing.py`). First homing after power-on is unchanged. The controller can only
+  home one axis at a time (`0x10` takes one axis), so the search itself can't be shared. Setup >
+  Machine > Homing (gDeck) turns it off. Air-cut test: it moves both axes at once.
 - **Positions:** work and machine position per axis; Zero (`G10 L20 P0 X0`), Go 0, Home per axis;
   Zero XY, Zero all, Go to XY 0, Park, Home all. Homing asks first, then runs
   `comm.routines.Homing` (Z, X, Y, then A); the line under the buttons says what it is doing.
@@ -147,6 +157,22 @@ the UI switches to Run and shows a full-screen card.
   this version).
 - Manual spindle (`SPINDLE_USER_ON/OFF`): card "Turn the spindle ON, then Continue" (0x70).
 - End: "Program complete" card (if on in Setup), then delete-after-run moves the file to the trash.
+  The progress line then says "finished in …" (the real run time, pauses left out) until the next
+  start (stock RTS-X replaces it with a shorter number; forum).
+- **M0 (forum, 2026-11-25):** the controller stops (PAUSE_STARTED, `0xDC`) and the card "Program
+  paused (M0)" shows the message: the M0 line's comment (`M0 (MSG, Flip it)` or `M0 (Flip it)`), else
+  a comment-only line right above it. Resume (on the card or the Start button) sends Cycle Start;
+  nothing else does (`Machine.m0_pause` holds the stream). Stock RTS-X 1.6.3 does the same. M1 is still refused.
+- **Spindle load:** "18000 rpm · load 42 %" next to the spindle override, from the torque RTS-X
+  shows as its 0-100 bar (`0xD3` bytes 2-3, |signed| / 10); red from 90 %.
+- **Job G-code (forum, 2026-11-25):** Setup > Preferences > G-code added to every job: at the start,
+  before every M6, after every M6, before the first M2 / M30 (or after the last line). Typed as lines
+  separated by `|`, checked when saved (no M6 inside). Added on the Pi when the job is translated
+  (`comm/gcode/preprocess.py`), so it also shows in the preview and the travel check; lines carry
+  the N number of the file line they're attached to. Units, G90/G91, plane, work offset and F it
+  changes are put back right after it.
+- **Drill cycles and G52** are rewritten into G0 / G1 / G4 on the Pi before the job is checked, so
+  the preview and travel check show each hole (see `docs/comm-layer.md`).
 
 ## Probe screen
 
@@ -201,7 +227,9 @@ shows "copying… N so far" (⧗) and gets no Load button; Load re-checks when t
 Tool in the spindle (name or number, diameter, length offset); Change tool (manual tool change
 routine, same card as in a job) and Set tool number / Set diameter (no motion), per mode below.
 Tool setter: Measure tool, Spindle reference (no tool in the spindle; keeps work Z), Reset offset.
-Tool table (table mode only: number, optional name, optional diameter). Spindle on / off at a set RPM (not during a job). Outputs 0–3 with their labels,
+Tool table (table mode only: number, optional name, optional diameter). Each tool shows how long
+it has cut ("Cut 3 h 12 min": job running, spindle on, not paused or in a tool change; counted for
+the tool in the spindle, saved every minute and at the end of a job) with Reset time (forum). Spindle on / off at a set RPM (not during a job). Outputs 0–3 with their labels,
 tap to toggle, "(start-up)" marks the ones switched on at start-up.
 
 ## Manual tool changes (owner, 2026-11-16; `ui/tooling.py`)
@@ -240,7 +268,8 @@ Besides the machine's settings:
 
 | Tab | Added |
 | --- | --- |
-| General > Preferences | Show "Program complete" when a job ends; Empty the trash after N days |
+| General > Preferences | Show "Program complete" when a job ends; Empty the trash after N days; G-code added to every job (start, before / after each tool change, end) |
+| Machine | Homing (gDeck): "Re-homing: X and Y travel home together" (on by default) |
 | Tool | Manual Tool Changes: track diameter, use it for probing, what a change asks for, diameter list |
 | I/O | Outputs on at start-up (4 checkboxes) |
 | Network | name, addresses, the upload page address; job-files share for the Mac (on/off, address); Wi-Fi scan / connect / forget (`sudo nmcli`, as RTS-X) |

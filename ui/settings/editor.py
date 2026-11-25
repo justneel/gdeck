@@ -96,6 +96,37 @@ class Editor:
     def set_powerup_imperial(self, on):
         self.store.set("imperial_units", bool(on))
 
+    # ------------------------------------------------------------ G-code added to every job
+
+    def job_gcode(self, key):
+        """Lines of one job G-code block (comm.gcode.preprocess.MACRO_KEYS)."""
+        return list((self.store.get("job_gcode") or {}).get(key) or [])
+
+    def job_gcode_text(self, key):
+        return " | ".join(self.job_gcode(key))
+
+    def set_job_gcode(self, key, text):
+        """text: G-code lines separated by '|' (the keyboard has no Enter), '' = none. Checked with
+        the G-code layer first; returns None or what's wrong."""
+        from comm.gcode import GcodeLayer, ModalState
+        from comm.gcode.preprocess import MACRO_KEYS
+        assert key in MACRO_KEYS
+        lines = [x.strip() for x in (text or "").replace("\n", "|").split("|") if x.strip()]
+        prog = GcodeLayer().translate_program(["M6"] if key.startswith("tool") else ["G4 P0"],
+                                              ModalState(), macros={key: lines})
+        if prog.errors:
+            return "Not saved:\n" + "\n".join(e.msg for e in prog.errors[:4])
+        from comm.gcode import _has_m6
+        if any(_has_m6(l.upper().replace(" ", "")) for l in lines):
+            return "Not saved: a tool change (M6) can't be part of job G-code."
+        vals = dict(self.store.get("job_gcode") or {})
+        if lines:
+            vals[key] = lines
+        else:
+            vals.pop(key, None)
+        self.store.set("job_gcode", vals)
+        return None
+
     # ------------------------------------------------------------ General > Probe
 
     def set_probe_speed(self, fine, rotary, value):

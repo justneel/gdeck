@@ -285,6 +285,80 @@ class RunTests(unittest.TestCase):
         self.assertIn("RapidChange", rig.run_panel.start())
 
 
+class ForumFeatureTests(unittest.TestCase):
+    """Requests from the Onefinity forum (2026-11-25): M0 messages, job G-code, tool run time,
+    spindle load, final run time."""
+
+    def test_m0_shows_its_message_and_resume_carries_on(self):
+        rig = Rig()
+        rig.run_panel.load(rig.write("m0.nc", JOB[:3] + ["(MSG, Flip the board)", "M0"] + JOB[3:]))
+        self.assertIsNone(rig.run_panel.start())
+        rig.until(lambda: rig.run_panel.current_prompt() is not None)
+        p = rig.run_panel.current_prompt()
+        self.assertEqual(p.kind, "m0")
+        self.assertIn("Flip the board", p.text)
+        self.assertTrue(rig.run_panel.paused())
+        rig.run(40)
+        self.assertEqual(rig.fake.executed[-1], "M0")          # still waiting
+        rig.run_panel.press("m0_resume")
+        rig.until(lambda: rig.run_panel.last_result == "complete")
+        self.assertEqual(rig.fake.executed[-1], "M30")
+
+    def test_job_gcode_runs_with_the_file(self):
+        rig = Rig(job_gcode={"start": ["M64 P2"], "end": ["M65 P2"]})
+        rig.run_panel.load(rig.write("j.nc", JOB))
+        self.assertEqual(rig.run_panel.file.errors, [])
+        self.assertIsNone(rig.run_panel.start())
+        rig.until(lambda: rig.run_panel.last_result == "complete")
+        ex = rig.fake.executed
+        self.assertEqual(ex[0], "M64P2")
+        self.assertEqual(ex[-2:], ["M65P2", "M30"])
+
+    def test_job_gcode_setting_is_checked(self):
+        from ui.settings.editor import Editor
+        rig = Rig()
+        ed = Editor(rig.store)
+        self.assertIsNone(ed.set_job_gcode("tool_before", "M65 P1 | G4 P1"))
+        self.assertEqual(ed.job_gcode("tool_before"), ["M65 P1", "G4 P1"])
+        self.assertIn("Not saved", ed.set_job_gcode("start", "G41"))
+        self.assertIn("M6", ed.set_job_gcode("start", "T2 M6"))
+        self.assertIsNone(ed.set_job_gcode("tool_before", ""))
+        self.assertEqual(rig.store.get("job_gcode"), {})
+
+    def test_tool_run_time_counts_spindle_on_time(self):
+        rig = Rig(tools=[{"number": 3, "diameter": 6.0, "name": "1/4 downcut"}], current_tool=3)
+        rig.run_panel.load(rig.write("r.nc", ["G21", "M3 S12000"] + ["G1 X%d F10" % i for i in range(2, 40)]
+                                     + ["M5", "M30"]))
+        rig.fake.spindle_rpm = 12000          # the fake doesn't run M3 itself; the spindle is on
+        self.assertIsNone(rig.run_panel.start())
+        for _ in range(400):
+            rig.run(1, 0.25)
+            rig.run_panel.tick()
+            if rig.run_panel.last_result:
+                break
+        t = rig.run_panel.tooling.run_time(3)
+        self.assertGreater(t, 1.0)
+        self.assertLessEqual(t, rig.run_panel.elapsed() + 0.5)
+        rig.run_panel.tooling.save_tool(3, 6.0, "renamed")
+        self.assertEqual(rig.run_panel.tooling.run_time(3), t)    # editing keeps it
+        rig.run_panel.tooling.reset_run_time(3)
+        self.assertEqual(rig.run_panel.tooling.run_time(3), 0.0)
+
+    def test_spindle_load_and_final_time(self):
+        rig = Rig()
+        rig.fake.spindle_load = 55.0
+        rig.fake.write(P.request_spindle_current())
+        rig.run(2)
+        self.assertEqual(rig.machine.spindle["load"], 55.0)
+        rig.run_panel.load(rig.write("f.nc", JOB))
+        rig.run_panel.start()
+        rig.until(lambda: rig.run_panel.last_result == "complete")
+        took = rig.run_panel.elapsed()
+        rig.run(50)
+        rig.run_panel.press("ok")                                  # the "Program complete" card
+        self.assertEqual(rig.run_panel.elapsed(), took)            # the run time stays
+
+
 class ProbeToolsTests(unittest.TestCase):
     def test_probe_choices_remembered_and_run(self):
         rig = Rig()

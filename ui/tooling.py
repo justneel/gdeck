@@ -161,6 +161,8 @@ class Tooling:
         entry = {"number": int(number), "diameter": diameter, "name": (name or "").strip()}
         if unit:
             entry["unit"] = unit
+        if old.get("run_s"):
+            entry["run_s"] = old["run_s"]           # editing keeps the tool's run time
         tools = self.store.get("tools")
         pos = next((i for i, t in enumerate(tools) if t.get("number") == number), None)
         if pos is None:
@@ -169,6 +171,28 @@ class Tooling:
             tools[pos] = entry                  # edited in place: keeps its spot in the list
         self.store.set("tools", tools)
         return None
+
+    # ------------------------------------------------------------ run time (forum request)
+
+    def add_run_time(self, n, seconds):
+        """Time tool n spent in a running job with the spindle on (worn-bit tracking)."""
+        tools = self.store.get("tools")
+        for t in tools:
+            if t.get("number") == n:
+                t["run_s"] = float(t.get("run_s") or 0.0) + max(0.0, float(seconds))
+                self.store.set("tools", tools)
+                return True
+        return False
+
+    def run_time(self, n):
+        return float((self.tool(n) or {}).get("run_s") or 0.0)
+
+    def reset_run_time(self, n):
+        tools = self.store.get("tools")
+        for t in tools:
+            if t.get("number") == n:
+                t.pop("run_s", None)
+        self.store.set("tools", tools)
 
     def delete_tool(self, number):
         self.store.set("tools", [t for t in self.store.get("tools") if t.get("number") != number])

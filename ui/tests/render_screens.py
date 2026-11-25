@@ -30,6 +30,7 @@ from ui.tests.render_settings import button_labelled, pump  # noqa: E402
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
 os.makedirs(OUT, exist_ok=True)
 import ui.tests.render_machine as RM  # noqa: E402
+from comm import protocol as P  # noqa: E402
 RM.OUT = OUT
 
 
@@ -212,6 +213,28 @@ def main():
     checks.append(("T2 is current", st.get("current_tool") == 2))
     app.run.press("ok")
 
+    # M0 with a message (forum request, 2026-11-25), spindle load on the Run screen
+    path = os.path.join(tempfile.mkdtemp(prefix="gdeck-m0-"), "flip.nc")
+    with open(path, "w") as f:
+        f.write("G21 G90\n(MSG, Flip the board over and clamp it)\nM0\nM30\n")
+    app.run.load(path)
+    fake.spindle_rpm, fake.spindle_load = 18000, 42.0
+    fake.write(P.request_spindle_current())
+    settle(app, 0.3)
+    msg = app.run.start()
+    if msg:
+        print("M0 job didn't start:", msg)
+    ok = wait(app, lambda: app.run.current_prompt() is not None and
+              app.run.current_prompt().kind == "m0", 30)
+    checks.append(("M0 card", ok))
+    snap(win, "38_run_m0_message")
+    app.run.press("m0_resume")
+    wait(app, lambda: app.run.last_result == "complete", 30)
+    app.run.press("ok")
+    checks.append(("spindle load shown", "load 42 %" in app.run_screen.spindle_lbl.get_text()))
+    os.remove(path)
+    fake.spindle_rpm, fake.spindle_load = 0, 0.0
+
     # Probe
     app.show("probe")
     app.probe.set_corner("BR")
@@ -245,7 +268,8 @@ def main():
     checks.append(("hole center ok", bool(app.probe.result and app.probe.result[0])))
     app.probe.set_mode("XYZ")
 
-    # Tools
+    # Tools (a tool with cutting time: Reset time button)
+    app.run.tooling.add_run_time(2, 3 * 3600 + 12 * 60)
     app.show("tools")
     settle(app)
     snap(win, "50_tools")

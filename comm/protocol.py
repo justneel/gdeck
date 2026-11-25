@@ -439,6 +439,14 @@ def decode_spindle_current(data):
     return (data[0] << 8) + data[1]
 
 
+def decode_spindle_load(data):
+    """SPINDLE_CURRENT (0xD3) bytes 2-3: signed big-endian torque x10; RTS-X shows |torque| / 10 as
+    the spindle's load in % (a 0-100 bar, green to yellow at 75, red at 100). None if absent."""
+    if len(data) < 4:
+        return None
+    return abs(struct.unpack(">h", bytes(data[2:4]))[0]) / 10.0
+
+
 def decode_spindle_target(data):
     return (data[0] << 8) + data[1] if len(data) >= 2 else None
 

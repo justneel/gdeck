@@ -17,6 +17,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gdk, Gtk  # noqa: E402
 
+from comm.gcode import GcodeLayer  # noqa: E402
 from comm.gcode.toolpath import build, fmt_duration  # noqa: E402
 
 from .. import widgets as W  # noqa: E402
@@ -283,7 +284,8 @@ class FilesScreen(Gtk.Box):
                     lines = f.read().splitlines()
                 parts = ["%s" % F.human_size(e.size), "%d lines" % len(lines)]
                 if len(lines) <= MAX_INFO_LINES:
-                    tp = build(lines, rapid_mm_min=min(vel[0], vel[1]))
+                    tp = build(GcodeLayer().expand(lines), rapid_mm_min=min(vel[0], vel[1]),
+                               total=len(lines))          # drill cycles / G52 drawn as they run
                     if tp.has_cuts:
                         k, u = (25.4, "in") if imperial else (1.0, "mm")
                         sx, sy, sz = tp.size()

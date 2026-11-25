@@ -63,6 +63,17 @@ returning actions, and a docstring (what, how, differences from LinuxCNC, what's
 `MODULES`, add tests. If it moves the machine or changes offsets: air-cut test with the spindle
 unplugged before real use.
 
+**Rewriting extensions** (`REWRITE = True`; `comm/gcode/preprocess.py`, 2026-11-25): instead of
+actions, `rewrite(block, track, dialect)` returns plain G-code lines that replace a program line
+before translation; `continues(block, track)` takes later lines too (modal codes like drill cycles)
+and `post(block, track)` may change every outgoing line (G52). `track` follows units, distance mode,
+plane, work offset, feed and the position (program coordinates, mm). `GcodeLayer.expand(lines,
+macros)` runs this and also adds the job G-code (start / before and after each M6 / end, modes put
+back after each block); `translate_program` and the toolpath (preview, travel check) both use it.
+Each produced line keeps its file line number (`N` on the wire), and errors in job G-code say which
+block and line. Rewriting extensions refuse MDI. Now: `canned_cycles` (G73 G81 G82 G83 G85 G89, G80,
+G98 / G99) and `g52_local_offset` (G52).
+
 Planned: G92 / G92.1 (owner reports firmware G92 doesn't work), G38.2 probing (Pi-driven), G43 tool length, then a program-level preprocessor for `#` parameters,
 expressions and O-word subroutines (needs a stage before `translate`; `parse` rejects them for now).
 
@@ -128,6 +139,12 @@ system mode (`0x0B`). `Machine.abort()` aborts it. All of them move the machine:
   the spindle not answering doesn't block moving the axes (owner's decision).
 - Outputs (`set_output`, 0x30 / 0xBA), spindle on/off/release (0x70-0x74), tool offset (0x52),
   overrides (0xB1), spindle state / speed (0xD2 / 0xD3).
+- M0 (2026-11-25): an acked M0 line is remembered; PAUSE_STARTED (`0xDC`), or STARVED with such an
+  M0 outstanding, sets `m0_pause` = (line, message from `Program.messages`) and emits `m0_pause`.
+  Streaming then never sends Cycle Start and a pending Sync doesn't count as drained; `resume()`
+  clears it (emits `m0_resume`). TODO(hw): the real controller's state at M0 (RTS-X expects STARVED
+  or HOLD) and that PAUSE_STARTED comes for streamed lines.
+- `spindle["load"]`: % from SPINDLE_CURRENT (`0xD3`) bytes 2-3 (|torque| / 10, as RTS-X).
 - G-code layer: `T3 M6` is sent as `T3` then `M6`; the last F word is re-sent after an M6 (RTS-X does this); `comm/gcode/toolpath.py` builds the preview / size / time estimate.
 
 ## Unverified (TODO(hw) in the code)
@@ -142,4 +159,8 @@ system mode (`0x0B`). `Machine.abort()` aborts it. All of them move the machine:
 
 ```bash
 python3 comm/tests/test_comm.py
+```
+
+```bash
+python3 comm/tests/test_preprocess.py
 ```

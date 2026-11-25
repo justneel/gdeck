@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 from comm import protocol as P
 from comm.machine import MANUAL_OK
-from comm.gcode import GcodeError
+from comm.gcode import GcodeError, GcodeLayer
 from comm.gcode.operations import operation_at, operations
 from comm.gcode.toolpath import build, fmt_duration
 from comm.routines import ManualToolChange
@@ -62,6 +62,8 @@ class RunPanel:
         self.delete_after_run = bool(store.get("delete_after_run"))
         self.on_change = lambda: None      # the screen sets this (loaded file changed)
         self._spindle_prompted = None
+        self._tick_at = None
+        self._run_acc = 0.0                # spindle-on job seconds not yet added to the tool
 
     @property
     def machine(self):
@@ -84,15 +86,24 @@ class RunPanel:
         self.on_change()
         return None
 
+    def job_macros(self):
+        """Setup > Preferences > G-code added to every job."""
+        return self.store.get("job_gcode") or {}
+
     def _check(self, path, lines):
         m = self.machine
+        macros = self.job_macros()
         if m is not None:
-            prog = m.check_program(lines)
+            prog = m.check_program(lines, macros=macros)
+            layer = m.gcode
         else:
-            from comm.gcode import GcodeLayer, ModalState
-            prog = GcodeLayer().translate_program(lines, ModalState())
+            from comm.gcode import ModalState
+            layer = GcodeLayer()
+            prog = layer.translate_program(lines, ModalState(), macros=macros)
         vel = self.store.get("axis_velocity")
-        tp = build(lines, rapid_mm_min=min(vel[0], vel[1]))
+        # the preview and the travel check see what really runs: job G-code, drill cycles, G52
+        src = prog.source if prog.source is not None else layer.expand(lines, macros)
+        tp = build(src, rapid_mm_min=min(vel[0], vel[1]), total=len(lines))
         return Loaded(path, os.path.basename(path), lines, tp, list(prog.errors), tp.tools,
                       operations(lines))
 
@@ -138,8 +149,10 @@ class RunPanel:
         return m is not None and m.program_running
 
     def paused(self):
+        """Feed hold, or stopped at an M0."""
         m = self.machine
-        return self.running() and m.status["state"] == P.MachState.HOLD
+        return self.running() and (m.status["state"] == P.MachState.HOLD or
+                                   getattr(m, "m0_pause", None) is not None)
 
     def progress(self):
         """(current line, total lines, fraction 0..1, elapsed s, left s or None)."""
@@ -295,7 +308,8 @@ class RunPanel:
                     "version doesn't support. Use Stock RTS-X for ATC jobs, or set tool changes to "
                     "Manual.")
         try:
-            self.machine.run(self.file.lines, start_line=from_line, skip=self.debug_skip())
+            self.machine.run(self.file.lines, start_line=from_line, skip=self.debug_skip(),
+                             macros=self.job_macros())
         except (GcodeError, RuntimeError) as e:
             return str(e)
         self.started_at, self.ended_at = self.clock(), None
@@ -314,6 +328,7 @@ class RunPanel:
 
     def abort(self):
         m = self.machine
+        self._flush_run_time()
         if m is not None:
             m.abort()
         self.toolchange = None
@@ -350,7 +365,23 @@ class RunPanel:
             if st == P.MachState.ESTOP and self.running():
                 self.prompt = Prompt("error", "E-stop", "The E-stop was pressed. The job stopped.",
                                      [("ok", "OK", "value")])
+        elif kind == "m0_pause":
+            if self.paused_at is None:
+                self.paused_at = self.clock()
+            msg = info.get("message") or ""
+            self.prompt = Prompt("m0", "Program paused (M0)",
+                                 ((msg + "\n\n") if msg else "") +
+                                 "The program stopped at line %d. Tap Resume to carry on." %
+                                 info.get("line", 0),
+                                 [("m0_resume", "Resume", "go"), ("abort", "Abort job", "abort")])
+        elif kind == "m0_resume":
+            if self.paused_at is not None:
+                self.paused_total += self.clock() - self.paused_at
+                self.paused_at = None
+            if self.prompt is not None and self.prompt.kind == "m0":
+                self.prompt = None
         elif kind == "toolchange_request":
+            self._flush_run_time()                 # the time so far belongs to the old tool
             self._start_toolchange(info.get("tool", 0))
         elif kind == "routine_done" and info.get("name") == "toolchange" and self.toolchange:
             tc, self.toolchange = self.toolchange, None
@@ -374,9 +405,11 @@ class RunPanel:
         elif kind == "done" and info.get("job") == "program":
             self._finished()
         elif kind == "aborted":
+            self._flush_run_time()
             self.ended_at = self.clock()
             self.last_result = "aborted"
         elif kind == "error" and (self.running() or self.started_at and self.ended_at is None):
+            self._flush_run_time()
             self.ended_at = self.clock()
             self.last_result = "error"
             line = info.get("line")
@@ -431,6 +464,10 @@ class RunPanel:
         m = self.machine
         if self.toolchange and self.tooling.press(self.toolchange, button):
             pass
+        elif button == "m0_resume":
+            if m is not None:
+                m.resume()
+            self.prompt = None
         elif button == "spindle_done":
             if m is not None:
                 m.spindle_release()
@@ -440,7 +477,30 @@ class RunPanel:
         else:
             self.prompt = None
 
+    # ------------------------------------------------------------ tool run time
+
+    def tick(self):
+        """Called every UI refresh: counts the time the loaded tool cuts (job running, spindle on,
+        not paused, not in a tool change) for the Tools screen's run time per tool."""
+        now = self.clock()
+        last, self._tick_at = self._tick_at, now
+        if last is None or not self.running():
+            return
+        m = self.machine
+        on = bool(m.status.get("spindle_on") or (m.spindle.get("rpm") or 0) > 0)
+        if on and not self.paused() and self.toolchange is None:
+            self._run_acc += min(max(now - last, 0.0), 2.0)
+        if self._run_acc >= 60.0:                   # don't write the SD card every refresh
+            self._flush_run_time()
+
+    def _flush_run_time(self):
+        acc, self._run_acc = self._run_acc, 0.0
+        n = self.store.get("current_tool")
+        if acc > 0 and n:
+            self.tooling.add_run_time(n, acc)
+
     def _finished(self):
+        self._flush_run_time()
         self.ended_at = self.clock()
         self.last_result = "complete"
         f = self.file

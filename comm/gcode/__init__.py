@@ -6,11 +6,13 @@ for what the firmware lacks (extensions/). See docs/comm-layer.md.
 """
 from dataclasses import dataclass, field
 
-from . import actions, dialect as dialect_mod, extensions
+import re
+
+from . import actions, dialect as dialect_mod, extensions, preprocess
 from .block import Block, GcodeError, parse
 from .state import ModalState
 
-__all__ = ["GcodeLayer", "GcodeError", "ModalState", "Program", "parse", "actions"]
+__all__ = ["GcodeLayer", "GcodeError", "ModalState", "Program", "parse", "actions", "m0_message"]
 
 
 @dataclass
@@ -18,14 +20,22 @@ class Program:
     steps: list = field(default_factory=list)    # [(source line number, [actions])]
     errors: list = field(default_factory=list)   # [GcodeError]
     end_state: ModalState = None
+    messages: dict = field(default_factory=dict)  # line number -> M0 message ("" = none)
+    source: list = None                           # preprocess.Src lines that were translated
 
     @property
     def ok(self):
         return not self.errors
 
 
+def m0_message(comment):
+    """Text to show for an M0's comment: LinuxCNC's "(MSG, text)" form loses its "MSG,"."""
+    c = (comment or "").strip()
+    m = re.match(r"MSG\s*,\s*", c, re.I)
+    return c[m.end():].strip() if m else c
+
+
 def _has_m6(text):
-    import re
     return re.search(r"M0*6(?![\d.])", text) is not None
 
 
@@ -38,7 +48,6 @@ def strip_codes(text, codes):
     """Remove the M codes in `codes` (e.g. {"M3", "M4"}) from one line, keeping everything else
     ("M3 S12000 G1 X10" -> "S12000 G1X10"). Returns the cleaned line, "" if nothing is left, or
     the line unchanged if it has none of them (or doesn't parse: translate reports that)."""
-    import re
     try:
         b = parse(text)
     except GcodeError:
@@ -69,6 +78,7 @@ class GcodeLayer:
     def __init__(self, dialect=None):
         self.dialect = dialect or dialect_mod.load()
         self.extensions = extensions.for_dialect(self.dialect)
+        self.rewriters = {c: m for c, m in self.extensions.items() if getattr(m, "REWRITE", False)}
 
     def describe(self):
         """Which extensions are active for this firmware, for logs / an About screen."""
@@ -115,21 +125,36 @@ class GcodeLayer:
             return [actions.Line("T%d" % int(block.words["T"])), actions.Line("M6")]
         return [actions.Line(block.clean)]
 
-    def translate_program(self, lines, state, skip=()):
+    def expand(self, lines, macros=None):
+        """The program as it will run: job G-code added, drill cycles / G52 rewritten. [Src]"""
+        return preprocess.expand(lines, self.rewriters, self.dialect, macros)
+
+    def translate_program(self, lines, state, skip=(), macros=None):
         """Whole program up front (LinuxCNC-style preflight): collects every error, so a job never
         starts with a line that can't run. `state` is not modified; the result has end_state.
-        skip: M codes left out of every line (Setup > Debug: no spindle, no coolant / M8 M9)."""
+        skip: M codes left out of every line (Setup > Debug: no spindle, no coolant / M8 M9).
+        macros: job G-code (preprocess.MACRO_KEYS -> lines), added around the file's lines."""
         st = state.copy()
         prog = Program()
         skip = set(skip)
-        for n, text in enumerate(lines, 1):
-            text = text.rstrip("\r\n")
+        last_comment = ""                  # a comment-only line just before an M0 is its message
+        prog.source = self.expand(lines, macros)
+        for src in prog.source:
+            n, text, b = src.n, src.text, src.block
+            label = (src.where + ": ") if src.where else ""
+            if src.error:
+                prog.errors.append(GcodeError(label + src.error, n, text))
+                continue
+            if b is not None and "M0" in b.codes:
+                prog.messages[n] = m0_message(b.comment) or last_comment
+            if b is not None:
+                last_comment = m0_message(b.comment) if b.empty else ""
             if skip:
-                text = strip_codes(text, skip)
+                text, b = strip_codes(text, skip), None
             try:
-                acts = self.translate(text, st, n)
+                acts = self.translate(b if b is not None else text, st, n)
             except GcodeError as e:
-                prog.errors.append(e)
+                prog.errors.append(GcodeError(label + e.msg, n, text) if label else e)
                 continue
             if acts:
                 if any(isinstance(a, actions.Line) and _has_m6(a.text) for a in acts) \
