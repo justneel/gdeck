@@ -88,7 +88,7 @@ share, run-progress colour, joypad locked during a job, home prompt, nested comm
 | ✅ G81 / G83 drill cycles, G52 (2) | Done: rewriting extensions (`comm/gcode/preprocess.py`) |
 | Resume after a failed tool change / "skip to next tool" (2) | Start from line with modal replay (`comm/machine.py` TODO) |
 | File's G55–G59 used by the bounds check; G53 park moves not flagged (2) | Travel check: check G53 targets in machine coordinates; confirm it follows the file's G5x |
-| Notifications and remote: job done, tool change waiting, I/O state for dust collection, remote stop (1, someone built a Home Assistant patch for RTS-X) | Web server; remote Hold/Abort would change the upload-only decision (owner's call) |
+| Notifications and remote: job done, tool change waiting, I/O state for dust collection, remote stop (1, someone built a Home Assistant patch for RTS-X) | Owner wants a fuller web interface (2026-11-25): scoped in `docs/web-ui.md`, waiting on its decisions |
 | ✅ Run time per tool, resettable (1) | Done: Tools list "Cut 3 h 12 min", Reset time |
 | Gamepad: direct speed buttons (X/Y/A/B), assignable buttons, D-pad step jog, abort button, other pads (F310/F710/Xbox) (5) | Also: dongle plugged in at boot must work, and hot-plug |
 | ✅ Spindle load on the Run screen (1) | Done: "18000 rpm · load 42 %" (0xD3 torque, red from 90 %) |
