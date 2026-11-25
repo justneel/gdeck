@@ -11,9 +11,11 @@ by Rotate / Pan / Zoom mode buttons, so it can't do two-finger gestures. This on
 down only every n-th segment is drawn (at most INTERACTIVE_SEGMENTS), and the full path is drawn
 once the gesture ends; the full drawing is cached until the view or progress changes.
 
-Colours (readability, 2026-11-24): cut moves shaded by depth, light cyan at the top to deep blue at
-the bottom (DEPTH_BANDS bands, grouped once per file), thick; rapids thin, faint and dashed; the part
-already run green; tool position orange; work zero as labelled X / Y / Z arrows.
+Colours by speed (owner, 2026-11-24, like Fusion 360's simulation): blue for the job's main
+feed (most of the cuts), green for medium, red for slow (plunges, ramps), yellow for rapids and
+very fast feeds (travel, usually off the workpiece; G0 thin and dashed). Grouping is
+comm.gcode.toolpath.speed_groups, once per file. The part already run is dim grey; tool position
+orange; work zero as labelled X / Y / Z arrows.
 
 Machine envelope (owner, 2026-11-24): the machine's travel box, given in work coordinates (machine
 limits minus the active work offset), is drawn as a dim wireframe with its floor shaded, so the job
@@ -30,9 +32,15 @@ from gi.repository import GLib, Gdk, Gtk  # noqa: E402
 
 import cairo  # noqa: E402
 
+from comm.gcode.toolpath import SPEED_MAIN, SPEED_MEDIUM, SPEED_RAPID, SPEED_SLOW, speed_groups  # noqa: E402
+
 INTERACTIVE_SEGMENTS = 12000
-DEPTH_BANDS = 6
-SHALLOW, DEEP = (0.62, 0.9, 1.0), (0.12, 0.32, 0.95)     # cut colours: top -> bottom
+RAPID_RGB = (1.0, 0.85, 0.2)                              # yellow
+CUT_RGB = ((SPEED_MAIN, (0.25, 0.5, 1.0)),                # blue, drawn first (most segments)
+           (SPEED_MEDIUM, (0.3, 0.85, 0.4)),              # green
+           (SPEED_SLOW, (1.0, 0.3, 0.3)),                 # red
+           (SPEED_RAPID, RAPID_RGB))                      # fast G1 travel
+DONE_RGB = (0.38, 0.4, 0.43)
 
 
 def pinch_view(scale0, pan0, c0, d0, c, d, mid):
@@ -62,7 +70,7 @@ class Preview(Gtk.DrawingArea):
         self._auto_fit = True             # fit again when resized, until the user moves the view
         self.envelope = None              # (lo, hi) machine travel in work coordinates, mm
         self.fit_target = "job"           # what fit() frames: "job" | "machine" (envelope + job)
-        self._bands = None                # (tp id, [[segment index, ...] per depth band])
+        self._groups = None               # (tp id, speed_groups(tp))
         self._size = None
         self.set_size_request(-1, 600)
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
@@ -206,6 +214,7 @@ class Preview(Gtk.DrawingArea):
         cr.set_source_surface(self._cache[1], 0, 0)
         cr.paint()
         self._draw_tool(cr)
+        self._draw_height_note(cr, h)
 
     def _render(self, cr, w, h):
         cr.set_source_rgb(0.05, 0.06, 0.07)
@@ -219,23 +228,12 @@ class Preview(Gtk.DrawingArea):
             self._draw_path(cr, a, b, c, d, e, kx, ky)
         self._draw_origin(cr, a, b, c, d, e, kx, ky)
 
-    def _depth_bands(self):
-        """Cut segments grouped by depth (by their deeper end), cached per toolpath."""
+    def _speed_groups(self):
+        """Segment indices by speed, cached per toolpath."""
         tp = self.tp
-        if self._bands is not None and self._bands[0] == id(tp):
-            return self._bands[1]
-        bands = [[] for _ in range(DEPTH_BANDS)]
-        lo, hi = tp.lo[2], tp.hi[2]
-        span = (hi - lo) or 1.0
-        pts, kind = tp.pts, tp.kind
-        for i in range(len(tp)):
-            if not kind[i]:
-                continue
-            z = min(pts[6 * i + 2], pts[6 * i + 5])
-            k = int((hi - z) / span * DEPTH_BANDS)
-            bands[min(max(k, 0), DEPTH_BANDS - 1)].append(i)
-        self._bands = (id(tp), bands)
-        return bands
+        if self._groups is None or self._groups[0] != id(tp):
+            self._groups = (id(tp), speed_groups(tp))
+        return self._groups[1]
 
     def _segments(self, cr, idx, a, b, c, d, e, kx, ky):
         pts = self.tp.pts
@@ -263,23 +261,27 @@ class Preview(Gtk.DrawingArea):
         split = bisect.bisect_right(tp.line, self.done_line) if self.done_line else 0
         cr.set_line_cap(cairo.LINE_CAP_ROUND)
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
-        # rapids: thin, faint, dashed
-        cr.set_source_rgba(0.55, 0.58, 0.62, 0.45)
-        cr.set_line_width(1.0)
+        groups = self._speed_groups()
+        kind = tp.kind
+        # G0 rapids: thin, dashed, yellow
+        cr.set_source_rgba(*RAPID_RGB, 0.6)
+        cr.set_line_width(1.2)
         cr.set_dash([5, 7])
-        self._segments(cr, [i for i in range(0, n, step) if not tp.kind[i]], a, b, c, d, e, kx, ky)
+        self._segments(cr, [i for i in groups[SPEED_RAPID][::step] if not kind[i]],
+                       a, b, c, d, e, kx, ky)
         cr.set_dash([])
-        # cuts not run yet, shallow first so the deep ones are on top
+        # cuts not run yet, by speed; slow ones on top of the main feed
         wide = 1.8 if n > 20000 else 2.8
         cr.set_line_width(wide)
-        for k, idx in enumerate(self._depth_bands()):
-            t = k / max(DEPTH_BANDS - 1, 1)
-            cr.set_source_rgb(*(SHALLOW[m] + (DEEP[m] - SHALLOW[m]) * t for m in range(3)))
-            self._segments(cr, [i for i in idx[::step] if i >= split], a, b, c, d, e, kx, ky)
+        for g, rgb in CUT_RGB:
+            idx = [i for i in groups[g][::step] if i >= split and kind[i]]
+            if idx:
+                cr.set_source_rgb(*rgb)
+                self._segments(cr, idx, a, b, c, d, e, kx, ky)
         # cuts already run
         if split:
-            cr.set_source_rgb(0.35, 0.85, 0.45)
-            self._segments(cr, [i for i in range(0, min(split, n), step) if tp.kind[i]],
+            cr.set_source_rgb(*DONE_RGB)
+            self._segments(cr, [i for i in range(0, min(split, n), step) if kind[i]],
                            a, b, c, d, e, kx, ky)
 
     def _draw_origin(self, cr, a, b, c, d, e, kx, ky):
@@ -326,6 +328,19 @@ class Preview(Gtk.DrawingArea):
                     cr.move_to(*p)
                     cr.line_to(*corners[q])
         cr.stroke()
+
+    def _draw_height_note(self, cr, h):
+        """Bottom-left: how high work Z0 is above the lowest the bit can reach (the floor), so the
+        drawing can be checked against what's known (e.g. Z0 is 3/4" above the base plate)."""
+        if self.envelope is None:
+            return
+        above = -self.envelope[0][2]
+        text = "Work Z0: %.1f mm (%.2f in) above the lowest the bit can reach" % (above, above / 25.4)
+        cr.select_font_face("Sans", 0, 0)
+        cr.set_font_size(22)
+        cr.set_source_rgb(0.62, 0.67, 0.72)
+        cr.move_to(14, h - 44)
+        cr.show_text(text)
 
     def _draw_tool(self, cr):
         if self.tool is None:

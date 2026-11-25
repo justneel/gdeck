@@ -19,6 +19,7 @@ class Toolpath:
         self.pts = array("f")         # x0 y0 z0 x1 y1 z1 per segment
         self.kind = bytearray()       # 0 rapid, 1 cut
         self.line = array("i")        # source line number per segment
+        self.feed = array("f")        # feed mm/min per segment (0 for rapids)
         self.lo = [math.inf] * 3      # bounds of cutting moves
         self.hi = [-math.inf] * 3
         self.cut_mm = 0.0
@@ -68,6 +69,7 @@ def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0)):
         tp.pts.extend((a[0], a[1], a[2], b[0], b[1], b[2]))
         tp.kind.append(1 if cut else 0)
         tp.line.append(n)
+        tp.feed.append(feed if cut else 0.0)
         if cut:
             tp.cut_mm += d
             secs += d / max(feed, 1e-6) * 60.0
@@ -131,6 +133,42 @@ def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0)):
         tp.line_seconds.append(secs)
     tp.seconds = secs
     return tp
+
+
+SPEED_RAPID, SPEED_SLOW, SPEED_MEDIUM, SPEED_MAIN = 0, 1, 2, 3
+
+
+def speed_groups(tp):
+    """Segment indices grouped by speed, for the preview's colours (owner, 2026-11-24):
+    {SPEED_SLOW, SPEED_MEDIUM, SPEED_MAIN, SPEED_RAPID: [index, ...]}.
+
+    The main feed is the one with the most cutting distance (most of the job's cuts). Cuts below
+    half of it are slow (plunges, ramps), up to 0.9x medium, up to 2x main; anything faster, and
+    every G0, counts as rapid (travel, usually off the workpiece: some CAM posts write fast G1s
+    instead of G0)."""
+    pts, kind, feed = tp.pts, tp.kind, tp.feed
+    n = len(kind)
+    dist = {}
+    for i in range(n):
+        if kind[i]:
+            j = 6 * i
+            d = math.dist(pts[j:j + 3], pts[j + 3:j + 6])
+            f = round(feed[i])
+            dist[f] = dist.get(f, 0.0) + d
+    groups = {SPEED_RAPID: [], SPEED_SLOW: [], SPEED_MEDIUM: [], SPEED_MAIN: []}
+    main = max(dist, key=dist.get) if dist else 0.0
+    for i in range(n):
+        f = feed[i]
+        if not kind[i] or f > 2.0 * main:
+            g = SPEED_RAPID
+        elif f < 0.5 * main:
+            g = SPEED_SLOW
+        elif f < 0.9 * main:
+            g = SPEED_MEDIUM
+        else:
+            g = SPEED_MAIN
+        groups[g].append(i)
+    return groups
 
 
 def _arc(p0, p1, words, units, cw, emit):
