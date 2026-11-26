@@ -51,7 +51,7 @@ HELP = {
     "+ Add macro": "Adds a button that runs a G-code file (or typed G-code) when tapped.",
     "All macros": "Shows every macro button.",
     # run
-    "Change file": "Pick another job file (Files screen). Cancel there brings you back with the "
+    "Load file": "Pick another job file (Files screen). Cancel there brings you back with the "
                    "current file kept.",
     "Start": "Starts the loaded job from the beginning, after a last check. The machine moves and "
              "the spindle starts: keep clear.",

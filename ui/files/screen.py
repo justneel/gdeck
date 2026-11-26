@@ -74,7 +74,7 @@ class FilesScreen(Gtk.Box):
         body.pack_start(seg, False, False, 0)
 
         nav = Gtk.Box(spacing=12)
-        # "Cancel" back to the Run screen when Files was opened from its "Change file" (owner,
+        # "Cancel" back to the Run screen when Files was opened from its "Load file" (owner,
         # 2026-11-24: no way back out). Hidden when Files was opened from the bottom bar.
         self._return = None
         self.back_btn = W.button("Cancel", lambda: self._return and self._return(), "seg")

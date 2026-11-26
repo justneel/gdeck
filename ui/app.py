@@ -227,7 +227,7 @@ class App:
         self.popups._show(v)
 
     def _files_from_run(self):
-        """Run's "Change file": Files with a Cancel back to Run (the loaded file stays)."""
+        """Run's "Load file": Files with a Cancel back to Run (the loaded file stays)."""
         self.show("files")
         self.files_screen.set_return(lambda: self.show("run"))
 

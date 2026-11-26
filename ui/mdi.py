@@ -8,7 +8,8 @@ refuse MDI.
 Like Zero / Go / Park, a line is only sent while the machine is idle and homed (an unhomed G0
 has no soft limits). Sent lines go to a history (newest first, no repeats, HISTORY_MAX kept,
 remembered in the store as "mdi_history"); tapping one puts it back in the line to edit or
-resend. Anything that moves the machine gets an air-cut test with the spindle unplugged before
+resend. Typing uses either the G-code keypad (KEYBOARDS "gcode") or the full on-screen keyboard
+("full", caps lock on), remembered as "mdi_keyboard". Anything that moves the machine gets an air-cut test with the spindle unplugged before
 real use.
 """
 from comm import protocol as P
@@ -20,6 +21,7 @@ MAX_LEN = 80
 # The keypad: G-code letters on the left, a number pad on the right (rows of equal length).
 LETTERS = [list("GMXYZ"), list("FSTPL"), list("IJKRQ"), list("HDNAE")]
 DIGITS = [list("789"), list("456"), list("123"), ["-", "0", "."]]
+KEYBOARDS = (("gcode", "G-code keys"), ("full", "Full keyboard"))
 
 
 class MdiModel:
@@ -48,6 +50,19 @@ class MdiModel:
             if key.isalpha() and self.text and not self.text.endswith(" "):
                 self.text += " "
             self.text += key.upper()
+
+    def keyboard(self):
+        k = self.store.get("mdi_keyboard")
+        return k if k in dict(KEYBOARDS) else "gcode"
+
+    def set_keyboard(self, kind):
+        self.store.set("mdi_keyboard", kind if kind in dict(KEYBOARDS) else "gcode")
+
+    def set_text(self, text):
+        """The full keyboard's whole text after a key (it edits its own copy)."""
+        text = (text or "")[:MAX_LEN].upper()
+        if text != self.text:
+            self.text, self.error = text, ""
 
     def recall(self, line):
         """A history entry tapped: back into the line, to edit or send again."""

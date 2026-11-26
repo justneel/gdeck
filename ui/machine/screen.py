@@ -13,7 +13,7 @@ from comm import protocol as P  # noqa: E402
 
 from .. import widgets as W  # noqa: E402
 from ..jogpad import JogPad  # noqa: E402
-from ..mdi import DIGITS, LETTERS, MdiModel  # noqa: E402
+from ..mdi import DIGITS, KEYBOARDS, LETTERS, MdiModel  # noqa: E402
 from ..topbar import TopBar  # noqa: E402
 from .logic import MachinePanel  # noqa: E402
 
@@ -206,6 +206,10 @@ class MachineScreen(Gtk.Box):
         v = W.vbox(14)
         head = Gtk.Box(spacing=12)
         head.pack_start(W.label("MDI", "title"), True, True, 0)
+        for kind, text in KEYBOARDS:
+            b = W.button(text, lambda kind=kind: self._mdi_keyboard(kind), "seg")
+            W.set_class(b, "selected", self.mdi.keyboard() == kind)
+            head.pack_start(b, False, False, 0)
         head.pack_start(W.button("Close", self._close_mdi, "seg"), False, False, 0)
         v.pack_start(head, False, False, 0)
         display = W.label(" ", xalign=0.0)
@@ -215,21 +219,31 @@ class MachineScreen(Gtk.Box):
         status = W.label("", "hint", wrap=True)
         v.pack_start(status, False, False, 0)
 
-        keys = Gtk.Box(spacing=24)
-        for rows, cols in ((LETTERS, 5), (DIGITS, 3)):
-            g = Gtk.Grid(row_spacing=8, column_spacing=8, column_homogeneous=True)
-            for r, row in enumerate(rows):
-                for c, k in enumerate(row):
-                    b = W.button(k, lambda k=k: self._mdi_key(k), "key")
-                    if k == "A" and "A" not in self.panel.axes():
-                        b.set_sensitive(False)
-                    g.attach(b, c, r, 1, 1)
-            keys.pack_start(g, True, True, 0)
-        v.pack_start(keys, False, False, 0)
-        edit = Gtk.Box(spacing=8, homogeneous=True)
-        for text, k in (("Space", "space"), ("⌫", "back"), ("Clear", "clear")):
-            edit.pack_start(W.button(text, lambda k=k: self._mdi_key(k), "key"), True, True, 0)
-        v.pack_start(edit, False, False, 0)
+        kb = None
+        if self.mdi.keyboard() == "full":
+            from ..mdi import MAX_LEN
+            kb = W.Keyboard(self.mdi.text, max_len=MAX_LEN, display=False, caps=True,
+                            on_change=self._mdi_typed)
+            v.pack_start(kb, False, False, 0)
+            edit = Gtk.Box(spacing=8, homogeneous=True)
+            edit.pack_start(W.button("Clear", lambda: self._mdi_key("clear"), "key"), True, True, 0)
+            v.pack_start(edit, False, False, 0)
+        else:
+            keys = Gtk.Box(spacing=24)
+            for rows in (LETTERS, DIGITS):
+                g = Gtk.Grid(row_spacing=8, column_spacing=8, column_homogeneous=True)
+                for r, row in enumerate(rows):
+                    for c, k in enumerate(row):
+                        b = W.button(k, lambda k=k: self._mdi_key(k), "key")
+                        if k == "A" and "A" not in self.panel.axes():
+                            b.set_sensitive(False)
+                        g.attach(b, c, r, 1, 1)
+                keys.pack_start(g, True, True, 0)
+            v.pack_start(keys, False, False, 0)
+            edit = Gtk.Box(spacing=8, homogeneous=True)
+            for text, k in (("Space", "space"), ("⌫", "back"), ("Clear", "clear")):
+                edit.pack_start(W.button(text, lambda k=k: self._mdi_key(k), "key"), True, True, 0)
+            v.pack_start(edit, False, False, 0)
 
         row = Gtk.Box(spacing=18, homogeneous=True)
         stop = W.button("Stop", self.mdi.stop, "big", "abort")
@@ -251,12 +265,21 @@ class MachineScreen(Gtk.Box):
 
         shade = self.popups._show(v).get_parent()
         self._mdi_ui = dict(shade=shade, display=display, status=status, send=send, stop=stop,
-                            hist=hist, hist_lines=None)
+                            hist=hist, hist_lines=None, kb=kb)
         self._refresh_mdi()
 
     def _close_mdi(self):
         self._mdi_ui = None
         self.popups.close()
+
+    def _mdi_keyboard(self, kind):
+        """Switch between the G-code keypad and the full keyboard (remembered); the line stays."""
+        self.mdi.set_keyboard(kind)
+        self._open_mdi()
+
+    def _mdi_typed(self, text):
+        self.mdi.set_text(text)
+        self._refresh_mdi()
 
     def _mdi_key(self, k):
         self.mdi.press(k)
@@ -278,6 +301,8 @@ class MachineScreen(Gtk.Box):
             self._mdi_ui = None
             return
         ui["display"].set_text(self.mdi.text or " ")
+        if ui["kb"] is not None and ui["kb"].model.text != self.mdi.text:
+            ui["kb"].model.text = self.mdi.text        # cleared after Send, or a recent line tapped
         ui["status"].set_text(self.mdi.status())
         W.set_class(ui["status"], "danger", bool(self.mdi.error))
         running = self.mdi.running()

@@ -142,7 +142,8 @@ the UI switches to Run and shows a full-screen card.
   file, type G-code, clear). Running one asks first; it streams like a program (so the jog lock
   applies). Imported from RTS-X's `macros` setting on first start.
 - **MDI** (`ui/mdi.py`, first button in the macros row): a popup with the typed line, a G-code
-  keypad (letters + number pad; a letter after a number starts a new word), Send / Stop, and the
+  keypad (letters + number pad; a letter after a number starts a new word) or the full on-screen
+  keyboard in caps lock (switch at the top, remembered as `mdi_keyboard`), Send / Stop, and the
   last 20 lines sent (tap one to edit or resend; remembered as `mdi_history`). The line goes
   through `Machine.mdi()`, so the G-code extensions apply and anything the dialect refuses is
   shown under the line with nothing sent. Like Zero / Go / Park: only while idle and homed.
@@ -150,7 +151,7 @@ the UI switches to Run and shows a full-screen card.
 ## Run screen
 
 - File card: name, lines, size, lowest Z, estimated time, tools; problems (lines the controller
-  can't run) in red, and then Start is refused. Change file (Files), Delete file after it runs,
+  can't run) in red, and then Start is refused. Load file (Files), Delete file after it runs,
   Start from line (warns that modal state isn't replayed yet).
 - **Travel check (2026-11-24):** a red error in the file card, from the moment the file loads
   (homed or not) and re-checked on every refresh so it follows the work zero and tool offset,

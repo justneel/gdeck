@@ -547,14 +547,20 @@ class Keyboard(Gtk.Box):
     """Android-style keyboard (ui.keyboard.KeyboardModel): letters, ?123 and =\\< symbol pages."""
     UNITS = 20                    # grid width: a normal key is 2 units, ⇧/⌫/page keys 3
 
-    def __init__(self, initial="", max_len=None):
+    def __init__(self, initial="", max_len=None, on_change=None, display=True, caps=False):
+        """on_change(text) after every key; display=False leaves out the text line (the caller
+        shows the text itself); caps: start in caps lock."""
         from .keyboard import KeyboardModel
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.model = KeyboardModel(initial, max_len=max_len)
+        if caps:
+            self.model.shift = "lock"
+        self.on_change = on_change
         self.display = label(self.model.text or " ", xalign=0.0)
-        frame = style(Gtk.EventBox(), "display")
-        frame.add(self.display)
-        self.pack_start(frame, False, False, 0)
+        if display:
+            frame = style(Gtk.EventBox(), "display")
+            frame.add(self.display)
+            self.pack_start(frame, False, False, 0)
         self.grid = None
         self._build()
 
@@ -589,3 +595,5 @@ class Keyboard(Gtk.Box):
         if self.model.press(k):
             self._build()
         self.display.set_text(self.model.text or " ")
+        if self.on_change:
+            self.on_change(self.model.text)

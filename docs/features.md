@@ -108,7 +108,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Manual tool change (M6) with the tool setter; measure tool, spindle reference | ⬜ |
 | Probe block X/Y/Z and Z only | ⬜ |
 | 12 macros (gDeck keeps its own; stock's aren't imported) | ⬜ |
-| MDI: type one G-code line and run it (G-code keypad, Stop, last 20 lines to resend); idle and homed only | ⬜ |
+| MDI: type one G-code line and run it (G-code keypad or full keyboard, Stop, last 20 lines to resend); idle and homed only | ⬜ |
 | Gamepad jogging, stock's button layout by default | ⬜ |
 | Spindle on/off, outputs 0–3 with labels | ⬜ |
 | Every RTS-X 1.6.3 setting, machine presets, Wi-Fi scan / connect / forget | ⬜ |

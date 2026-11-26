@@ -35,6 +35,19 @@ class Editing(unittest.TestCase):
         m.press("clear")
         self.assertEqual(m.text, "")
 
+    def test_full_keyboard_text_and_choice_remembered(self):
+        rig = Rig(homed=True)
+        m = mdi(rig)
+        self.assertEqual(m.keyboard(), "gcode")
+        m.set_keyboard("full")
+        self.assertEqual(mdi(rig).keyboard(), "full")
+        m.set_keyboard("nonsense")
+        self.assertEqual(m.keyboard(), "gcode")
+        m.set_text("g0 x10")
+        self.assertEqual(m.text, "G0 X10")
+        self.assertIsNone(m.send())
+        self.assertEqual(m.history(), ["G0 X10"])
+
 
 class Sending(unittest.TestCase):
     def test_send_runs_line_and_remembers_it(self):

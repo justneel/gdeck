@@ -1,6 +1,6 @@
 """The Run screen: GTK layout only; behaviour is in logic.py (RunPanel).
 
-Top to bottom: file card (name, size / time / tools, Change file, Delete after run, Start from
+Top to bottom: file card (name, size / time / tools, Load file, Delete after run, Start from
 line), the 3D preview, progress, live feed / spindle with overrides, and Start / Hold / Abort in
 a fixed row at the bottom. When the job needs the user (M6, manual spindle, the end, an error) a
 full-screen card covers the screen (ui/prompt.py).
@@ -54,7 +54,7 @@ class RunScreen(Gtk.Overlay):
         self.name.set_ellipsize(3)            # end
         self.name.set_hexpand(True)
         head.pack_start(self.name, True, True, 0)
-        head.pack_end(W.button("Change file", self._files, "seg"), False, False, 0)
+        head.pack_end(W.button("Load file", self._files, "seg"), False, False, 0)
         v.pack_start(head, False, False, 0)
         self.info = W.label("Load a file from Files (or upload one from a laptop).", "hint",
                             wrap=True)
