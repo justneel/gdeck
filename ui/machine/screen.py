@@ -114,7 +114,8 @@ class MachineScreen(Gtk.Box):
             self._report(fn(axes) if axes else fn())
         text = self.panel.confirm_text(action, axes)
         if text:
-            self.popups.confirm("Confirm", text, go, yes="Go")
+            # Zeroing doesn't move anything: "Yes". Go to 0 / Park move: "Go".
+            self.popups.confirm("Confirm", text, go, yes="Yes" if action == "zero" else "Go")
         else:
             go()
 

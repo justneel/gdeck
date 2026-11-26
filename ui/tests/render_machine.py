@@ -96,7 +96,7 @@ def main():
     n13 = len(fake.sent(0x13))
     button_labelled(scr, "Zero XY").clicked()
     snap(win, "04_confirm_zero")
-    button_labelled(app.popups.current, "Go").clicked()
+    button_labelled(app.popups.current, "Yes").clicked()
     settle(app)
     checks.append(("zero sent 0x13", len(fake.sent(0x13)) - n13 == 2))
 
