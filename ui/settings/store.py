@@ -112,6 +112,7 @@ SCHEMA = {
     "load_retract": ("bool", True),               # ... and raise the bit while paused
     "park_before_power_off": ("bool", False),     # Exit popup checkbox, remembered: park near home first
     "parked_axes": ("str", ""),                   # axes parked near home at the last Exit (quick homing)
+    "mdi_history": ("json", []),                  # MDI lines sent, newest first (ui/mdi.py)
 }
 
 # RapidChange ATC parameter defaults (as RTS-X).

@@ -141,6 +141,11 @@ the UI switches to Run and shows a full-screen card.
 - **Macros:** the first 4 assigned macros, and All macros (12 slots: run, rename, choose a G-code
   file, type G-code, clear). Running one asks first; it streams like a program (so the jog lock
   applies). Imported from RTS-X's `macros` setting on first start.
+- **MDI** (`ui/mdi.py`, first button in the macros row): a popup with the typed line, a G-code
+  keypad (letters + number pad; a letter after a number starts a new word), Send / Stop, and the
+  last 20 lines sent (tap one to edit or resend; remembered as `mdi_history`). The line goes
+  through `Machine.mdi()`, so the G-code extensions apply and anything the dialect refuses is
+  shown under the line with nothing sent. Like Zero / Go / Park: only while idle and homed.
 
 ## Run screen
 

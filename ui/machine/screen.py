@@ -2,7 +2,7 @@
 
 Portrait 1080x1920 on the Redline's 15" screen. refresh() redraws from MachinePanel.view(); the app
 calls it every ~100 ms and on machine events. The jog area is ui/jogpad.JogPad (shared with the
-Probe and tool-change screens); macros are ui/macros.Macros.
+Probe and tool-change screens); macros are ui/macros.Macros; the MDI popup is ui/mdi.MdiModel.
 """
 import gi
 
@@ -13,6 +13,7 @@ from comm import protocol as P  # noqa: E402
 
 from .. import widgets as W  # noqa: E402
 from ..jogpad import JogPad  # noqa: E402
+from ..mdi import DIGITS, LETTERS, MdiModel  # noqa: E402
 from ..topbar import TopBar  # noqa: E402
 from .logic import MachinePanel  # noqa: E402
 
@@ -32,6 +33,8 @@ class MachineScreen(Gtk.Box):
         self.pick_file = pick_file           # pick_file(title, on_path): job file chooser
         self._last_ready = None
         self._macro_names = None
+        self.mdi = MdiModel(panel, panel.store)
+        self._mdi_ui = None                  # widgets of the open MDI popup
 
         self.topbar = TopBar(on_exit=on_system)
         self.pack_start(self.topbar, False, False, 0)
@@ -116,9 +119,9 @@ class MachineScreen(Gtk.Box):
             go()
 
     def _macros_section(self):
-        """Macros under the jog area: the first assigned macros, plus All macros (run / edit)."""
+        """Under the jog area: MDI, the first assigned macros, and All macros (run / edit)."""
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        v.pack_start(W.label("Macros", "colhead"), False, False, 0)
+        v.pack_start(W.label("MDI and macros", "colhead"), False, False, 0)
         self.macro_row = Gtk.Box(spacing=10, homogeneous=True)
         v.pack_start(self.macro_row, False, False, 0)
         box = section(v)
@@ -135,6 +138,7 @@ class MachineScreen(Gtk.Box):
         self._macro_names = shown
         for c in self.macro_row.get_children():
             self.macro_row.remove(c)
+        self.macro_row.pack_start(W.button("MDI", self._open_mdi, "cell"), True, True, 0)
         for i, name in shown:
             self.macro_row.pack_start(W.button(name, lambda i=i: self._run_macro(i), "cell"),
                                       True, True, 0)
@@ -194,6 +198,104 @@ class MachineScreen(Gtk.Box):
         self.popups._show(v)
         self._macro_names = None
 
+    # ------------------------------------------------------------ MDI
+
+    def _open_mdi(self):
+        """Type one G-code line and run it: keypad, Send / Stop, and the recent lines."""
+        v = W.vbox(14)
+        head = Gtk.Box(spacing=12)
+        head.pack_start(W.label("MDI", "title"), True, True, 0)
+        head.pack_start(W.button("Close", self._close_mdi, "seg"), False, False, 0)
+        v.pack_start(head, False, False, 0)
+        display = W.label(" ", xalign=0.0)
+        frame = W.style(Gtk.EventBox(), "display")
+        frame.add(display)
+        v.pack_start(frame, False, False, 0)
+        status = W.label("", "hint", wrap=True)
+        v.pack_start(status, False, False, 0)
+
+        keys = Gtk.Box(spacing=24)
+        for rows, cols in ((LETTERS, 5), (DIGITS, 3)):
+            g = Gtk.Grid(row_spacing=8, column_spacing=8, column_homogeneous=True)
+            for r, row in enumerate(rows):
+                for c, k in enumerate(row):
+                    b = W.button(k, lambda k=k: self._mdi_key(k), "key")
+                    if k == "A" and "A" not in self.panel.axes():
+                        b.set_sensitive(False)
+                    g.attach(b, c, r, 1, 1)
+            keys.pack_start(g, True, True, 0)
+        v.pack_start(keys, False, False, 0)
+        edit = Gtk.Box(spacing=8, homogeneous=True)
+        for text, k in (("Space", "space"), ("⌫", "back"), ("Clear", "clear")):
+            edit.pack_start(W.button(text, lambda k=k: self._mdi_key(k), "key"), True, True, 0)
+        v.pack_start(edit, False, False, 0)
+
+        row = Gtk.Box(spacing=18, homogeneous=True)
+        stop = W.button("Stop", self.mdi.stop, "big", "abort")
+        send = W.button("Send", self._mdi_send, "big", "value")
+        row.pack_start(stop, True, True, 0)
+        row.pack_start(send, True, True, 0)
+        v.pack_start(row, False, False, 0)
+
+        v.pack_start(W.label("Recent", "colhead"), False, False, 0)
+        hist = W.vbox(8)
+        sw = W.drag_scroll(Gtk.ScrolledWindow())
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.set_size_request(-1, 330)
+        sw.add(hist)
+        v.pack_start(sw, False, False, 0)
+        v.pack_start(W.label("Runs now, like a one-line program. Needs the machine idle and homed. "
+                             "Test moves with the spindle unplugged first.", "small", wrap=True),
+                     False, False, 0)
+
+        shade = self.popups._show(v).get_parent()
+        self._mdi_ui = dict(shade=shade, display=display, status=status, send=send, stop=stop,
+                            hist=hist, hist_lines=None)
+        self._refresh_mdi()
+
+    def _close_mdi(self):
+        self._mdi_ui = None
+        self.popups.close()
+
+    def _mdi_key(self, k):
+        self.mdi.press(k)
+        self._refresh_mdi()
+
+    def _mdi_send(self):
+        self.mdi.send()
+        self._refresh_mdi()
+
+    def _mdi_recall(self, line):
+        self.mdi.recall(line)
+        self._refresh_mdi()
+
+    def _refresh_mdi(self):
+        ui = self._mdi_ui
+        if ui is None:
+            return
+        if self.popups.current is not ui["shade"]:       # replaced by another popup
+            self._mdi_ui = None
+            return
+        ui["display"].set_text(self.mdi.text or " ")
+        ui["status"].set_text(self.mdi.status())
+        W.set_class(ui["status"], "danger", bool(self.mdi.error))
+        running = self.mdi.running()
+        ui["send"].set_sensitive(bool(self.mdi.line()) and not running
+                                 and not self.mdi.unavailable())
+        ui["stop"].set_sensitive(running)
+        lines = self.mdi.history()
+        if lines != ui["hist_lines"]:
+            ui["hist_lines"] = lines
+            for c in ui["hist"].get_children():
+                ui["hist"].remove(c)
+            for line in lines:
+                b = W.button(line, lambda line=line: self._mdi_recall(line), "cell")
+                b.get_child().set_xalign(0.0)
+                ui["hist"].pack_start(b, False, False, 0)
+            if not lines:
+                ui["hist"].pack_start(W.label("Lines you send show here.", "hint"), False, False, 0)
+            ui["hist"].show_all()
+
     on_motor_error = None     # set by the app: shows the motor error popup (reset buttons)
 
     def _home(self, axis):
@@ -251,6 +353,7 @@ class MachineScreen(Gtk.Box):
 
         self.jogpad.refresh(v)
         self._refresh_macros()
+        self._refresh_mdi()
 
     def _refresh_checks(self, v):
         for c in self.check_box.get_children():

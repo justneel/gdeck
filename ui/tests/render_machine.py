@@ -122,6 +122,31 @@ def main():
     settle(app, 2)
     checks.append(("release stops", struct.unpack("<4f", fake.sent(0x21)[-1]) == (0, 0, 0, 0)))
 
+    scr.jogpad.set_mode("step")
+    settle(app)
+    button_labelled(scr, "MDI").clicked()
+    pump()
+    n40 = len(fake.sent(0x40))
+    for k in ("G", "0", "X", "1", "0", "Y", "5"):
+        button_labelled(app.popups.current, k).clicked()
+    snap(win, "07a_mdi_typed")
+    button_labelled(app.popups.current, "Send").clicked()
+    settle(app)
+    checks.append(("mdi sends line", ">G0X10Y5" in [p.decode() for p in fake.sent(0x40)[n40:]]))
+    end = time.monotonic() + 10
+    while (scr.mdi.running() or scr.mdi.unavailable()) and time.monotonic() < end:
+        settle(app, 2)
+    for k in ("G", "3", "8", ".", "2"):
+        button_labelled(app.popups.current, k).clicked()
+    button_labelled(app.popups.current, "Send").clicked()
+    settle(app)
+    snap(win, "07a_mdi_error_history")
+    checks.append(("mdi shows G-code error", bool(scr.mdi.error) and "idle" not in scr.mdi.error))
+    button_labelled(app.popups.current, "Close").clicked()
+    pump()
+    checks.append(("mdi closes", app.popups.current is None))
+    scr.jogpad.set_mode("joystick")
+
     button_labelled(scr, "+ Add macro").clicked()
     snap(win, "07b_macros")
     checks.append(("macro list opens", app.popups.current is not None))
