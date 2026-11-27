@@ -42,8 +42,8 @@ class MachineScreen(Gtk.Box):
         self.topbar = TopBar(on_exit=on_system)
         self.pack_start(self.topbar, False, False, 0)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        for m in ("start", "end"):
-            getattr(body, "set_margin_" + m)(16)
+        for m in ("start", "end", "bottom"):        # bottom: a gap above the bottom bar (owner);
+            getattr(body, "set_margin_" + m)(16)    # the jog area, which fills, gives up the room
         self.pack_start(body, True, True, 0)
         self.ready_box = self._readiness()
         body.pack_start(self.ready_box, False, False, 0)

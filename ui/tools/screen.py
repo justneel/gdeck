@@ -5,14 +5,6 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
-import os  # noqa: E402
-import time  # noqa: E402
-
-
-
-def drag_log():
-    """Temporary: timing of tool-list drags to launcher.log while ~/.config/gdeck/drag_log exists."""
-    return os.path.exists(os.path.expanduser("~/.config/gdeck/drag_log"))
 
 from comm.gcode.toolpath import fmt_duration  # noqa: E402
 from .. import widgets as W  # noqa: E402
@@ -417,9 +409,6 @@ class ToolsScreen(Gtk.Overlay):
                       "heights": [r.get_allocated_height() for r in others],
                       "spacing": self.table.get_spacing()}
         self._drag["timer"] = GLib.timeout_add(40, self._edge_scroll)
-        if drag_log():
-            print("%.3f drag: lift row %d at finger %d" % (time.monotonic(), self._drag["index"], fy),
-                  flush=True)
 
     def _move_screen(self, ry):
         """A finger update in screen (root) coordinates: those don't move when the gap (the row
@@ -439,7 +428,6 @@ class ToolsScreen(Gtk.Overlay):
         if not d:
             return
         d["finger"] = fy
-        d["moves"] = d.get("moves", 0) + 1
         if not d.get("tick"):
             d["tick"] = self.add_tick_callback(self._frame)
 
@@ -453,18 +441,12 @@ class ToolsScreen(Gtk.Overlay):
 
     def _apply_move(self):
         d = self._drag
-        t0 = time.monotonic()
         fy = d["finger"]
         _x, top = self._sw.translate_coordinates(self, 0, 0)
         h = self._sw.get_allocated_height()
         y = min(max(fy - d["grab"], top), top + h - d["row"].get_allocated_height())
         d["float"].set_margin_top(int(y))
         self._place_gap()
-        if drag_log():                                   # timing for the owner's jank reports
-            print("%.3f drag: finger %d gap %d moves %d apply %.1f ms" % (
-                time.monotonic(), fy, d["index"], d.get("moves", 0),
-                (time.monotonic() - t0) * 1000), flush=True)
-            d["moves"] = 0
 
     def _place_gap(self):
         """Open the gap at the slot under the floating row's centre (what the owner sees), using
@@ -497,8 +479,6 @@ class ToolsScreen(Gtk.Overlay):
             return
         if d.get("tick"):
             self.remove_tick_callback(d["tick"])
-        if drag_log():
-            print("%.3f drag: drop at %d" % (time.monotonic(), d["index"]), flush=True)
         GLib.source_remove(d["timer"])
         self._sw.drag_scroll_paused = False
         self.remove(d["float"])

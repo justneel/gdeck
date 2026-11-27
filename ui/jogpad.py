@@ -216,7 +216,8 @@ class JogPad(Gtk.Overlay):
         """The stick fills whatever height is left."""
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         pads = Gtk.Box(spacing=40)
-        side = 320 if self.compact else 440
+        side = 320 if self.compact else 410   # a minimum: it grows to fill (410: room for the gap
+                                              # above the bottom bar in the tallest Machine state)
         self.xy_stick = Stick("xy", lambda x, y: self._report(self.panel.stick(x=x, y=y)),
                               (side, side))
         self.z_stick = Stick("z", lambda _x, z: self._report(self.panel.stick(z=z)), (130, side))
