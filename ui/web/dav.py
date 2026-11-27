@@ -1,7 +1,7 @@
 """Job-files share: the Pi's job files (~/gcode) as a network drive for a Mac's Finder (WebDAV).
 
 Setup > Network > "Share job files". Off by default. On the Mac: Finder > Go > Connect to Server
-(Cmd-K), type http://<pi address>/carve/ and Connect; no password. Anyone on the network can then
+(Cmd-K), type http://<pi address>/cnc/ and Connect; no password. Anyone on the network can then
 read, add, rename and delete job files while the share is on (same trust as the upload page).
 
 Why WebDAV and not SMB (2026-11-19): the factory Pi image has no Samba (no samba, smbd, ksmbd-tools;
@@ -39,7 +39,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
-PREFIX = "/carve"             # http://<pi>/carve/  -> Finder names the volume "carve"
+PREFIX = "/cnc"             # http://<pi>/cnc/  -> Finder names the volume "cnc"
 PART = ".gdeck-part"
 RESERVE_BYTES = 200 * 1024 * 1024
 LOCK_SECONDS = 600
@@ -78,7 +78,7 @@ class Share:
         return os.path.realpath(self.root_fn())
 
     def split(self, urlpath):
-        """'/carve/a/b.nc' -> ['a', 'b.nc']. Raises DavError(404/403)."""
+        """'/cnc/a/b.nc' -> ['a', 'b.nc']. Raises DavError(404/403)."""
         path = urllib.parse.urlparse(urlpath).path
         if path != PREFIX and not path.startswith(PREFIX + "/"):
             raise DavError(404)
@@ -157,7 +157,7 @@ class Share:
             "resourcetype": "<D:collection/>" if is_dir else "",
             "getlastmodified": _httpdate(st.st_mtime),
             "creationdate": _isodate(st.st_ctime),
-            "displayname": escape(parts[-1] if parts else "carve"),
+            "displayname": escape(parts[-1] if parts else "cnc"),
             "getetag": '"%x-%x"' % (int(st.st_mtime * 1000), st.st_size),
             "supportedlock": ("<D:lockentry><D:lockscope><D:exclusive/></D:lockscope>"
                               "<D:locktype><D:write/></D:locktype></D:lockentry>"),

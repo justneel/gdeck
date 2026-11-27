@@ -35,7 +35,7 @@ is running (RunPanel.upload decides, on the GTK main thread).
        /api/delete {paths} | /api/restore {ids} | /api/purge {ids} | /api/load {path}
        /api/output {n, on}                            only while no job or routine runs
   PUT  /api/upload?name=<file or sub/folder/file>&dir=<rel>&load=0|1   body = the file
-  /carve/...          the job-files share (WebDAV for Finder, ui/web/dav.py), only while it's on
+  /cnc/...          the job-files share (WebDAV for Finder, ui/web/dav.py), only while it's on
 
 POSTs must carry the header "X-gDeck: 1": a page on another site can't add it without a CORS
 preflight, which this server never allows, so it can't make your browser abort a job.

@@ -253,7 +253,7 @@ def main():
     pump()
     snap(win, "97_network_share_on")
     checks.append(("share toggle", app.store.get("file_share") and
-                   "http://192.168.1.50/carve/" in app.settings.share_addr.get_text()))
+                   "http://192.168.1.50/cnc/" in app.settings.share_addr.get_text()))
     share.set_active(False)
     pump()
     checks.append(("share off", not app.store.get("file_share")))

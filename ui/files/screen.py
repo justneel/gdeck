@@ -32,6 +32,10 @@ list.files row:selected { background-color: #1f4b3e; border-color: #6fd58a; }
 .fname { font-size: 34px; }
 .fmeta { font-size: 24px; color: #9aa7b2; }
 .ficon { font-size: 40px; color: #9aa7b2; }
+.sharebanner { background-color: #1f4b3e; border: 2px solid #6fd58a; border-radius: 8px; }
+.sharebanner .bicon { font-size: 44px; color: #6fd58a; }
+.sharebanner .btitle { font-size: 30px; font-weight: bold; }
+.sharebanner .baddr { font-size: 40px; font-weight: bold; color: #6fd58a; }
 """
 
 SOURCES = (("jobs", "Job files"), ("usb", "USB stick"), ("trash", "Trash"))
@@ -46,7 +50,8 @@ def install_css():
 
 
 class FilesScreen(Gtk.Box):
-    def __init__(self, store, popups, panel, trash, on_load, tool_text=None, busy=None):
+    def __init__(self, store, popups, panel, trash, on_load, tool_text=None, busy=None,
+                 share_urls=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         install_css()
         W.style(self, "screen")
@@ -54,6 +59,7 @@ class FilesScreen(Gtk.Box):
         self.on_load = on_load            # on_load(path) -> None or message
         self.tool_text = tool_text or (lambda: "")
         self.busy = busy or (lambda: set())   # real paths the network share is still writing
+        self.share_urls = share_urls or (lambda: [])   # Finder addresses while the share is on
         self.watch = F.FolderWatch()
         self._copying = set()
         self.source = "jobs"
@@ -64,6 +70,24 @@ class FilesScreen(Gtk.Box):
         self.pack_start(self.topbar, False, False, 0)
         body = W.margins(W.vbox(12))
         self.pack_start(body, True, True, 0)
+
+        # Job files only: a one-line banner at the top while the network drive is on, address on the right.
+        inner = Gtk.Box(spacing=18)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(inner, "set_margin_" + m)(14)
+        inner.pack_start(W.label("⇄", "bicon"), False, False, 0)
+        self.share_title = W.label("", "btitle")
+        self.share_title.set_valign(Gtk.Align.CENTER)
+        inner.pack_start(self.share_title, False, False, 0)
+        self.share_addr = W.label("", "baddr", xalign=1.0)       # one line, right side
+        self.share_addr.set_ellipsize(3)
+        self.share_addr.set_valign(Gtk.Align.CENTER)
+        inner.pack_start(self.share_addr, True, True, 0)
+        self.share_note = W.style(Gtk.EventBox(), "sharebanner")
+        self.share_note.add(inner)
+        inner.show_all()
+        self.share_note.set_no_show_all(True)
+        body.pack_start(self.share_note, False, False, 0)
 
         seg = Gtk.Box(spacing=0, homogeneous=True)
         self.src_btns = {}
@@ -162,6 +186,7 @@ class FilesScreen(Gtk.Box):
         sort = self.store.get("files_sort")
         self.sort_btn.set_label("Sort: newest" if sort == "date" else "Sort: A–Z")
         self.rows = []
+        self._refresh_share_note()
         if self.source == "trash":
             items = self.trash.items()
             days = self.store.get("trash_days")
@@ -370,6 +395,14 @@ class FilesScreen(Gtk.Box):
         self.popups.confirm("Empty trash", "Delete all %d file(s) in the trash for good? This "
                             "can't be undone." % n, lambda: (self.trash.empty(), self.reload()),
                             yes="Empty")
+
+    def _refresh_share_note(self):
+        urls = self.share_urls() if self.source == "jobs" else []
+        b = F.share_banner(urls)
+        if b:
+            self.share_title.set_text(b[0])
+            self.share_addr.set_text(b[1])
+        self.share_note.set_visible(b is not None)
 
     # ------------------------------------------------------------ refresh
 

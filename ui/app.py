@@ -180,7 +180,7 @@ class App:
         self.probe_screen = ProbeScreen(self.probe, self.panel, self.popups, tool_text=tool_text)
         self.files_screen = FilesScreen(self.store, self.popups, self.panel, self.trash,
                                         on_load=self._load_file, tool_text=tool_text,
-                                        busy=self._share_busy)
+                                        busy=self._share_busy, share_urls=self._share_urls)
         self.tools_screen = ToolsScreen(self.tools, self.panel, self.popups, tool_text=tool_text)
         self.gamepad = Gamepad(self.panel, self.store)
         self._pad_watch = None
@@ -281,6 +281,13 @@ class App:
         web = getattr(self, "web", None)            # the Files screen asks before it exists
         share = web.bridge.share if web is not None else None
         return share.busy_paths() if share is not None else set()
+
+    def _share_urls(self):
+        """Finder addresses while the share is actually serving, else []."""
+        web = getattr(self, "web", None)
+        if web is None or web.bridge.share is None or not getattr(self, "network", None):
+            return []
+        return self.network.share_urls()
 
     def _web_status(self):
         v = self.panel.view()

@@ -5,7 +5,7 @@ sudo on the factory image). Command runner is injectable for tests.
 import socket
 import subprocess
 
-SHARE_PATH = "/carve/"      # ui.web.dav.PREFIX + "/"
+SHARE_PATH = "/cnc/"      # ui.web.dav.PREFIX + "/"
 
 
 def _run(cmd, timeout=20):

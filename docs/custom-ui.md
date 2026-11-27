@@ -63,7 +63,7 @@ uses them). A job with tool changes while Setup > Tool is RapidChange (set in RT
 | Delete file after running | Run screen checkbox (remembered); only after a job that finished normally; goes to the trash |
 | Trash empties itself | Setup > General > "Empty the trash after" (default 7 days, 0 = never) |
 | Web page on port 80 | `http://<pi>/` (2026-11-16, see the web section) |
-| Network drive from the Mac | Setup > Network > "Share the job files as a network drive" (2026-11-19, off by default): Finder > Connect to Server, `http://<pi>/carve/` (see the share section) |
+| Network drive from the Mac | Setup > Network > "Share the job files as a network drive" (2026-11-19, off by default): Finder > Connect to Server, `http://<pi>/cnc/` (see the share section) |
 | Auto-load on upload | Per upload on the web page ("Load it..."); only if no program is running |
 | Output on at start-up | Setup > I/O > "Outputs on at start-up"; switched on once per connection; E-stop never touches outputs |
 | Move with a spindle comm error | `SPINDLE_ERROR` no longer blocks jogging, homing, probing, zero / go-to; starting a job warns |
@@ -342,9 +342,10 @@ program is running, otherwise it is only saved.
 ## Job-files share for the Mac (`ui/web/dav.py`, 2026-11-19)
 
 Setup > Network > **Share the job files as a network drive** (off by default; on/off takes effect at
-once). Shows `http://<pi address>/carve/`. On the Mac: Finder > Go > Connect to Server (⌘K), type
-it, Connect; the volume is called "carve". No user name or password: anyone on the network can add,
-rename and delete job files while it's on (same trust as the upload page).
+once). Shows `http://<pi address>/cnc/`. On the Mac: Finder > Go > Connect to Server (⌘K), type
+it, Connect; the volume is called "cnc". No user name or password: anyone on the network can add,
+rename and delete job files while it's on (same trust as the upload page). While it's on, the
+Files screen (Job files) shows a one-line banner at the top with the address (2026-11-27).
 
 **Why WebDAV, not SMB.** SMB would be the usual choice for Finder, but the factory image has no
 Samba (dpkg list: no samba, smbd or ksmbd-tools; only the cifs *client* and avahi), and nothing on
@@ -393,7 +394,7 @@ Everything above runs against `comm/fake.py` only. In particular:
 - The port 80 redirect: that `sudo -n iptables` works on the factory image and ufw lets the
   redirected traffic in.
 - The job-files share from the owner's Mac to the Pi over the real network: Finder > Connect to
-  Server with `http://<pi>/carve/`, drag a job in, see it appear in Files, copy a big file (watch
+  Server with `http://<pi>/cnc/`, drag a job in, see it appear in Files, copy a big file (watch
   "copying" turn loadable), rename and delete from Finder (lands in the Pi's trash). Also that
   RTS-X's own file list (stock) shows nothing odd afterwards (no `._` files in `~/gcode`), and how
   fast Finder is on Wi-Fi.

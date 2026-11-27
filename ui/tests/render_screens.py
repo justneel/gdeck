@@ -110,9 +110,12 @@ def main():
     checks.append(("start-up output on", fake.outputs == [False, True, False, False]))
 
     # Files
+    scr = app.files_screen
+    scr.share_urls = lambda: ["http://192.168.1.50/cnc/"]     # network drive on
     app.show("files")
     snap(win, "20_files")
-    scr = app.files_screen
+    checks.append(("share note shown", scr.share_note.get_visible() and
+                   "/cnc/" in scr.share_addr.get_text()))
     row = next(r for r in scr.rows if getattr(r.data, "name", "") == "sign_pocket_and_profile.nc")
     scr._pick(row)
     scr.list.select_row(row)

@@ -261,3 +261,11 @@ class Trash:
         for ident in old:
             self.purge(ident)
         return len(old)
+
+
+def share_banner(urls):
+    """The Files screen's network-drive banner: (title, address), or None while the share is off
+    or can't be reached."""
+    if not urls:
+        return None
+    return ("Network drive is on", "   ".join(urls))
