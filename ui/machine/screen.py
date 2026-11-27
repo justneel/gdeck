@@ -4,6 +4,8 @@ Portrait 1080x1920 on the Redline's 15" screen. refresh() redraws from MachinePa
 calls it every ~100 ms and on machine events. The jog area is ui/jogpad.JogPad (shared with the
 Probe and tool-change screens); macros are ui/macros.Macros; the MDI popup is ui/mdi.MdiModel.
 """
+import os
+
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -13,7 +15,8 @@ from comm import protocol as P  # noqa: E402
 
 from .. import widgets as W  # noqa: E402
 from ..jogpad import JogPad  # noqa: E402
-from ..mdi import DIGITS, KEYBOARDS, LETTERS, MdiModel  # noqa: E402
+from ..gcode_keys import GcodeKeys, LinesEditor, keyboard_buttons  # noqa: E402
+from ..mdi import MdiModel  # noqa: E402
 from ..topbar import TopBar  # noqa: E402
 from .logic import MachinePanel  # noqa: E402
 
@@ -179,22 +182,24 @@ class MachineScreen(Gtk.Box):
                              lambda t: (self._report(self.macros.rename(i, t)), self._edit_macro(i)),
                              initial=name, max_len=20)
 
-        def choose():
-            if self.pick_file:
-                self.pick_file("Macro file", lambda p: (self.macros.assign(i, p), self._edit_macro(i)))
-
-        def write():
-            self.popups.text("New macro G-code", "G-code lines, separated by |  (e.g. G53 G0 Z0 | "
-                             "G53 G0 X0 Y0)",
-                             lambda t: (self.macros.write(i, name, [x.strip() for x in t.split("|")
-                                                                     if x.strip()]),
-                                        self._edit_macro(i)))
+        def edit():
+            from ..gcode_edit import read_gcode_file
+            from ..macros import macro_dir
+            lines = (read_gcode_file(path)[0] or []) if ok else []
+            own = ok and os.path.dirname(os.path.abspath(path)) == os.path.abspath(
+                macro_dir(self.macros.job_dir))           # typed here before: no "uses file" note
+            self._macro_editor = LinesEditor(
+                self.popups, self.panel.store, "%s G-code" % name, lines,
+                on_save=lambda l: self.macros.save_typed(i, l),
+                on_link=lambda p: self.macros.link(i, p), linked=path if ok and not own else None,
+                on_close=lambda: self._edit_macro(i), pick_file=self.pick_file,
+                axes=self.panel.axes())
 
         def clear():
             self.macros.clear(i)
             self._edit_macro(i)
-        for text, fn in (("Rename", rename), ("Choose G-code file", choose),
-                         ("Type G-code", write), ("Clear", clear), ("Back", self._macro_list)):
+        for text, fn in (("Rename", rename), ("Edit G-code", edit),
+                         ("Clear", clear), ("Back", self._macro_list)):
             v.pack_start(W.button(text, fn, "big"), False, False, 0)
         self.popups._show(v)
         self._macro_names = None
@@ -206,9 +211,7 @@ class MachineScreen(Gtk.Box):
         v = W.vbox(14)
         head = Gtk.Box(spacing=12)
         head.pack_start(W.label("MDI", "title"), True, True, 0)
-        for kind, text in KEYBOARDS:
-            b = W.button(text, lambda kind=kind: self._mdi_keyboard(kind), "seg")
-            W.set_class(b, "selected", self.mdi.keyboard() == kind)
+        for b in keyboard_buttons(self.mdi.keyboard(), self._mdi_keyboard):
             head.pack_start(b, False, False, 0)
         head.pack_start(W.button("Close", self._close_mdi, "seg"), False, False, 0)
         v.pack_start(head, False, False, 0)
@@ -219,31 +222,9 @@ class MachineScreen(Gtk.Box):
         status = W.label("", "hint", wrap=True)
         v.pack_start(status, False, False, 0)
 
-        kb = None
-        if self.mdi.keyboard() == "full":
-            from ..mdi import MAX_LEN
-            kb = W.Keyboard(self.mdi.text, max_len=MAX_LEN, display=False, caps=True,
-                            on_change=self._mdi_typed)
-            v.pack_start(kb, False, False, 0)
-            edit = Gtk.Box(spacing=8, homogeneous=True)
-            edit.pack_start(W.button("Clear", lambda: self._mdi_key("clear"), "key"), True, True, 0)
-            v.pack_start(edit, False, False, 0)
-        else:
-            keys = Gtk.Box(spacing=24)
-            for rows in (LETTERS, DIGITS):
-                g = Gtk.Grid(row_spacing=8, column_spacing=8, column_homogeneous=True)
-                for r, row in enumerate(rows):
-                    for c, k in enumerate(row):
-                        b = W.button(k, lambda k=k: self._mdi_key(k), "key")
-                        if k == "A" and "A" not in self.panel.axes():
-                            b.set_sensitive(False)
-                        g.attach(b, c, r, 1, 1)
-                keys.pack_start(g, True, True, 0)
-            v.pack_start(keys, False, False, 0)
-            edit = Gtk.Box(spacing=8, homogeneous=True)
-            for text, k in (("Space", "space"), ("⌫", "back"), ("Clear", "clear")):
-                edit.pack_start(W.button(text, lambda k=k: self._mdi_key(k), "key"), True, True, 0)
-            v.pack_start(edit, False, False, 0)
+        kb = GcodeKeys(self.mdi.keyboard(), self.mdi.text, self._mdi_key, self._mdi_typed,
+                       axes=self.panel.axes())
+        v.pack_start(kb, False, False, 0)
 
         row = Gtk.Box(spacing=18, homogeneous=True)
         stop = W.button("Stop", self.mdi.stop, "big", "abort")
@@ -301,8 +282,7 @@ class MachineScreen(Gtk.Box):
             self._mdi_ui = None
             return
         ui["display"].set_text(self.mdi.text or " ")
-        if ui["kb"] is not None and ui["kb"].model.text != self.mdi.text:
-            ui["kb"].model.text = self.mdi.text        # cleared after Send, or a recent line tapped
+        ui["kb"].show_text(self.mdi.text)              # cleared after Send, or a recent line tapped
         ui["status"].set_text(self.mdi.status())
         W.set_class(ui["status"], "danger", bool(self.mdi.error))
         running = self.mdi.running()

@@ -318,11 +318,12 @@ class ForumFeatureTests(unittest.TestCase):
         from ui.settings.editor import Editor
         rig = Rig()
         ed = Editor(rig.store)
-        self.assertIsNone(ed.set_job_gcode("tool_before", "M65 P1 | G4 P1"))
+        self.assertIsNone(ed.set_job_gcode("tool_before", ["M65 P1", " G4  P1 ", ""]))
         self.assertEqual(ed.job_gcode("tool_before"), ["M65 P1", "G4 P1"])
-        self.assertIn("Not saved", ed.set_job_gcode("start", "G41"))
-        self.assertIn("M6", ed.set_job_gcode("start", "T2 M6"))
-        self.assertIsNone(ed.set_job_gcode("tool_before", ""))
+        self.assertIn("Not saved", ed.set_job_gcode("start", ["G41"]))
+        self.assertIn("M6", ed.set_job_gcode("start", ["T2 M6"]))
+        self.assertIn("M30", ed.set_job_gcode("start", ["M30"]))
+        self.assertIsNone(ed.set_job_gcode("tool_before", []))
         self.assertEqual(rig.store.get("job_gcode"), {})
 
     def test_tool_run_time_counts_spindle_on_time(self):
@@ -684,6 +685,19 @@ class ToolModeTests(unittest.TestCase):
         rig.tools.move_tool(4, 0)
         rig.store.set("tool_track_number", True)               # numbers: sorted by T number
         self.assertEqual([t["number"] for t in tl.table()], [1, 2, 3, 4])
+
+    def test_gap_index_from_the_recorded_layout(self):
+        """Where a dragged tool row lands: the slot under the floating row's centre."""
+        from ui.tools.logic import gap_index
+        hs, top, sp = [60, 60, 90], 100, 8          # two rows, then a taller one (cut time line)
+        self.assertEqual(gap_index(90, top, hs, sp), 0)        # above everything
+        self.assertEqual(gap_index(129, top, hs, sp), 0)       # just above row 0's middle
+        self.assertEqual(gap_index(131, top, hs, sp), 1)       # just past it
+        self.assertEqual(gap_index(100 + 68 + 31, top, hs, sp), 2)
+        self.assertEqual(gap_index(100 + 136 + 44, top, hs, sp), 2)   # tall row: its middle
+        self.assertEqual(gap_index(100 + 136 + 46, top, hs, sp), 3)
+        self.assertEqual(gap_index(10000, top, hs, sp), 3)     # below everything: last
+        self.assertEqual(gap_index(50, top, [], sp), 0)
 
     def test_none_mode_just_changes(self):
         rig = Rig(tool_track_number=False, tool_track_name=False, tool_track_diameter=False, **self.TC)

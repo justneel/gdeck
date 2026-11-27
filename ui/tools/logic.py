@@ -25,6 +25,18 @@ def startup_outputs(machine, store):
     return on
 
 
+
+def gap_index(center, top, heights, spacing):
+    """Where a dragged row goes: the number of other rows whose middle is above `center` (the
+    floating row's centre), laying the other rows out from `top` with their recorded heights."""
+    y, idx = top, 0
+    for h in heights:
+        if center <= y + h / 2:
+            break
+        idx += 1
+        y += h + spacing
+    return idx
+
 class ToolsPanel:
     def __init__(self, machine, store):
         self._machine = machine

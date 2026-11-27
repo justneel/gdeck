@@ -27,6 +27,7 @@ from comm.routines import LoadRetract, ManualToolChange
 from comm.settings import ToolChangeMode
 
 from ..card import Prompt
+from ..gcode_edit import resolve_job_gcode
 from ..tooling import Tooling
 
 MM_PER_IN = 25.4
@@ -92,12 +93,12 @@ class RunPanel:
         return None
 
     def job_macros(self):
-        """Setup > Preferences > G-code added to every job."""
-        return self.store.get("job_gcode") or {}
+        """Setup > Preferences > G-code added to every job (linked files read now)."""
+        return resolve_job_gcode(self.store.get("job_gcode"))[0]
 
     def _check(self, path, lines):
         m = self.machine
-        macros = self.job_macros()
+        macros, problems = resolve_job_gcode(self.store.get("job_gcode"))
         if m is not None:
             prog = m.check_program(lines, macros=macros)
             layer = m.gcode
@@ -109,7 +110,8 @@ class RunPanel:
         # the preview and the travel check see what really runs: job G-code, drill cycles, G52
         src = prog.source if prog.source is not None else layer.expand(lines, macros)
         tp = build(src, rapid_mm_min=min(vel[0], vel[1]), total=len(lines))
-        return Loaded(path, os.path.basename(path), lines, tp, list(prog.errors), tp.tools,
+        errors = [GcodeError(p) for p in problems] + list(prog.errors)
+        return Loaded(path, os.path.basename(path), lines, tp, errors, tp.tools,
                       operations(lines))
 
     def unload(self):

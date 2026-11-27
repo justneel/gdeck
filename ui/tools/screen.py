@@ -4,13 +4,22 @@ spindle and outputs. GTK layout; behaviour is logic.py (ToolsPanel).
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk  # noqa: E402
+from gi.repository import GLib, Gtk  # noqa: E402
+import os  # noqa: E402
+import time  # noqa: E402
+
+
+
+def drag_log():
+    """Temporary: timing of tool-list drags to launcher.log while ~/.config/gdeck/drag_log exists."""
+    return os.path.exists(os.path.expanduser("~/.config/gdeck/drag_log"))
 
 from comm.gcode.toolpath import fmt_duration  # noqa: E402
 from .. import widgets as W  # noqa: E402
 from ..prompt import PromptCover  # noqa: E402
 from ..tooling import fmt_dia  # noqa: E402
 from ..topbar import TopBar  # noqa: E402
+from .logic import gap_index  # noqa: E402
 
 
 def spindle_status(m):
@@ -28,6 +37,15 @@ def spindle_status(m):
     return "Off", "Switched by the program (M3 / M4 / M5)."
 
 
+def root_y(gesture):
+    """The finger's y in screen (root window) coordinates, from the gesture's latest event."""
+    ev = gesture.get_last_event(gesture.get_current_sequence())
+    if ev is None:
+        return None
+    ok, _x, y = ev.get_root_coords()
+    return y if ok else None
+
+
 class ToolsScreen(Gtk.Overlay):
     def __init__(self, tools, panel, popups, tool_text=None):
         super().__init__()
@@ -40,6 +58,8 @@ class ToolsScreen(Gtk.Overlay):
         root.pack_start(self.topbar, False, False, 0)
         sw = W.drag_scroll(Gtk.ScrolledWindow())
         sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._sw = sw
+        self._drag = None
         body = W.margins(W.vbox(14))
         body.set_margin_bottom(12)
         sw.add(body)
@@ -277,73 +297,214 @@ class ToolsScreen(Gtk.Overlay):
                                           " and ".join(what), "hint", wrap=True), False, False, 0)
         reorder = not tl.tracks_number() and len(rows) > 1     # numbers sort the list themselves
         for t in rows:
-            row = Gtk.Box(spacing=12)
+            row = self._row_content(t, imperial, reorder, buttons=True)
             if reorder:
-                row.pack_start(self._drag_handle(row, t["number"]), False, False, 0)
-            cur = "  (in the spindle)" if t["number"] == self.tools.current_tool() else ""
-            run_s = t.get("run_s") or 0.0
-            used = ("\nCut %s" % fmt_duration(run_s)) if run_s >= 60 else ""
-            lbl = W.label(tl.full_label(t["number"], imperial) + cur + used, "small")
-            lbl.set_hexpand(True)
-            row.pack_start(lbl, True, True, 0)
+                eb = Gtk.EventBox()                   # gestures need a widget with its own window
+                eb.add(row)
+                self._reorderable(eb, t)
+                row = eb
+            self.table.pack_start(row, False, False, 0)
+        self.table.show_all()
+
+    def _row_content(self, t, imperial, reorder, buttons):
+        """One tool row: ≡ (when reordering), label, and (buttons=True) Edit / Reset time / Delete."""
+        tl = self.tools.tooling
+        row = Gtk.Box(spacing=12)
+        if reorder:
+            h = W.style(Gtk.EventBox(), "draghandle")
+            h.add(W.label("≡", xalign=0.5))
+            h.set_size_request(72, 64)
+            row.handle = h
+            row.pack_start(h, False, False, 0)
+        cur = "  (in the spindle)" if t["number"] == self.tools.current_tool() else ""
+        run_s = t.get("run_s") or 0.0
+        used = ("\nCut %s" % fmt_duration(run_s)) if run_s >= 60 else ""
+        lbl = W.label(tl.full_label(t["number"], imperial) + cur + used, "small")
+        lbl.set_hexpand(True)
+        row.pack_start(lbl, True, True, 0)
+        if buttons:
             row.pack_end(W.button("Delete", lambda n=t["number"]: self._delete_tool(n), "seg"),
                          False, False, 0)
             if used:
                 row.pack_end(W.button("Reset time", lambda n=t["number"]: self._reset_time(n), "seg"),
                              False, False, 0)
             row.pack_end(W.button("Edit", lambda t=dict(t): self._edit_tool(t), "seg"), False, False, 0)
-            self.table.pack_start(row, False, False, 0)
-        self.table.show_all()
+        return row
 
     # ------------------------------------------------------------ drag to reorder (numbers off)
+    # Android-style (owner, 2026-11-26): long-press a row (or drag its ≡ straight away) and it lifts
+    # out and follows the finger; its place stays open as a gap; while it moves the other rows shift
+    # and the gap moves to where it would land; near the top / bottom edge the page scrolls; let go
+    # and it drops into the gap. The real row widget stays in the list as the gap (moving it into
+    # the floating layer would cancel the touch), a copy floats in this screen's overlay.
 
-    def _drag_handle(self, row, n):
-        """≡ on the left of a tool row: press, drag up or down, let go. The row moves with the
-        finger; the new order is saved on release (tooling.move_tool)."""
-        h = W.style(Gtk.EventBox(), "draghandle")
-        h.no_drag_scroll = True                       # the page doesn't scroll from here
-        h.add(W.label("≡", xalign=0.5))
-        h.set_size_request(72, 64)
-        g = Gtk.GestureDrag.new(h)
+    EDGE_PX = 110          # finger this close to the page's top / bottom edge: scroll
+    EDGE_STEP = 18         # px per 40 ms tick
 
-        def begin(gesture, x, y):
+    def _reorderable(self, eb, t):
+        n = t["number"]
+        lp = Gtk.GestureLongPress.new(eb)
+        dg = Gtk.GestureDrag.new(eb)
+
+        def pressed(_g, x, y):
+            _x, fy = eb.translate_coordinates(self, int(x), int(y))
+            self._lift(eb, t, fy, dg)
+
+        def update(gesture, _dx, _dy):
+            d = self._drag
+            if d and d["row"] is eb:
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)   # not a page scroll any more
+                self._move_screen(root_y(gesture))
+
+        def end(*_a):
+            if self._drag and self._drag["row"] is eb:
+                self._drop()
+        lp.connect("pressed", pressed)
+        dg.connect("drag-update", update)
+        dg.connect("drag-end", end)
+        dg.connect("cancel", end)
+        h = eb.get_child().handle                      # ≡: lifts at once, no long press
+        h.no_drag_scroll = True
+        hg = Gtk.GestureDrag.new(h)
+
+        def h_begin(gesture, x, y):
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-            self._drag_start(row, n)
+            _x, fy = h.translate_coordinates(self, int(x), int(y))
+            self._lift(eb, t, fy, hg)
 
-        def update(_g, _dx, dy):
-            ok, x0, y0 = g.get_start_point()
-            _x, ty = h.translate_coordinates(self.table, int(x0), int(y0 + dy))
-            self._drag_move(ty)
-        g.connect("drag-begin", begin)
-        g.connect("drag-update", update)
-        g.connect("drag-end", lambda *_a: self._drag_end())
-        h._gesture = g                                # keep it alive with the widget
-        return h
+        def h_update(gesture, _dx, _dy):
+            d = self._drag
+            if d and d["row"] is eb:
+                self._move_screen(root_y(gesture))
+        hg.connect("drag-begin", h_begin)
+        hg.connect("drag-update", h_update)
+        hg.connect("drag-end", end)
+        hg.connect("cancel", end)
+        eb._gestures = (lp, dg, hg)                    # PyGObject: keep them alive with the row
 
     def _rows(self):
-        return [c for c in self.table.get_children() if isinstance(c, Gtk.Box)]
+        return [c for c in self.table.get_children() if isinstance(c, Gtk.EventBox)]
 
-    def _drag_start(self, row, n):
-        self._drag = {"row": row, "n": n, "index": self._rows().index(row)}
-        W.set_class(row, "dragging", True)
+    def _lift(self, eb, t, fy, gesture=None):
+        """fy: finger y in this screen's coordinates."""
+        if self._drag:
+            return
+        alloc = eb.get_allocation()
+        x, y = eb.translate_coordinates(self, 0, 0)
+        imperial = self.panel.units() == "in"
+        float_row = W.style(self._row_content(t, imperial, True, buttons=False), "lifted")
+        float_row.set_halign(Gtk.Align.START)
+        float_row.set_valign(Gtk.Align.START)
+        float_row.set_margin_start(x)
+        float_row.set_margin_top(y)
+        float_row.set_size_request(alloc.width, alloc.height)
+        self.add_overlay(float_row)
+        self.set_overlay_pass_through(float_row, True)
+        float_row.show_all()
+        eb.get_child().set_opacity(0.0)                # the row's place stays open: the gap
+        W.set_class(eb, "dropgap", True)
+        self._sw.drag_scroll_paused = True
+        rows = self._rows()
+        # The layout as it is now, in the list's coordinates: the gap is placed from this, never
+        # from live allocations (GTK updates those only at its next layout pass, so reading them
+        # right after moving the gap put it in the wrong slot: owner's recording, 2026-11-26).
+        _lx, top = rows[0].translate_coordinates(self.table, 0, 0)
+        others = [r for r in rows if r is not eb]
+        self._drag = {"row": eb, "n": t["number"], "float": float_row, "grab": fy - y,
+                      "base": fy, "base_root": root_y(gesture) if gesture is not None else None,
+                      "finger": fy,
+                      "index": rows.index(eb), "top": top, "h": alloc.height,
+                      "heights": [r.get_allocated_height() for r in others],
+                      "spacing": self.table.get_spacing()}
+        self._drag["timer"] = GLib.timeout_add(40, self._edge_scroll)
+        if drag_log():
+            print("%.3f drag: lift row %d at finger %d" % (time.monotonic(), self._drag["index"], fy),
+                  flush=True)
 
-    def _drag_move(self, y):
-        """y: finger position in the list's coordinates. Moves the row to where it would land."""
-        d = getattr(self, "_drag", None)
+    def _move_screen(self, ry):
+        """A finger update in screen (root) coordinates: those don't move when the gap (the row
+        widget the gesture belongs to) moves. Offsets in the row's own coordinates did, by a row
+        height every time the gap moved, so the gap flipped between two places every frame
+        (owner's drag log, 2026-11-26)."""
+        d = self._drag
+        if d is None or ry is None or d.get("base_root") is None:
+            return
+        self._move(d["base"] + (ry - d["base_root"]))
+
+    def _move(self, fy):
+        """Finger at fy (this screen's coordinates). Touch events come faster than the screen
+        redraws, and each update re-lays out the screen: only remember the newest position here
+        and apply it once per drawn frame (frame clock tick), as Android does."""
+        d = self._drag
         if not d:
             return
-        others = [r for r in self._rows() if r is not d["row"]]
-        idx = sum(1 for r in others
-                  if r.get_allocation().y + r.get_allocation().height / 2 < y)
+        d["finger"] = fy
+        d["moves"] = d.get("moves", 0) + 1
+        if not d.get("tick"):
+            d["tick"] = self.add_tick_callback(self._frame)
+
+    def _frame(self, _widget, _clock):
+        d = self._drag
+        if not d:
+            return False
+        d["tick"] = None
+        self._apply_move()
+        return False
+
+    def _apply_move(self):
+        d = self._drag
+        t0 = time.monotonic()
+        fy = d["finger"]
+        _x, top = self._sw.translate_coordinates(self, 0, 0)
+        h = self._sw.get_allocated_height()
+        y = min(max(fy - d["grab"], top), top + h - d["row"].get_allocated_height())
+        d["float"].set_margin_top(int(y))
+        self._place_gap()
+        if drag_log():                                   # timing for the owner's jank reports
+            print("%.3f drag: finger %d gap %d moves %d apply %.1f ms" % (
+                time.monotonic(), fy, d["index"], d.get("moves", 0),
+                (time.monotonic() - t0) * 1000), flush=True)
+            d["moves"] = 0
+
+    def _place_gap(self):
+        """Open the gap at the slot under the floating row's centre (what the owner sees), using
+        the layout recorded at lift."""
+        d = self._drag
+        _x, fy = self.translate_coordinates(self.table, 0, int(d["finger"]))
+        idx = gap_index(fy - d["grab"] + d["h"] / 2, d["top"], d["heights"], d["spacing"])
         if idx != d["index"]:
             self.table.reorder_child(d["row"], idx)
             d["index"] = idx
 
-    def _drag_end(self):
-        d, self._drag = getattr(self, "_drag", None), None
+    def _edge_scroll(self):
+        d = self._drag
+        if not d:
+            return False
+        _x, top = self._sw.translate_coordinates(self, 0, 0)
+        h = self._sw.get_allocated_height()
+        step = -self.EDGE_STEP if d["finger"] < top + self.EDGE_PX else \
+            self.EDGE_STEP if d["finger"] > top + h - self.EDGE_PX else 0
+        if step:
+            adj = self._sw.get_vadjustment()
+            hi = max(adj.get_lower(), adj.get_upper() - adj.get_page_size())
+            adj.set_value(min(max(adj.get_value() + step, adj.get_lower()), hi))
+            self._place_gap()
+        return True
+
+    def _drop(self):
+        d, self._drag = self._drag, None
         if not d:
             return
-        W.set_class(d["row"], "dragging", False)
+        if d.get("tick"):
+            self.remove_tick_callback(d["tick"])
+        if drag_log():
+            print("%.3f drag: drop at %d" % (time.monotonic(), d["index"]), flush=True)
+        GLib.source_remove(d["timer"])
+        self._sw.drag_scroll_paused = False
+        self.remove(d["float"])
+        d["float"].destroy()
+        d["row"].get_child().set_opacity(1.0)
+        W.set_class(d["row"], "dropgap", False)
         self._report(self.tools.move_tool(d["n"], d["index"]))
         self._table_key = None
         self.refresh()

@@ -120,6 +120,15 @@ the UI switches to Run and shows a full-screen card.
   (`comm/routines/homing.py`). First homing after power-on is unchanged. The controller can only
   home one axis at a time (`0x10` takes one axis), so the search itself can't be shared. Setup >
   Machine > Homing (gDeck) turns it off. Air-cut test: it moves both axes at once.
+- **Turn off when not used (owner, 2026-11-27, `ui/idle.py`):** Setup > Preferences > Power,
+  on by default (`auto_power_off`), time adjustable 1 min to 24 h (`auto_power_off_min`, 30).
+  Use = a tap / key anywhere (a GDK event hook sees it before any widget), gamepad buttons or a
+  stick outside its dead zone, a web upload, or the machine doing anything (job running or
+  paused, routine, any state but idle / E-stop / motor or spindle error, spindle on). When the
+  time is up a "Turning off" card counts down 30 s; Cancel restarts the full time, and the
+  machine getting busy or another popup replacing it also cancels. Then the same command as
+  Exit > Shut down runs (logged to launcher.log). It never parks, whatever the Exit checkbox
+  says: nothing moves with nobody watching. The desktop fake only prints the command.
 - **Park near home before power-off (owner, 2026-11-25):** Exit (top bar) has a "Park near home
   first" checkbox, remembered (`park_before_power_off`), greyed out with "Only available once the
   machine is homed" while it isn't (the saved choice stays). With it on, Shut down / Reboot first
@@ -138,8 +147,10 @@ the UI switches to Run and shows a full-screen card.
 - **Jog** (`ui/jogpad.py`): Step (arrows with diagonals, Stop, Z / A columns, step sizes from Setup)
   or Joystick (drag stick and sliders, Slow / Medium / Fast). Before homing every jog is capped at
   Slow. While a program or routine runs the area is covered (see the wishlist table).
-- **Macros:** the first 4 assigned macros, and All macros (12 slots: run, rename, choose a G-code
-  file, type G-code, clear). Running one asks first; it streams like a program (so the jog lock
+- **Macros:** the first 4 assigned macros, and All macros (12 slots: run, rename, Edit G-code,
+  clear). Edit G-code is the job G-code line editor (`ui/gcode_keys.LinesEditor`): MDI keys, Enter
+  per line, checked on Save and written to `~/gcode/macros/<name>.nc`; Load file copies a file in
+  ("This time") or makes the macro run that file itself ("Always use file"). Running one asks first; it streams like a program (so the jog lock
   applies). Imported from RTS-X's `macros` setting on first start.
 - **MDI** (`ui/mdi.py`, first button in the macros row): a popup with the typed line, a G-code
   keypad (letters + number pad; a letter after a number starts a new word) or the full on-screen
@@ -193,8 +204,11 @@ the UI switches to Run and shows a full-screen card.
   time doesn't count as run time. **TODO(hw):** that the controller allows system-mode moves during
   a feed hold and resumes the program after them; air-cut test with a low limit first.
 - **Job G-code (forum, 2026-11-25):** Setup > Preferences > G-code added to every job: at the start,
-  before every M6, after every M6, before the first M2 / M30 (or after the last line). Typed as lines
-  separated by `|`, checked when saved (no M6 inside). Added on the Pi when the job is translated
+  before every M6, after every M6, before the first M2 / M30 (or after the last line). Typed one line
+  per Enter with the same keys as MDI (G-code keypad or full keyboard, one shared choice;
+  `ui/gcode_edit.py`, `ui/gcode_keys.py`), or loaded from a G-code file: "This time" copies its
+  lines in, "Always use file" stores `{"file": path}` and re-reads it for every job (a missing or
+  unreadable file is a load error, so the job won't start). Checked when saved (no M6, M2 / M30). Added on the Pi when the job is translated
   (`comm/gcode/preprocess.py`), so it also shows in the preview and the travel check; lines carry
   the N number of the file line they're attached to. Units, G90/G91, plane, work offset and F it
   changes are put back right after it.

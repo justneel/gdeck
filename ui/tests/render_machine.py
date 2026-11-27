@@ -24,7 +24,7 @@ from gi.repository import Gtk  # noqa: E402
 
 from comm import protocol as P  # noqa: E402
 from ui.app import App  # noqa: E402
-from ui.tests.render_settings import button_labelled, pump  # noqa: E402
+from ui.tests.render_settings import button_labelled, find, pump  # noqa: E402
 
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
 os.makedirs(OUT, exist_ok=True)
@@ -157,7 +157,7 @@ def main():
     button_labelled(app.popups.current, "Send").clicked()
     settle(app)
     checks.append(("full keyboard sends", ">G0Z5" in [p.decode() for p in fake.sent(0x40)[n40:]]))
-    checks.append(("keyboard clears after send", scr._mdi_ui["kb"].model.text == ""))
+    checks.append(("keyboard clears after send", scr._mdi_ui["kb"].kb.model.text == ""))
     button_labelled(app.popups.current, "G-code keys").clicked()
     pump()
     button_labelled(app.popups.current, "Close").clicked()
@@ -168,6 +168,19 @@ def main():
     button_labelled(scr, "+ Add macro").clicked()
     snap(win, "07b_macros")
     checks.append(("macro list opens", app.popups.current is not None))
+    button_labelled(app.popups.current, "Edit").clicked()
+    button_labelled(app.popups.current, "Edit G-code").clicked()
+    pump()
+    for k in ["G", "5", "3", "G", "0", "Z", "0", "Enter ↵", "G", "5", "3", "G", "0", "X", "0"]:
+        button_labelled(app.popups.current, k).clicked()
+        pump(3)
+    snap(win, "07c_macro_editor")
+    button_labelled(app.popups.current, "Save").clicked()
+    pump()
+    checks.append(("macro typed", any(ok and app.macros.lines(i) == ["G53 G0 Z0", "G53 G0 X0"]
+                                      for i, _n, _p, ok in app.macros.all())))
+    checks.append(("back to macro menu", "Edit G-code" in [b.get_label() for b in find(
+        app.popups.current, lambda w: isinstance(w, Gtk.Button))]))
     app.popups.close()
     scr.jogpad.set_mode("step")
 
@@ -202,6 +215,35 @@ def main():
     app.popups.help_current.get_child().get_children()[-1].get_children()[0].clicked()
     settle(app, 1)
     checks.append(("help OK closes", app.popups.help_current is None))
+    # turn off when not used: countdown dialog after the set time, Cancel keeps it on
+    now = [0.0]
+    app.idle.clock = lambda: now[0]
+    app.idle.cancel()
+    calls = []
+    import ui.app as A
+    real_call, A.subprocess.call = A.subprocess.call, lambda cmd: calls.append(cmd)
+    app.fake = False                     # run the command (captured above), not the fake's print
+    try:
+        now[0] += 30 * 60 + 5
+        settle(app, 8)
+        checks.append(("idle countdown shows", app._idle_popup is not None and
+                       app.popups.current is app._idle_popup))
+        now[0] += 12
+        settle(app, 8)
+        snap(win, "95_idle_countdown")
+        checks.append(("countdown counts", "18 seconds" in app._idle_label.get_text()))
+        button_labelled(app.popups.current, "Cancel").clicked()
+        settle(app, 8)
+        checks.append(("cancel closes, no shutdown", app.popups.current is None and not calls))
+        now[0] += 30 * 60 + 31
+        settle(app, 8)                   # asks
+        now[0] += 31
+        settle(app, 8)                   # nobody cancelled
+        checks.append(("shuts down after 30 s", calls and calls[-1][-3:] == ["/sbin/shutdown", "-h", "now"]
+                       and app.popups.current is None))
+    finally:
+        A.subprocess.call = real_call
+        app.fake = True
     checks.append(("fits 1080x1920", not TOO_TALL))
     for t in TOO_TALL:
         print("too tall:", t)

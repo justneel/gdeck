@@ -34,7 +34,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | "Delete file after it runs" (only after a normal finish; goes to the trash) | ⬜ |
 | Setting to turn off the "Program complete" popup | ⬜ |
 | Debug switches for air cuts: run a job without M3/M4 (spindle) and/or M8/M9 (coolant/outputs); log controller traffic | ⬜ |
-| G-code added to every job: at the start, before and after every tool change (e.g. dust boot up / down), at the end; modes it changes are put back | ⬜ |
+| G-code added to every job: at the start, before and after every tool change (e.g. dust boot up / down), at the end; modes it changes are put back. Typed with the MDI keys (Enter per line) or loaded from a file, once or always re-read | ⬜ |
 | Spindle load (%) next to the spindle speed while a job runs | ⬜ |
 | Pause the job when the spindle load stays above a limit (off by default); optionally raise the bit and stop the spindle while paused, then Resume spins up and goes back into the cut | ⬜ |
 | The job's run time stays on the Run screen after it finishes ("finished in …") | ⬜ |
@@ -53,8 +53,10 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 
 | Feature | Status |
 | --- | --- |
-| Choose what a manual tool change asks for: a tool from the table, a bit diameter from your list, or nothing | ⬜ |
-| Tool names (shown everywhere instead of "T3") and diameters in the tool table; switches for tracking number, name and diameter | 🔶 |
+| Tool tracking switches (number, name, diameter, any mix or none): tool entry asks only for what's tracked; without numbers every M6 asks which tool from your list went in | 🔶 |
+| Tool names (shown everywhere instead of "T3") and diameters in the tool list | 🔶 |
+| Diameters from a picker of standard sizes (mm or inch fractions) or typed in; each tool shows its size in the unit it was entered in | ⬜ |
+| Without tool numbers: reorder the tool list Android-style (long-press or drag ≡: the row lifts, the gap follows the finger, edge scroll) | ⬜ |
 | Cutting time per tool (job running, spindle on), shown in the tool list with Reset time for a new or sharpened bit | ⬜ |
 
 ### Files and network
@@ -76,6 +78,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Home all: option to keep the previous work zero | ⬜ |
 | Re-homing: X and Y travel home together, then each homes as usual (Setup → Machine; only when the machine is still homed) | ⬜ |
 | Exit → "Park near home first" (remembered, only once homed): before Shut down / Reboot, moves to 5 mm from each X/Y/Z home end (a failed park shuts down anyway, without the quick homing next time); the next homing after power-on starts with its slow pass there, and homes at full speed if an axis isn't found within 15 mm | ⬜ |
+| Turn off when not used (Setup → Preferences → Power, on by default, 30 min adjustable): after that long with no taps, gamepad or uploads and the machine still (never during a job, routine or with the spindle on), a 30 s countdown shows; unless Cancel is tapped the touchscreen shuts down (never parks) | ⬜ |
 | Jogging and homing still work when the spindle isn't answering (a job start warns) | ⬜ |
 | Outputs that switch on at start-up | ⬜ |
 | Gamepad: choose the stick axes and reverse them, dead zone, and which buttons do slower / faster / X only / Y only / Z only | ⬜ |
@@ -107,7 +110,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Run: start, hold/resume, abort; feed and spindle overrides | ⬜ |
 | Manual tool change (M6) with the tool setter; measure tool, spindle reference | ⬜ |
 | Probe block X/Y/Z and Z only | ⬜ |
-| 12 macros (gDeck keeps its own; stock's aren't imported) | ⬜ |
+| 12 macros (gDeck keeps its own; stock's aren't imported); typed with the MDI keys (Enter per line) or loaded from a file, once or always re-read | ⬜ |
 | MDI: type one G-code line and run it (G-code keypad or full keyboard, Stop, last 20 lines to resend); idle and homed only | ⬜ |
 | Gamepad jogging, stock's button layout by default | ⬜ |
 | Spindle on/off, outputs 0–3 with labels | ⬜ |

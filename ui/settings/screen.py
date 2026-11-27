@@ -52,11 +52,13 @@ def pretty(text):
 
 
 class SettingsScreen(Gtk.Box):
-    def __init__(self, editor, popups, network=None, gamepad=None, on_restart=None):
+    def __init__(self, editor, popups, network=None, gamepad=None, on_restart=None,
+                 pick_file=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.network, self.gamepad, self.on_restart = network, gamepad, on_restart
         W.style(self, "screen")
         self.ed, self.pop, self.store = editor, popups, editor.store
+        self.pick_file = pick_file           # pick_file(title, on_path): job file chooser
         self._refreshers = []          # fn() that re-read the store into one widget
         self._busy = False             # set while refreshing: ignore toggled signals
         self.controller_only = []      # widgets needing a connected controller
@@ -789,6 +791,13 @@ class SettingsScreen(Gtk.Box):
                                                 "doesn't change outputs.")),
                          self.section("Inputs", *inputs, badge="Sent to controller"))
 
+    def _power_off_minutes(self, v):
+        from ..idle import minutes_error
+        err = minutes_error(v)
+        if err is None:
+            self.store.set("auto_power_off_min", int(v))
+        return err
+
     def _trash_days(self, v):
         if v < 0 or v > 3650:
             return "0 to 3650 days."
@@ -915,6 +924,15 @@ class SettingsScreen(Gtk.Box):
             "Trash", "Empty the trash after how many days? 0 = never.",
             lambda v: self._trash_days(v), integer=True, negative=False,
             initial_fn=lambda: str(st.get("trash_days"))), "Deleted job files")
+        power = self.check("Turn off when not used", lambda: st.get("auto_power_off"),
+                           lambda on: st.set("auto_power_off", bool(on)) and None,
+                           hint="Shuts the touchscreen down; a 30 s countdown lets you cancel")
+        power_after = self.row("Turn off after", self.value_button(
+            lambda: "%d min" % st.get("auto_power_off_min"), "Turn off after",
+            "Turn off after how many minutes without use?", self._power_off_minutes,
+            integer=True, negative=False, initial_fn=lambda: str(st.get("auto_power_off_min"))),
+            "No taps, gamepad or uploads, and the machine still (never during a job)")
+        self._refreshers.append(lambda: power_after.set_sensitive(bool(st.get("auto_power_off"))))
         jobs = []
         for key, title, hint in (
                 ("start", "At the start", "Before the file's first line"),
@@ -924,17 +942,23 @@ class SettingsScreen(Gtk.Box):
             jobs.append(self.row(title, self._job_gcode_button(key, title), hint))
         job_hint = self.hint(
             "Runs in every job, whatever made the file (like Buildbotics' program start / tool "
-            "change / end boxes). Lines separated by |, e.g. M64 P2 | G4 P1. Units and modes it "
+            "change / end boxes): type the lines (Enter for each new one) or load a G-code file. "
+            "Units and modes it "
             "changes (G20/G21, G90/G91, work offset, F) are put back after it. Moves move the "
             "machine: air-cut test a job first.")
         return self.page(self.section("Confirmations", *confirm),
                          self.section("Units and files", units, trash),
+                         self.section("Power", power, power_after),
                          self.section("G-code added to every job", *jobs), job_hint)
 
     def _job_gcode_button(self, key, title):
         ed = self.ed
 
         def text():
+            path = ed.job_gcode_file(key)
+            if path:
+                name = os.path.basename(path)
+                return "File: " + (name if len(name) <= 16 else name[:15] + "…")
             lines = ed.job_gcode(key)
             if not lines:
                 return "None"
@@ -942,14 +966,20 @@ class SettingsScreen(Gtk.Box):
             return first if len(lines) == 1 else "%s (+%d)" % (first, len(lines) - 1)
 
         b = W.button("", None, "setval")
-
-        def tap():
-            self.pop.text(title, "G-code lines separated by |. Leave empty for none.",
-                          lambda t: self._report(ed.set_job_gcode(key, t), title),
-                          initial=ed.job_gcode_text(key))
-        b.connect("clicked", lambda _b: tap())
+        b.connect("clicked", lambda _b: self._open_job_gcode(key, title))
         self._refreshers.append(lambda: b.set_label(text()))
         return b
+
+    def _open_job_gcode(self, key, title):
+        """The block's lines, typed with the MDI keys or loaded from a file (once / always)."""
+        from ..gcode_keys import LinesEditor
+        ed = self.ed
+        self._job_editor = LinesEditor(
+            self.pop, self.store, title, ed.job_gcode(key),
+            on_save=lambda lines: ed.set_job_gcode(key, lines),
+            on_link=lambda path: ed.set_job_gcode_file(key, path),
+            linked=ed.job_gcode_file(key), on_close=self.refresh, pick_file=self.pick_file,
+            axes="XYZA" if features.ROTARY else "XYZ")
 
     # ================================================================ Backup (presets)
 

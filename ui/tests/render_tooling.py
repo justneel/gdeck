@@ -96,23 +96,59 @@ def main():
     RM.snap(win, "66_tools_after_change")
     checks.append(("tool 1 loaded", st.get("current_tool") == 1))
 
-    # drag to reorder (numbers off): move the last tool to the top with the real handle code
-    scr = app.tools_screen if hasattr(app, "tools_screen") else None
-    scr = scr or next(w for w in _all(app.window) if w.__class__.__name__ == "ToolsScreen")
+    # drag to reorder (numbers off), Android-style: lift the last tool, move it to the top
+    scr = app.tools_screen
     app.show("tools")
     settle(app)
     rows = scr._rows()
-    handles = [w for w in _all(scr.table) if getattr(w, "no_drag_scroll", False)]
-    checks.append(("drag handles shown", len(handles) == len(rows) > 1))
+    checks.append(("drag handles shown", len(rows) > 1 and all(
+        getattr(r.get_child(), "handle", None) is not None for r in rows)))
     before = [t["number"] for t in app.tools.table()]
-    scr._drag_start(rows[-1], before[-1])
-    scr._drag_move(rows[0].get_allocation().y - 5)
+    last_t = app.tools.table()[-1]
+    _x, fy = rows[-1].translate_coordinates(scr, 20, 30)
+    scr._lift(rows[-1], last_t, fy)
+    settle(app)
+    RM.snap(win, "66a_tools_lifted")
+    checks.append(("lifted leaves a gap", rows[-1].get_child().get_opacity() == 0.0 and
+                   "dropgap" in rows[-1].get_style_context().list_classes()))
+    _x, top = rows[0].translate_coordinates(scr, 0, 0)
+    for step in range(1, 6):                       # glide up to above the first row
+        scr._move(fy + (top - 10 - fy) * step / 5)
+        scr._apply_move()                          # (on the machine: on the next frame)
+        settle(app, 0.05)
     settle(app)
     RM.snap(win, "66b_tools_dragging")
-    scr._drag_end()
+    checks.append(("gap moved to the top", scr._rows()[0] is rows[-1]))
+    # the owner's drag log (2026-11-26): the finger is read in screen coordinates, which don't move
+    # when the gap (the row widget) moves; the same screen position must keep giving the same spot
+    d = scr._drag
+    d["base_root"] = 1000.0
+    scr._move_screen(1000.0 + 25)
+    scr._apply_move()
+    f1, gap1 = d["finger"], d["index"]
+    scr._move_screen(1000.0 + 25)
+    scr._apply_move()
+    checks.append(("finger steady after gap moves", d["finger"] == f1 and d["index"] == gap1))
+
+    # the owner's case (recording 2026-11-26): many small moves with no layout pass in between;
+    # the gap must stay under the floating row, not jump around on stale positions
+    _x, mid0 = scr._rows()[1].translate_coordinates(scr, 0, 0)
+    agree, last = True, -1
+    for k in range(40):
+        scr._move(top - 10 + k * 3)                # finger moves steadily down, no layout pass
+        scr._apply_move()
+        d = scr._drag
+        agree &= scr._rows().index(d["row"]) == d["index"] >= last   # never jumps back up
+        last = d["index"]
+    settle(app)
+    checks.append(("gap follows the floating row", agree and last >= 1))
+    scr._move(top - 10)
+    scr._apply_move()
+    settle(app)
+    scr._drop()
     settle(app)
     after = [t["number"] for t in app.tools.table()]
-    checks.append(("drag reorders", after == [before[-1]] + before[:-1]))
+    checks.append(("drop saves the order", after == [before[-1]] + before[:-1]))
     RM.snap(win, "66c_tools_reordered")
 
     # nothing tracked

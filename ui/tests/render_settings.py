@@ -165,6 +165,43 @@ def main():
         checks.append(("no popup: " + name, app.popups.current is None))
     checks.append(("start-up output stored", app.store.get("output_startup")[0] is True))
 
+    # --- Preferences: job G-code typed with the MDI keys, Enter per line, then loaded from a file
+    scr.show_page("Preferences")
+    app.settings.refresh()
+    pump()
+    row = find(page(), lambda w: hasattr(w, "title") and w.title.get_text() == "At the start")[0]
+    row.control.clicked()
+    pump()
+    jg = app.popups.current
+    for k in ["M", "6", "4", "P", "2", "Enter ↵", "G", "4", "P", "1"]:
+        button_labelled(app.popups.current, k).clicked()
+        pump(3)
+    snap(win, "99a_job_gcode_typed")
+    checks.append(("job gcode lines", app.settings._job_editor.model.result() == ["M64 P2", "G4 P1"]))
+    button_labelled(app.popups.current, "Save").clicked()
+    pump()
+    checks.append(("job gcode saved", app.store.get("job_gcode").get("start") == ["M64 P2", "G4 P1"]))
+    jobdir = os.environ["GDECK_JOB_DIR"]
+    os.makedirs(jobdir, exist_ok=True)
+    with open(os.path.join(jobdir, "dust_down.nc"), "w") as f:
+        f.write("%\n(boot down)\nM64 P2\nG4 P1\n%\n")
+    row.control.clicked()
+    pump()
+    button_labelled(app.popups.current, "Load file").clicked()
+    pump()
+    lst = find(app.popups.current, lambda w: isinstance(w, Gtk.ListBox))[0]
+    lst.emit("row-activated", lst.get_row_at_index(0))
+    snap(win, "99b_job_gcode_file_ask")
+    button_labelled(app.popups.current, "Always use file").clicked()
+    pump()
+    checks.append(("job gcode linked", app.store.get("job_gcode").get("start") ==
+                   {"file": os.path.join(jobdir, "dust_down.nc")}))
+    row.control.clicked()
+    snap(win, "99c_job_gcode_linked")
+    button_labelled(app.popups.current, "Cancel").clicked()
+    pump()
+    del jg
+
     # --- one-finger drag scrolling (touchscreen arrives as a mouse; owner, 2026-11-24)
     scr.show_page("Jogging")
     pump()

@@ -107,7 +107,9 @@ switch:disabled { background-color: #262d34; }
 button.seg { min-height: 64px; padding: 6px 28px; }
 .draghandle { background-color: #2a3036; border-radius: 6px; }
 .draghandle label { font-size: 36px; color: #9aa7b2; }
-.dragging { background-color: #22303a; }
+.dropgap { border: 2px dashed #4a5865; border-radius: 8px; background-color: #1a1f24; }
+.lifted { background-color: #2c3a46; border: 2px solid #138a6a; border-radius: 8px; padding: 0 8px;
+          box-shadow: 0 10px 24px rgba(0, 0, 0, 0.7); }
 button.seg label { font-size: 28px; }
 button.home-all { background-color: #138a6a; border-color: #138a6a; min-height: 76px; }
 button.home-all label { font-size: 38px; font-weight: bold; }
@@ -245,8 +247,8 @@ def drag_scroll(sw):
             w = w.get_parent()
 
     def update(gesture, _dx, dy):
-        if state.get("skip"):
-            return
+        if state.get("skip") or getattr(sw, "drag_scroll_paused", False):
+            return                  # (paused: a list row is being dragged to reorder)
         if not state["active"]:
             if abs(dy) < DRAG_SCROLL_PX:
                 return

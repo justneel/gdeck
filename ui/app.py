@@ -8,6 +8,8 @@ Screens (bottom tabs): Machine (home), Run, Probe, Files, Tools, Setup. A web up
 port 80 (ui/web/), and, if switched on in Setup > Network, the job files are shared with a
 Mac's Finder from the same server (ui/web/dav.py). Exit (Machine screen top bar) offers Shut down and Reboot (the selector shows after a reboot),
 with a remembered "Park near home first" checkbox (MachinePanel.park_near_home).
+After a while with nobody using it (Setup > Preferences > Power, on by default: 30 min) a 30 s
+countdown shows, then it shuts down unless Cancel is tapped (ui/idle.py; never parks).
 
 The machine state drives the screen: when a running job needs the user (M6 tool change, manual
 spindle, an error) the UI switches to Run, where a full-screen card says what to do.
@@ -21,7 +23,7 @@ import sys
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from comm import link as L  # noqa: E402
 from comm.machine import Machine  # noqa: E402
@@ -31,6 +33,7 @@ from . import widgets as W  # noqa: E402
 from .files import logic as F  # noqa: E402
 from .files.screen import FilesScreen, pick_file  # noqa: E402
 from .gamepad import Gamepad  # noqa: E402
+from .idle import IdleTimer, machine_busy  # noqa: E402
 from .machine.logic import PARK_CLEARANCE_MM, MachinePanel, motor_error_rows  # noqa: E402
 from .machine.screen import MachineScreen  # noqa: E402
 from .macros import Macros  # noqa: E402
@@ -134,6 +137,10 @@ class App:
                                setup=self._controller_setup,
                                trace=lambda: self.store.get("debug_trace"))
         self.exit_code = 0
+        self.fake = fake
+        self.idle = IdleTimer(self.store)
+        self._idle_popup = None          # the countdown dialog's shade while it is up
+        self._idle_label = None
         self._powering_off = False       # a shutdown / reboot is under way (parking first)
         self._outputs_done_for = None
         os.makedirs(F.job_dir(), exist_ok=True)
@@ -143,6 +150,9 @@ class App:
         self.win.set_decorated(False)
         self.win.fullscreen()
         self.win.connect("delete-event", lambda *_a: self.quit(0) or False)
+        # Any tap or key counts as use (ui/idle.py): seen here before GTK hands the event to a
+        # widget (a button that takes the press would hide it from the window), then passed on.
+        Gdk.event_handler_set(self._gdk_event, None)
         overlay = Gtk.Overlay()
         self.win.add(overlay)
         self.popups = W.Popups(overlay)
@@ -177,7 +187,8 @@ class App:
         self.network = Network()
         self.network.web_port = None
         self.settings = SettingsScreen(self.editor, self.popups, network=self.network,
-                                       gamepad=self.gamepad, on_restart=lambda: self.quit(0))
+                                       gamepad=self.gamepad, on_restart=lambda: self.quit(0),
+                                       pick_file=lambda title, fn: pick_file(self.popups, title, fn))
         self.screens = {"machine": self.machine_screen, "run": self.run_screen,
                         "probe": self.probe_screen, "files": self.files_screen,
                         "tools": self.tools_screen, "settings": self.settings}
@@ -189,7 +200,7 @@ class App:
         self.web = None
         self.web_api = None
         if web:
-            bridge = Bridge(F.job_dir, self._web_status, self.run.upload, in_main=GLib.idle_add)
+            bridge = Bridge(F.job_dir, self._web_status, self._web_upload, in_main=GLib.idle_add)
             self.web_api = WebApi(lambda: self.conn.machine, self.run, self.panel, self.store,
                                   self.trash, job_dir=F.job_dir,
                                   busy_paths=lambda: bridge.share.busy_paths() if bridge.share else ())
@@ -477,10 +488,77 @@ class App:
         return True
 
     def _pad_input(self, *_a):
-        ok = self.gamepad.read()
+        gp = self.gamepad
+        ok = gp.read()
         if not ok:
             self._pad_watch = None
+        elif any(gp.buttons.values()) or any(gp.deflection()):
+            self.idle.activity(cancels=True)       # sticks inside the dead zone don't count
         return ok
+
+    def _web_upload(self, *a, **k):
+        self.idle.activity(cancels=True)
+        return self.run.upload(*a, **k)
+
+    # ------------------------------------------------------------ turn off when not used
+
+    USE_EVENTS = (Gdk.EventType.BUTTON_PRESS, Gdk.EventType.TOUCH_BEGIN, Gdk.EventType.KEY_PRESS,
+                  Gdk.EventType.SCROLL)
+
+    def _gdk_event(self, event, _data=None):
+        try:
+            if event.get_event_type() in self.USE_EVENTS:
+                self.idle.activity()
+        except Exception as e:           # never lose an event over this
+            print("idle: %s" % e, file=sys.stderr)
+        Gtk.main_do_event(event)
+
+    def _idle_tick(self):
+        what = self.idle.tick(machine_busy(self.conn.machine) or self._powering_off)
+        if what == "ask":
+            self._idle_ask()
+        elif self._idle_popup is not None and self.popups.current is not self._idle_popup:
+            self.idle.cancel()           # another popup (an error) replaced the countdown
+            self._idle_popup = None
+        elif what == "cancel":
+            self._idle_close()
+        elif what == "shutdown":
+            self._idle_close()
+            print("%s gdeck: not used for %d min: shutting down" % (
+                time.strftime("%F %T"), self.idle.timeout_s() // 60), flush=True)
+            cmd = ["sudo", "-n", "/usr/bin/nohup", "/sbin/shutdown", "-h", "now"]
+            if self.fake:
+                print("(fake controller: not running %s)" % " ".join(cmd), flush=True)
+            else:
+                subprocess.call(cmd)
+        elif self._idle_label is not None:
+            self._idle_label.set_text(self._idle_text())
+
+    def _idle_text(self):
+        n = self.idle.remaining()
+        return "Not used for %d minutes. Shutting down in %d second%s." % (
+            self.idle.timeout_s() // 60, n, "" if n == 1 else "s")
+
+    def _idle_ask(self):
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
+        v.pack_start(W.label("Turning off", "title"), False, False, 0)
+        self._idle_label = W.label(self._idle_text(), wrap=True)
+        v.pack_start(self._idle_label, False, False, 0)
+        v.pack_start(W.label("Wait until the screen goes dark before switching the machine off. "
+                             "Setup > Preferences > Power changes the time or turns this off.",
+                             "hint", wrap=True), False, False, 0)
+
+        def cancel():
+            self.idle.cancel()
+            self._idle_close()
+        v.pack_start(self.popups._buttons(("Cancel", cancel, ("value",))), False, False, 0)
+        self.popups._show(v)
+        self._idle_popup = self.popups.current
+
+    def _idle_close(self):
+        if self._idle_popup is not None and self.popups.current is self._idle_popup:
+            self.popups.close()
+        self._idle_popup, self._idle_label = None, None
 
     def _empty_trash(self):
         try:
@@ -491,6 +569,7 @@ class App:
 
     def _refresh(self):
         self.run.tick()                  # tool run time, whatever screen is shown
+        self._idle_tick()
         if self.web_api is not None:
             self.web_api.tick()          # web page "needs you" alerts
         name = self.stack.get_visible_child_name()

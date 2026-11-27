@@ -114,6 +114,8 @@ SCHEMA = {
     "parked_axes": ("str", ""),                   # axes parked near home at the last Exit (quick homing)
     "mdi_history": ("json", []),                  # MDI lines sent, newest first (ui/mdi.py)
     "mdi_keyboard": ("str", "gcode"),             # MDI typing: 'gcode' keypad | 'full' keyboard
+    "auto_power_off": ("bool", True),             # shut down after a while unused (ui/idle.py)
+    "auto_power_off_min": ("int", 30),            # ... this many minutes
 }
 
 # RapidChange ATC parameter defaults (as RTS-X).

@@ -13,6 +13,7 @@ Two kinds of settings:
 Each setter returns None on success or a message for the user (error or note).
 """
 import math
+import os
 
 from comm import settings as RS
 from comm.settings import Num
@@ -107,31 +108,65 @@ class Editor:
     # ------------------------------------------------------------ G-code added to every job
 
     def job_gcode(self, key):
-        """Lines of one job G-code block (comm.gcode.preprocess.MACRO_KEYS)."""
-        return list((self.store.get("job_gcode") or {}).get(key) or [])
+        """Lines of one job G-code block (comm.gcode.preprocess.MACRO_KEYS); a linked file is
+        read now ([] if it can't be)."""
+        from ..gcode_edit import linked_file, read_gcode_file
+        value = (self.store.get("job_gcode") or {}).get(key)
+        path = linked_file(value)
+        if path is None:
+            return list(value or [])
+        return read_gcode_file(path)[0] or []
 
-    def job_gcode_text(self, key):
-        return " | ".join(self.job_gcode(key))
+    def job_gcode_file(self, key):
+        """The file a block always reads (None: typed / copied lines)."""
+        from ..gcode_edit import linked_file
+        return linked_file((self.store.get("job_gcode") or {}).get(key))
 
-    def set_job_gcode(self, key, text):
-        """text: G-code lines separated by '|' (the keyboard has no Enter), '' = none. Checked with
-        the G-code layer first; returns None or what's wrong."""
-        from comm.gcode import GcodeLayer, ModalState
+    @staticmethod
+    def check_job_gcode(key, lines):
+        """None, or why these lines can't be job G-code (checked with the G-code layer)."""
+        from comm.gcode import GcodeLayer, ModalState, _has_m6
         from comm.gcode.preprocess import MACRO_KEYS
         assert key in MACRO_KEYS
-        lines = [x.strip() for x in (text or "").replace("\n", "|").split("|") if x.strip()]
         prog = GcodeLayer().translate_program(["M6"] if key.startswith("tool") else ["G4 P0"],
                                               ModalState(), macros={key: lines})
         if prog.errors:
-            return "Not saved:\n" + "\n".join(e.msg for e in prog.errors[:4])
-        from comm.gcode import _has_m6
-        if any(_has_m6(l.upper().replace(" ", "")) for l in lines):
-            return "Not saved: a tool change (M6) can't be part of job G-code."
+            return "\n".join(e.msg for e in prog.errors[:4])
+        flat = [l.upper().replace(" ", "") for l in lines]
+        if any(_has_m6(l) for l in flat):
+            return "A tool change (M6) can't be part of job G-code."
+        import re
+        if any(re.search(r"M0*(2|30)(?![\d.])", l.split("(")[0].split(";")[0]) for l in flat):
+            return "M2 / M30 would end the job; leave them out of job G-code."
+        return None
+
+    def set_job_gcode(self, key, lines):
+        """lines: the block's G-code lines (typed, or copied from a file), [] = none. Returns None
+        or what's wrong (nothing saved then)."""
+        lines = [" ".join(x.split()) for x in (lines or []) if x.strip()]
+        why = self.check_job_gcode(key, lines)
+        if why:
+            return "Not saved:\n" + why
         vals = dict(self.store.get("job_gcode") or {})
         if lines:
             vals[key] = lines
         else:
             vals.pop(key, None)
+        self.store.set("job_gcode", vals)
+        return None
+
+    def set_job_gcode_file(self, key, path):
+        """Always use this file for the block: it's read again for every job (edits to it count).
+        Checked now; returns None or what's wrong."""
+        from ..gcode_edit import read_gcode_file
+        lines, err = read_gcode_file(path)
+        if err:
+            return err
+        why = self.check_job_gcode(key, lines)
+        if why:
+            return "Not saved (%s):\n%s" % (os.path.basename(path), why)
+        vals = dict(self.store.get("job_gcode") or {})
+        vals[key] = {"file": path}
         self.store.set("job_gcode", vals)
         return None
 

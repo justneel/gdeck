@@ -9,19 +9,17 @@ Like Zero / Go / Park, a line is only sent while the machine is idle and homed (
 has no soft limits). Sent lines go to a history (newest first, no repeats, HISTORY_MAX kept,
 remembered in the store as "mdi_history"); tapping one puts it back in the line to edit or
 resend. Typing uses either the G-code keypad (KEYBOARDS "gcode") or the full on-screen keyboard
-("full", caps lock on), remembered as "mdi_keyboard". Anything that moves the machine gets an air-cut test with the spindle unplugged before
+("full", caps lock on), remembered as "mdi_keyboard" and shared with Setup's job G-code editor
+(ui/gcode_edit.py). Anything that moves the machine gets an air-cut test with the spindle unplugged before
 real use.
 """
 from comm import protocol as P
 from comm.gcode import GcodeError
 
-HISTORY_MAX = 20
-MAX_LEN = 80
+from . import gcode_edit as GE
+from .gcode_edit import DIGITS, KEYBOARDS, LETTERS, MAX_LEN  # noqa: F401  (re-exported)
 
-# The keypad: G-code letters on the left, a number pad on the right (rows of equal length).
-LETTERS = [list("GMXYZ"), list("FSTPL"), list("IJKRQ"), list("HDNAE")]
-DIGITS = [list("789"), list("456"), list("123"), ["-", "0", "."]]
-KEYBOARDS = (("gcode", "G-code keys"), ("full", "Full keyboard"))
+HISTORY_MAX = 20
 
 
 class MdiModel:
@@ -39,24 +37,13 @@ class MdiModel:
         """A keypad key: a letter / digit / '-' / '.', or 'space', 'back', 'clear'.
         A letter after a number starts a new word, so 'G0X10' types as 'G0 X10'."""
         self.error = ""
-        if key == "back":
-            self.text = self.text[:-1]
-        elif key == "clear":
-            self.text = ""
-        elif key == "space":
-            if self.text and not self.text.endswith(" "):
-                self.text += " "
-        elif len(self.text) < MAX_LEN:
-            if key.isalpha() and self.text and not self.text.endswith(" "):
-                self.text += " "
-            self.text += key.upper()
+        self.text = GE.type_key(self.text, key)
 
     def keyboard(self):
-        k = self.store.get("mdi_keyboard")
-        return k if k in dict(KEYBOARDS) else "gcode"
+        return GE.keyboard(self.store)
 
     def set_keyboard(self, kind):
-        self.store.set("mdi_keyboard", kind if kind in dict(KEYBOARDS) else "gcode")
+        GE.set_keyboard(self.store, kind)
 
     def set_text(self, text):
         """The full keyboard's whole text after a key (it edits its own copy)."""

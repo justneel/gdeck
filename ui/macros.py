@@ -63,6 +63,38 @@ class Macros:
         self._set(index, name, path)
         return None
 
+    @staticmethod
+    def check(gcode_lines):
+        """None, or why these lines can't run as a macro (the G-code layer's own check)."""
+        from comm.gcode import GcodeLayer, ModalState
+        prog = GcodeLayer().translate_program(list(gcode_lines), ModalState())
+        if prog.errors:
+            return "\n".join(str(e) for e in prog.errors[:4])
+        return None
+
+    def save_typed(self, index, gcode_lines):
+        """The line editor's Save: checked, then written as the macro's own file. [] = clear."""
+        lines = [l for l in gcode_lines if l.strip()]
+        if not lines:
+            self.clear(index)
+            return None
+        why = self.check(lines)
+        if why:
+            return "Not saved:\n" + why
+        return self.write(index, self.all()[index][1], lines)
+
+    def link(self, index, path):
+        """"Always use file": the macro runs this file (re-read every time). Checked now."""
+        from .gcode_edit import read_gcode_file
+        lines, err = read_gcode_file(path)
+        if err:
+            return err
+        why = self.check(lines)
+        if why:
+            return "Not used (%s):\n%s" % (os.path.basename(path), why)
+        self.assign(index, path)
+        return None
+
     def lines(self, index):
         path = self.all()[index][2]
         with open(path, errors="replace") as f:
