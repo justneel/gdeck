@@ -468,6 +468,8 @@ class App:
         self.win.show_all()
         if self.win.get_window() is not None and not isinstance(self.win, Gtk.OffscreenWindow):
             W.hide_cursor(self.win)
+            from .touch import RotationWatchdog
+            RotationWatchdog.start()      # re-rotates touch input if the panel reconnects
         self.show("machine")
         self.conn.start()
         GLib.timeout_add(REFRESH_MS, self._refresh)

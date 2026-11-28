@@ -102,6 +102,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | --- | --- |
 | Startup selector, gDeck starts and connects to the controller | ✅ |
 | Touch input rotated for the portrait screen | 🔶 |
+| Touch stays rotated (and pinch keeps working) if the touch panel reconnects while gDeck runs; stock RTS-X only re-rotates on E-stop | ⬜ |
 | Switching from gDeck back to stock RTS-X without "No controller detected" | 🔶 |
 | Step jogging (clamped to travel like stock, quick taps merged) | 🔶 |
 | Home all (switch homing, same moves as stock's) | ✅ (first try crashed Z; fixed, homed fine on 4 days since) |

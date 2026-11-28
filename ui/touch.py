@@ -12,10 +12,20 @@ rotate-touch.sh's matrix (0 -1 1 / 1 0 0): screen x = (1 - y/ymax) * width, y = 
 
 TouchState (no GTK, unit-tested) turns evdev events into {tracking id: (x, y)}; Touchscreen opens
 the device and feeds it from a GLib watch. Listeners get on_touches(touches) after each frame.
+
+Reconnects: if the panel drops off USB and comes back,
+X makes a new input device with no rotation (taps land elsewhere) and our evdev node goes away.
+launcher/rotate-touch.sh only runs at startup, so RotationWatchdog re-applies the rotation within
+CHECK_S whenever a panel device has lost it, and Touchscreen reopens the evdev node.
 """
 import glob
 import os
+import re
 import struct
+import subprocess
+import sys
+import threading
+import time
 
 EV_SYN, EV_ABS = 0x00, 0x03
 SYN_REPORT = 0
@@ -67,8 +77,94 @@ def find_device():
     return None
 
 
+CHECK_S = 2.0
+
+# The same devices and matrix as RTS-X's TouchScreen module and launcher/rotate-touch.sh.
+PANELS = ("wch.cn", "G2Touch Multi-Touch by G2TSP")
+ROTATED = [0.0, -1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+MATRIX_PROP = "Coordinate Transformation Matrix"
+
+
+def panel_ids(xinput_list):
+    """Pointer device ids of the touch panel in `xinput --list` output."""
+    ids = []
+    for line in xinput_list.splitlines():
+        if any(p in line for p in PANELS) and "pointer" in line:
+            m = re.search(r"\bid=(\d+)", line)
+            if m:
+                ids.append(m.group(1))
+    return ids
+
+
+def parse_matrix(list_props):
+    """The 9 matrix values in `xinput list-props <id>` output, or None."""
+    for line in list_props.splitlines():
+        if MATRIX_PROP in line and ":" in line:
+            try:
+                vals = [float(x) for x in line.split(":", 1)[1].replace(",", " ").split()]
+            except ValueError:
+                return None
+            return vals if len(vals) == 9 else None
+    return None
+
+
+def is_rotated(matrix):
+    return matrix is not None and all(abs(a - b) < 1e-3 for a, b in zip(matrix, ROTATED))
+
+
+def _xinput(*args):
+    return subprocess.run(("xinput",) + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          timeout=5).stdout.decode("utf-8", "replace")
+
+
+class RotationWatchdog:
+    """Keeps the panel's touch input rotated while gDeck runs. check_once() is one pass (tests pass
+    a fake `run`); start() runs it every CHECK_S in a daemon thread (xinput blocks, so not in GTK)."""
+
+    def __init__(self, run=_xinput, log=None):
+        self.run = run
+        self.log = log or (lambda msg: print("touch: " + msg, file=sys.stderr))
+
+    def check_once(self):
+        """Returns the device ids it re-rotated."""
+        fixed = []
+        for dev in panel_ids(self.run("--list")):
+            if is_rotated(parse_matrix(self.run("list-props", dev))):
+                continue
+            self.run("set-prop", dev, "--type=float", MATRIX_PROP, *("%g" % v for v in ROTATED))
+            ok = is_rotated(parse_matrix(self.run("list-props", dev)))
+            self.log("device %s had lost its rotation; re-applied (%s)" % (dev, "ok" if ok else "FAILED"))
+            fixed.append(dev)
+        return fixed
+
+    def _loop(self):
+        failures = 0
+        while True:
+            try:
+                self.check_once()
+                failures = 0
+            except FileNotFoundError:
+                self.log("xinput not found; rotation watchdog stopped")
+                return
+            except Exception as e:      # never take the UI down
+                failures += 1
+                if failures in (1, 10, 100):
+                    self.log("rotation check failed (%d): %r" % (failures, e))
+            time.sleep(CHECK_S)
+
+    @classmethod
+    def start(cls):
+        """Starts the watchdog on the Pi's X display; does nothing on a desktop. Returns it or None."""
+        if not sys.platform.startswith("linux") or not os.environ.get("DISPLAY"):
+            return None
+        w = cls()
+        threading.Thread(target=w._loop, name="touch-rotation", daemon=True).start()
+        return w
+
+
 class Touchscreen:
-    """Reads the device in the GLib main loop; call add_listener(fn(touches))."""
+    """Reads the device in the GLib main loop; call add_listener(fn(touches)). Reopens the device
+    when it comes back after a disconnect (or appears late)."""
     _instance = None
 
     @classmethod
@@ -81,18 +177,41 @@ class Touchscreen:
         self.listeners = []
         self.state = None
         self.fd = None
+        self._open()
+        if os.path.isdir("/sys/class/input"):
+            from gi.repository import GLib
+            GLib.timeout_add(int(CHECK_S * 1000), self._reopen)
+
+    def _open(self):
         path = find_device()
         if path is None:
-            return
+            return False
         try:
             self.fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
         except OSError:
             self.fd = None
-            return
+            return False
         self.state = TouchState(*self._ranges())
         from gi.repository import GLib
         GLib.io_add_watch(self.fd, GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_ERR | GLib.IO_HUP,
                           self._readable)
+        return True
+
+    def _reopen(self):
+        if self.fd is None:
+            self._open()
+        return True
+
+    def _lost(self):
+        """Device gone (unplugged / re-enumerated): close it, drop held fingers; _reopen retries."""
+        try:
+            os.close(self.fd)
+        except (OSError, TypeError):
+            pass
+        self.fd = None
+        self.state = None
+        for fn in list(self.listeners):
+            fn({})
 
     def _ranges(self):
         import array
@@ -111,11 +230,17 @@ class Touchscreen:
         self.listeners.append(fn)
 
     def _readable(self, fd, cond):
+        if fd != self.fd:
+            return False
         try:
             data = os.read(fd, EVENT.size * 64)
         except BlockingIOError:
             return True
         except OSError:
+            self._lost()
+            return False
+        if not data:
+            self._lost()
             return False
         for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
             _s, _us, etype, code, value = EVENT.unpack_from(data, i)
