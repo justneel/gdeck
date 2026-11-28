@@ -14,6 +14,8 @@ It's still very early, but I'm excited to share my progress.
 - **Startup selector.** At boot you pick *Stock RTS-X* or *gDeck*. 
 - Built for **RTS-X 1.6.3** on the factory Pi image.
 
+![Startup selector](img/00-selector.png)
+
 ## The main screen
 
 Big readouts, zero / go-to-zero / home per axis, and step or joystick jogging. Before anything can
