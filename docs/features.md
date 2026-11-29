@@ -31,6 +31,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | --- | --- |
 | 3D preview with touch: drag to orbit, pinch to zoom, two fingers to pan, double-tap to fit | ✅ pinch · ⬜ rest |
 | Preview colours moves by speed (main feed, medium, slow plunges, rapids); the part already cut turns grey; deeper cuts drawn darker; close passes drawn thinner so they stay apart; G18/G19 arcs drawn as arcs; machine travel box and Z0 height shown | ⬜ |
+| Travel check: from the moment a file loads, the Run screen says which axis would leave the machine's travel from the current work zero and tool offset (and by how much), and Start refuses the job | ⬜ |
 | "Delete file after it runs" (only after a normal finish; goes to the trash) | ⬜ |
 | Setting to turn off the "Program complete" popup | ⬜ |
 | Debug switches for air cuts: run a job without M3/M4 (spindle) and/or M8/M9 (coolant/outputs); log controller traffic | ⬜ |

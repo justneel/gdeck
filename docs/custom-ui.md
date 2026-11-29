@@ -103,6 +103,25 @@ Not for gDeck: S-curve / jerk, feed override above 200 %, MPG pendant, output ti
 (software only isn't safe), RTS-X's in/mm display bug (firmware or RTS-X); ATC and rotary (out of
 this version); post processors and the laser M3/M5 issue.
 
+### Next up (owner, 2026-11-28): start from line with modal restore
+
+Chosen after comparing with ncSender (ncsender.xyz, a grblHAL sender), which reads the program up
+to the chosen line and restores tool, spindle speed, feed, units and coolant before resuming. It also
+answers the forum's "resume after a failed tool change / skip to next tool" request above.
+
+- Today: Run screen → Start from line is hidden; `Machine.run_program(start_line=…)` skips the
+  earlier lines but replays nothing (TODO in `comm/machine.py`).
+- Replay before the first line: units (G20/G21), distance mode (G90/G91, G90.1/G91.1), plane
+  (G17–G19), WCS (G54–G59) and G52 / G10 offsets set earlier in the file, feed mode and F, tool
+  (T + tool offset, asking for a tool change if the loaded tool differs), S and M3/M4, coolant
+  (M7/M8). Modal state comes from `comm/gcode/` (parse to the line, take its state).
+- Entry move: raise Z to a safe height in machine coordinates, rapid in X/Y to the line's start
+  point, spin up (wait like a normal start), then feed Z down to the start depth.
+- Edge cases: starting inside a drill cycle or arc (start at the cycle / block itself), job G-code
+  (start / around M6) and M0 cards, cutting time per tool, preview's "already cut" grey.
+- Pick the line from the preview or the G-code list; show what will be restored before Start.
+- Motion change: air-cut test with the spindle unplugged before real use.
+
 ## Navigation
 
 A bar of six tabs along the bottom: **Machine** (home), **Run**, **Probe**, **Files**, **Tools**,
