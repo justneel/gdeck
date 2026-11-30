@@ -89,7 +89,8 @@ class Connection:
                     from comm.fake import FakeController
                     self.link = FakeController()
             else:
-                # TODO(hw): that grblHAL enumerates with the same USB IDs as stock.
+                # grblHAL uses the same USB IDs as stock (0483:5740, grblHAL's
+                # usbd_desc.c), so find_port() finds either.
                 port = L.find_port()
                 if not port:
                     self.error = "no controller on USB"

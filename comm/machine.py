@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from . import protocol as P
 from . import settings as S
 from .gcode import GcodeError, GcodeLayer, ModalState
+from .gcode import routine as routine_gcode_mod
 from .gcode.actions import Command, Line, Sync
 
 POLL_S = 0.1          # STATUS_LITE request interval (RTS-X: 100 ms)
@@ -50,6 +51,9 @@ STEP_QUEUE_MAX = 20
 STEP_NO_MOTION_S = 0.5
 STEP_TIMEOUT_S = 60.0
 _M0 = re.compile(r"M0+(?![\d.])")          # M0 / M00 on a wire line (not M03, M30)
+NOT_STOCK = ("The controller runs grblHAL, not RealTime's firmware. Set Setup > Preferences > "
+             "Controller firmware to grblHAL and restart gDeck, or start stock RTS-X once: it puts "
+             "RealTime's firmware back.")
 
 
 @dataclass
@@ -111,6 +115,7 @@ class Machine:
         self._drained = 0
         self._setup = None                 # frames to send on IDENT (set_up_on_connect)
         self.motion_block = None           # reason motion is refused (e.g. settings not loaded)
+        self._probe_input = "probe"
         self._steps = deque()              # queued step jogs (x, y, z, a, speed)
         self._step = None                  # in flight: {"sent": t, "stopped": bool, "moved": bool}
         self._next_poll = 0.0
@@ -134,8 +139,44 @@ class Machine:
             fn(kind, **info)
 
     def send(self, frame):
-        """Raw frame, for routines (comm.routines). Never the bootloader or factory opcodes."""
+        """Raw frame: only for what stock alone has and no G-code covers (homing's switch
+        handling). Never the bootloader or factory opcodes."""
         self.link.write(frame)
+
+    # ------------------------------------------------------------ routine calls (comm.routines)
+    # Routines speak G-code (routine_gcode); the rest has no G-code equivalent.
+
+    def routine_gcode(self, line):
+        """One routine line (G53 / G91 moves, G38.x, G10 L20, G43.1, M3/M4/M5) as the frames
+        RTS-X sends in system mode (comm/gcode/routine.py). Raises GcodeError."""
+        for f in routine_gcode_mod.frames(line, self.status["mpos"], self.work_offset,
+                                          self.tool_offset or 0.0, self._probe_input):
+            self.link.write(f)
+
+    def routine_mode(self, mode):
+        """System mode on (P.SystemMode) or off (None)."""
+        self.link.write(P.exit_system_mode() if mode is None else P.enter_system_mode(mode))
+
+    def select_probe(self, which):
+        """Which input the next G38 watches: 'probe' or 'toolsetter'."""
+        self._probe_input = which
+
+    def request_position(self):     self.link.write(P.request_mpos())
+    def refresh_spindle(self):      self.link.write(P.request_spindle_current())
+    def refresh_offsets(self):      self.link.write(P.request_wcs_offsets())
+    def refresh_tool_offset(self):  self.link.write(P.request_tool_offset())
+    def request_probe_state(self):  self.link.write(P.request_probe_state())
+
+    def set_spindle_reference(self, mm):
+        self.link.write(P.set_spindle_offset(float(mm)))
+
+    def set_tool_diameter(self, mm):
+        self.link.write(P.set_tool_diameter(float(mm)))
+
+    def continue_after_toolchange(self):
+        """A program's tool change was skipped (same tool / changes off): carry on (stock: leave
+        the system mode the M6 put it in)."""
+        self.link.write(P.exit_system_mode())
 
     # ------------------------------------------------------------ connection
 
@@ -455,6 +496,11 @@ class Machine:
     def poll(self):
         now = self.clock()
         data = self.link.read()
+        if data and self.ident is None and (b"[VER:" in data or b"GrblHAL" in data or b"Grbl " in data):
+            # grblHAL is on the controller, not RealTime's firmware.
+            if self.motion_block != NOT_STOCK:
+                self.motion_block = NOT_STOCK
+                self._emit("wrong_firmware", expected="stock")
         if data:
             for kind, payload in self.reader.feed(data):
                 self._on_frame(kind, payload)

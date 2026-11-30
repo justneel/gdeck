@@ -10,6 +10,11 @@ class GcodeError(Exception):
         super().__init__(where + msg)
 
 
+class NgcError(GcodeError):
+    """A line using #parameters, [expressions] or O-codes (LinuxCNC NGC). Firmware that runs them
+    itself (grblHAL) gets the line as written; see GcodeLayer.translate."""
+
+
 _WORD = re.compile(r"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))")
 
 
@@ -83,7 +88,7 @@ def parse(line, line_no=None):
         raise GcodeError("unclosed comment", line_no, line)
     text = "".join(out).upper().strip()
     if any(c in text for c in "#[]") or re.search(r"\bO\s*\d", text):
-        raise GcodeError("parameters, expressions and O-codes are not supported yet", line_no, line)
+        raise NgcError("parameters, expressions and O-codes are not supported yet", line_no, line)
     pos = 0
     for m in _WORD.finditer(text):
         if text[pos:m.start()].strip():

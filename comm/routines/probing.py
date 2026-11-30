@@ -82,13 +82,11 @@ class Probing(Routine):
 
     def arm(self):
         self.probe_result = None
-        self.enter_mode()
-        self.m.send(P.probe_start())
+        self.enter_mode()         # probe_to / probe_by then send the G38.3 line
 
     def set_axis(self, axis, value):
         value = round(float(value), 3)
-        self.m.send(P.set_axis_position(axis, value))
-        self.m.send(P.request_wcs_offsets())
+        self.set_work(axis, value)
         self.results["XYZ"[axis]] = value
 
     @staticmethod
@@ -115,9 +113,9 @@ class Probing(Routine):
             self.start_height = mp[2]
             target = self.cfg("axis_max_travel")[2]
             dia = self.td() if self.td() or self.mode != "Z" else DEFAULT_TOOL_DIAMETER
-            self.m.send(P.set_tool_diameter(dia))
+            self.m.set_tool_diameter(dia)
             self.arm()
-            self.move_to(mp[0], mp[1], target, mp[3], coarse)
+            self.probe_to(mp[0], mp[1], target, coarse)
             self.set_timeout(abs((target - mp[2]) / (coarse / 60.0)) + 2, "Failed to detect probe block")
             self.state = "WAIT_COARSE_Z"
         elif st == "WAIT_COARSE_Z":
@@ -140,7 +138,7 @@ class Probing(Routine):
             if self.steppers_running or self.need_pos():
                 return
             self.arm()
-            self.move_by(0, 0, -2.5, 0, fine)
+            self.probe_by(0, 0, -2.5, fine)
             self.set_timeout(self.fine_timeout(mp[2], -2.5, fine), "Failed to detect probe block")
             self.state = "WAIT_FINE_Z"
         elif st == "WAIT_FINE_Z":
@@ -190,7 +188,7 @@ class Probing(Routine):
                 return
             target = self.limit(0, dx)
             self.arm()
-            self.move_to(target, mp[1], mp[2], mp[3], coarse)
+            self.probe_to(target, mp[1], mp[2], coarse)
             self.set_timeout(abs((target - mp[0]) / (coarse / 60.0)) + 2, "Failed to detect probe block")
             self.state = "WAIT_COARSE_X"
         elif st == "WAIT_COARSE_X":
@@ -212,7 +210,7 @@ class Probing(Routine):
             if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
             self.arm()
-            self.move_by(dx * 2.5, 0, 0, 0, fine)
+            self.probe_by(dx * 2.5, 0, 0, fine)
             self.set_timeout(self.fine_timeout(mp[0], dx * 2.5, fine), "Failed to detect probe block")
             self.state = "WAIT_FINE_X"
         elif st == "WAIT_FINE_X":
@@ -261,7 +259,7 @@ class Probing(Routine):
                 return
             target = self.limit(1, dy)
             self.arm()
-            self.move_to(mp[0], target, mp[2], mp[3], coarse)
+            self.probe_to(mp[0], target, mp[2], coarse)
             self.set_timeout(abs((target - mp[1]) / (coarse / 60.0)) + 2, "Failed to detect probe block")
             self.state = "WAIT_COARSE_Y"
         elif st == "WAIT_COARSE_Y":
@@ -283,7 +281,7 @@ class Probing(Routine):
             if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
             self.arm()
-            self.move_by(0, dy * 2.5, 0, 0, fine)
+            self.probe_by(0, dy * 2.5, 0, fine)
             self.set_timeout(self.fine_timeout(mp[1], dy * 2.5, fine), "Failed to detect probe block")
             self.state = "WAIT_FINE_Y"
         elif st == "WAIT_FINE_Y":

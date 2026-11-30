@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 import re
 
 from . import actions, dialect as dialect_mod, extensions, preprocess
-from .block import Block, GcodeError, parse
+from .block import Block, GcodeError, NgcError, parse
 from .state import ModalState
 
 __all__ = ["GcodeLayer", "GcodeError", "ModalState", "Program", "parse", "actions", "m0_message"]
@@ -91,7 +91,12 @@ class GcodeLayer:
     def translate(self, line, state, line_no=None):
         """One line -> list of actions. Updates `state`. Raises GcodeError."""
         try:
-            block = line if isinstance(line, Block) else parse(line, line_no)
+            try:
+                block = line if isinstance(line, Block) else parse(line, line_no)
+            except NgcError:
+                if not self.dialect.ngc:
+                    raise
+                return self._ngc(line)
             if block.empty:
                 return []
             foreign = [c for c in block.codes if not self.dialect.is_native(c)]
@@ -111,6 +116,15 @@ class GcodeLayer:
             if e.line_no is None and line_no is not None:
                 raise GcodeError(str(e), line_no, line if isinstance(line, str) else line.source) from None
             raise
+
+    def _ngc(self, line):
+        """A #parameter / expression / O-code line for firmware that runs NGC itself: sent as
+        written (comments and spaces kept; grblHAL parses them). Modal state isn't tracked through
+        it, so the preview may not show its moves."""
+        text = line.strip()
+        if len(text) > self.dialect.max_line:
+            raise GcodeError(f"line longer than {self.dialect.max_line} characters")
+        return [actions.Line(text)]
 
     def _native(self, block, state):
         bad = sorted(set(block.words) - self.dialect.words)

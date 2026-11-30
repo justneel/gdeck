@@ -96,13 +96,13 @@ class ManualToolChange(Routine):
             if self.steppers_running:
                 return
             self.status = "Switching spindle off."
-            self.m.send(P.spindle_off())
+            self.spindle(None)
             self.state = "SPINDLE_SAFE"
             self.set_timeout(8, "Failed to disable spindle")
         elif st == "SPINDLE_SAFE":
-            self.m.send(P.request_spindle_current())
+            self.m.refresh_spindle()
             if self.m.spindle.get("rpm"):
-                self.m.send(P.spindle_off())
+                self.spindle(None)
                 return
             self.waiting = "clear"
             self.state = "WAIT_CLEAR"
@@ -138,7 +138,7 @@ class ManualToolChange(Routine):
             return
         elif st == "CHANGED":
             if self.unload_only:
-                self.m.send(P.set_tool_offset(0.0))
+                self.gcode("G43.1 Z0")
                 self.new_tool_offset = 0.0
                 self.after_measure()
             elif self.cfg("toolset_enable"):
@@ -184,14 +184,13 @@ class ManualToolChange(Routine):
                 return
             self.status = "Restoring spindle."
             if self.spindle_rpm > 0:
-                self.m.send(P.spindle_frequency(float(self.spindle_target or self.spindle_rpm)))
-                self.m.send(P.spindle_forward())
+                self.spindle(float(self.spindle_target or self.spindle_rpm))
             self.state = "SPINDLE_RESTORE"
             self.set_timeout(8, "Failed to restore spindle state")
         elif st == "SPINDLE_RESTORE":
             target = float(self.spindle_target or self.spindle_rpm) * self.m.overrides[1] / 100.0
             if self.spindle_rpm > 0 and target > 0:
-                self.m.send(P.request_spindle_current())
+                self.m.refresh_spindle()
                 if abs(self.m.spindle.get("rpm", 0) - target) / target > 0.05:
                     return
             r = self.return_to

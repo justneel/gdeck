@@ -12,7 +12,7 @@ purpose="reference":  spindle reference (0x77) = -reading, and Z is re-set (0x13
 
 MOVES THE MACHINE: air-cut test with the spindle unplugged first.
 """
-from . import Routine
+from . import Routine, _num
 from .. import protocol as P
 
 
@@ -126,24 +126,23 @@ class ToolSetter(Routine):
         self.toolset_status = None
         self.reading = None
         self.enter_mode()
-        self.m.send(P.toolset_start())
         bottom = self.cfg("axis_max_travel")[2]
         z0 = self.mpos[2]
-        self.move_to(self.mpos[0], self.mpos[1], bottom, self.mpos[3], speed)
+        self.probe_to(self.mpos[0], self.mpos[1], bottom, speed, input="toolsetter")
         self.set_timeout(abs(bottom - z0) / (speed / 60.0) + 2, "Failed to measure tool length. Timeout.")
 
     def apply(self):
         if self.purpose == "tool":
             offset = round(self.spindle_reference + self.reading, 5)
-            self.m.send(P.set_tool_offset(offset))
-            self.m.send(P.request_tool_offset())
+            self.gcode("G43.1 Z%s" % _num(offset))
+            self.m.refresh_tool_offset()
             self.results = {"reading": self.reading, "tool_offset": offset}
         else:
             # Keep the work Z where it was: Z work = machine - offset + delta.
             prev = self.spindle_reference
             delta = prev + self.reading
             off = self.m.work_offset[2] if self.m.work_offset else 0.0
-            self.m.send(P.set_axis_position(2, (self.mpos[2] - off) + delta))
-            self.m.send(P.set_spindle_offset(-1.0 * self.reading))
-            self.m.send(P.request_wcs_offsets())
+            self.gcode("G10 L20 P0 Z%s" % _num((self.mpos[2] - off) + delta))
+            self.m.set_spindle_reference(-1.0 * self.reading)
+            self.m.refresh_offsets()
             self.results = {"reading": self.reading, "spindle_reference": -1.0 * self.reading}

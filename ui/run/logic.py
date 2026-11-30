@@ -458,7 +458,7 @@ class RunPanel:
         if self.store.get("toolchange_mode") == ToolChangeMode.DISABLED or \
                 self.tooling.skip_program_change(tool):
             # RTS-X: same tool (or tool changes off) -> carry on without stopping.
-            m.send(P.exit_system_mode())
+            m.continue_after_toolchange()
             return
         nxt, now = self.tooling.change_labels(tool)
         tc = ManualToolChange(self.store, next_tool=tool, current_tool=cur,

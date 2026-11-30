@@ -9,6 +9,13 @@ Use: machine.run_routine(Homing(settings, "all")); Machine.poll() steps it; when
 machine emits routine_done(name, ok, message). `settings` is anything with get(key) using
 ui.settings.store keys (mm, mm/min).
 
+What they send: G-code wherever G-code has the step (machine.routine_gcode(): G53 moves, G91
+moves, G38.x probing, G10 L20, G43.1, M3/M4/M5). The backend runs it: grblHAL as is, stock through
+comm/gcode/routine.py, which turns each line into the frames RTS-X sends. Only what has no G-code
+goes through other Machine calls: system mode (routine_mode), which probe input a G38 uses
+(select_probe), position / spindle / offset refreshes, spindle reference and tool diameter.
+Homing's switch handling (stock only; grblHAL homes with $H) still sends its own frames.
+
 ALL OF THESE MOVE THE MACHINE: air-cut test with the spindle unplugged before real use.
 """
 from .. import protocol as P
@@ -88,7 +95,7 @@ class Routine:
         """What to send at the end. RTS-X: sysModeExit after every routine. Ours: the spindle
         goes off first if a reverse spin is still on (failure, abort)."""
         self.spin_stop()
-        self.m.send(P.exit_system_mode())
+        self.m.routine_mode(None)
 
     def fail(self, message):
         self.finish(False, message)
@@ -123,27 +130,64 @@ class Routine:
         return ""
 
     def enter_mode(self, mode=None):
-        self.m.send(P.enter_system_mode(self.SYSTEM_MODE if mode is None else mode))
+        self.m.routine_mode(self.SYSTEM_MODE if mode is None else mode)
 
     def need_pos(self):
-        """True (and asks for MPOS, 0xD8) until a fresh machine position has arrived."""
+        """True (and asks for the machine position) until a fresh one has arrived."""
         if not self.mpos_ready:
-            self.m.send(P.request_mpos())
+            self.m.request_position()
             return True
         return False
 
     def stale_pos(self):
         self.mpos_ready = False
 
-    def move_to(self, x, y, z, a, feed=0.0):
-        """jogMpos (0x25): machine position, mm; feed 0 = the controller's rapid."""
-        self.steppers_running = True
-        self.m.send(P.move_machine(float(x), float(y), float(z), float(a), float(feed)))
+    def gcode(self, line):
+        self.m.routine_gcode(line)
 
-    def move_by(self, x, y, z, a, speed=0.0):
-        """jogDistance (0x20): relative move, mm; speed 0 = the controller's default."""
+    def move_to(self, x, y, z, a=None, feed=0.0):
+        """G53 G0 (feed 0 = rapid) / G53 G1: to a machine position, mm. A only if it moves."""
         self.steppers_running = True
-        self.m.send(P.jog_distance(float(x), float(y), float(z), float(a), float(speed)))
+        self.gcode("G53 G%d %s%s" % (1 if feed else 0, _xyza(x, y, z, a, self.mpos[3]),
+                                     " F%s" % _num(feed) if feed else ""))
+
+    def move_by(self, x, y, z, a=0.0, speed=0.0):
+        """G91 G0 / G1: relative move, mm (speed 0 = the controller's default)."""
+        self.steppers_running = True
+        self.gcode("G91 G%d %s%s" % (1 if speed else 0, _rel(x, y, z, a),
+                                     " F%s" % _num(speed) if speed else ""))
+        self.gcode("G90")
+
+    def probe_to(self, x, y, z, feed, a=None, input="probe"):
+        """G38.3 toward a machine position (converted to work coordinates, as G38 wants); stops on
+        contact; the probe / toolset event says whether it touched. input: 'probe' | 'toolsetter'."""
+        self.steppers_running = True
+        self.m.select_probe(input)
+        off = list(self.m.work_offset or (0.0,) * 4)
+        off[2] += float(self.m.tool_offset or 0.0)
+        cur = self.mpos
+        words = "".join("%s%s" % (n, _num(v - off[i]))
+                        for i, (n, v) in enumerate(zip("XYZ", (x, y, z))) if abs(v - cur[i]) > 1e-9)
+        self.gcode("G38.3 %s F%s" % (words, _num(feed)))
+
+    def probe_by(self, x, y, z, feed, input="probe"):
+        """G91 G38.3: relative probing move, mm."""
+        self.steppers_running = True
+        self.m.select_probe(input)
+        self.gcode("G91 G38.3 %s F%s" % (_rel(x, y, z, 0.0), _num(feed)))
+        self.gcode("G90")
+
+    def set_work(self, axis, value):
+        """G10 L20 P0: the active work offset makes `axis` (0..2) read `value` here."""
+        self.gcode("G10 L20 P0 %s%s" % ("XYZ"[axis], _num(value)))
+        self.m.refresh_offsets()
+
+    def spindle(self, rpm=None, reverse=False):
+        """M3 / M4 S<rpm>; rpm None = M5."""
+        if rpm is None:
+            self.gcode("M5")
+        else:
+            self.gcode("M%d S%s" % (4 if reverse else 3, _num(rpm)))
 
     # ------------------------------------------------------------ reverse spin (ours, not RTS-X)
     # "Spin the bit in reverse for X/Y probing": the bit turns backwards (so it can't cut) only
@@ -162,11 +206,10 @@ class Routine:
             self._spin_wait = "up"
             self._status_before = self.status
             self.status = "Spinning the bit in reverse"
-            self.m.send(P.spindle_frequency(float(self.reverse_rpm)))
-            self.m.send(P.spindle_reverse())
+            self.spindle(self.reverse_rpm, reverse=True)
             self.set_timeout(SPIN_TIMEOUT_S, "Spindle didn't reach %d rpm in reverse" % target)
             return False
-        self.m.send(P.request_spindle_current())
+        self.m.refresh_spindle()
         # >= rather than ~=: a VFD may clamp a low speed up to its minimum
         if abs(self.m.spindle.get("rpm") or 0) >= 0.9 * target:
             self._spin_wait = None
@@ -178,7 +221,7 @@ class Routine:
         """Spindle off now (on contact, failure or abort). Doesn't wait."""
         if self.spinning:
             self.spinning = False
-            self.m.send(P.spindle_off())
+            self.spindle(None)
 
     def spun_down(self):
         """Call before finishing: True once the spindle reports it has stopped."""
@@ -189,7 +232,7 @@ class Routine:
             self._spin_wait = "down"
             self.status = "Waiting for the spindle to stop"
             self.set_timeout(SPIN_TIMEOUT_S, "Spindle didn't stop")
-        self.m.send(P.request_spindle_current())
+        self.m.refresh_spindle()
         if self.m.spindle.get("rpm"):
             return False
         self._spun, self._spin_wait = False, None
@@ -197,6 +240,24 @@ class Routine:
 
     def cfg(self, key):
         return self.settings.get(key)
+
+
+def _num(v):
+    """Routine numbers: enough digits that the stock frames (float32) don't change."""
+    s = ("%.6f" % float(v)).rstrip("0").rstrip(".")
+    return s if s not in ("", "-0") else "0"
+
+
+def _xyza(x, y, z, a, cur_a):
+    s = "X%s Y%s Z%s" % (_num(x), _num(y), _num(z))
+    if a is not None and float(a) != float(cur_a):
+        s += " A%s" % _num(a)
+    return s
+
+
+def _rel(x, y, z, a):
+    words = "".join(" %s%s" % (n, _num(v)) for n, v in zip("XYZA", (x, y, z, a)) if v)
+    return words.strip() or "X0"
 
 
 from .homing import Homing          # noqa: E402,F401

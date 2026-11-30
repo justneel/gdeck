@@ -75,13 +75,11 @@ class HoleCenter(Routine):
 
     def arm(self):
         self.probe_result = None
-        self.enter_mode()
-        self.m.send(P.probe_start())
+        self.enter_mode()         # probe_to / probe_by then send the G38.3 line
 
     def set_axis(self, axis, value):
         value = round(float(value), 3)
-        self.m.send(P.set_axis_position(axis, value))
-        self.m.send(P.request_wcs_offsets())
+        self.set_work(axis, value)
         self.results["XYZ"[axis]] = value
 
     def at(self, base, axis, value):
@@ -125,7 +123,7 @@ class HoleCenter(Routine):
                 self.fail("At the %s travel limit: can't search for the wall" % name)
                 return
             self.arm()
-            self.move_to(*self.at(mp, ax, target), coarse)
+            self.probe_to(*self.at(mp, ax, target)[:3], coarse)
             self.set_timeout(abs(target - mp[ax]) / (coarse / 60.0) + 2,
                              "No %s wall found within %g mm" % (name, self.search))
             self.state = "WAIT_COARSE"
@@ -150,7 +148,7 @@ class HoleCenter(Routine):
                 return
             dist = self.backoff + 0.5
             self.arm()
-            self.move_to(*self.at(mp, ax, mp[ax] + d * dist), fine)
+            self.probe_to(*self.at(mp, ax, mp[ax] + d * dist)[:3], fine)
             self.set_timeout(dist / (fine / 60.0) + 2, "Failed to touch the %s wall" % name)
             self.state = "WAIT_FINE"
         elif st == "WAIT_FINE":

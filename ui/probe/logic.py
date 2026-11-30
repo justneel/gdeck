@@ -220,7 +220,7 @@ class ProbePanel:
     def poll_input(self):
         m = self.machine
         if m is not None and not m.busy:
-            m.send(P.request_probe_state())
+            m.request_probe_state()
 
     def touching(self):
         m = self.machine

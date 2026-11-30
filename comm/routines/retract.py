@@ -70,11 +70,11 @@ class LoadRetract(Routine):
             if self.steppers_running:
                 return
             self.status = "Switching the spindle off."
-            self.m.send(P.spindle_off())
+            self.spindle(None)
             self.state = "SPINDLE_OFF"
             self.set_timeout(15, "The spindle didn't stop")
         elif st == "SPINDLE_OFF":
-            self.m.send(P.request_spindle_current())
+            self.m.refresh_spindle()
             if self.m.spindle.get("rpm"):
                 return
             self._deadline = None
@@ -86,14 +86,13 @@ class LoadRetract(Routine):
         elif st == "SPINDLE_ON":
             self.status = "Starting the spindle."
             if self.spindle_rpm > 0:
-                self.m.send(P.spindle_frequency(float(self.spindle_target or self.spindle_rpm)))
-                self.m.send(P.spindle_forward())
+                self.spindle(float(self.spindle_target or self.spindle_rpm))
             self.state = "SPINUP"
             self.set_timeout(20, "The spindle didn't get back up to speed")
         elif st == "SPINUP":
             target = float(self.spindle_target or self.spindle_rpm) * self.m.overrides[1] / 100.0
             if self.spindle_rpm > 0 and target > 0:
-                self.m.send(P.request_spindle_current())
+                self.m.refresh_spindle()
                 if abs(self.m.spindle.get("rpm", 0) - target) / target > 0.05:
                     return
             r = self.return_to

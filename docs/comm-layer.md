@@ -121,6 +121,17 @@ The modules:
 | `toolset.py` | tool length (0x52) or spindle reference (0x77, keeps work Z) |
 | `toolchange.py` | two user waits (`waiting`: clear / change); skips measuring without a tool setter |
 
+**They speak G-code** (2026-11-30), like the rest of gDeck: `Machine.routine_gcode(line)` with
+`G53 G0/G1` (machine-position moves), `G91 G0/G1` (relative), `G38.3` (probing; the routine picks
+the probe or tool setter input with `select_probe()`), `G10 L20 P0`, `G43.1`, `M3/M4/M5`. On stock,
+`comm/gcode/routine.py` turns each line into exactly the frames RTS-X sends in system mode
+(0x25 / 0x20, 0x60 / 0x61 + move, 0x13, 0x52, 0x74 + 0x71 / 0x72, 0x73; the frames were checked
+byte for byte against the pre-change recordings of every test). grblHAL runs the lines as written.
+What has no G-code stays a Machine call: `routine_mode()` (system mode), `select_probe()`,
+`request_position()`, `refresh_spindle()` / `refresh_offsets()` / `refresh_tool_offset()`,
+`set_spindle_reference()`, `set_tool_diameter()`. Homing's switch handling (stock only; grblHAL
+homes with `$H`) still sends its own frames.
+
 `Machine.run_routine(r)` starts one (idle required, except the M6 tool change during a job);
 `Machine.poll()` steps it every 100 ms; it ends with `routine_done(name, ok, message)` and leaves
 system mode (`0x0B`). `Machine.abort()` aborts it. All of them move the machine: air-cut test first.
@@ -170,6 +181,10 @@ python3 comm/tests/test_comm.py
 
 ```bash
 python3 comm/tests/test_grbl.py
+```
+
+```bash
+python3 comm/tests/test_dfu.py
 ```
 
 ```bash

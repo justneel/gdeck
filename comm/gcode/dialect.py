@@ -18,6 +18,7 @@ class Dialect:
     max_line: int
     work_offsets: int          # G54.. count
     note: str = ""
+    ngc: bool = False          # firmware runs #parameters / expressions / O-codes itself
 
     def is_native(self, code):
         return code in self.native
@@ -29,7 +30,7 @@ def load(firmware="1.6.3", family="rts"):
         d = json.load(f)
     return Dialect(firmware=d["firmware"], native=frozenset(d["native"]),
                    words=frozenset(d["words"]), max_line=d["max_line"],
-                   work_offsets=d["work_offsets"], note=d.get("note", ""))
+                   work_offsets=d["work_offsets"], note=d.get("note", ""), ngc=d.get("ngc", False))
 
 
 def versions():
