@@ -23,8 +23,9 @@ class Dialect:
         return code in self.native
 
 
-def load(firmware="1.6.3"):
-    with open(os.path.join(DIR, f"rts-{firmware}.json")) as f:
+def load(firmware="1.6.3", family="rts"):
+    """family "rts" = RealTime's firmware by version; family "grblhal" = grblHAL."""
+    with open(os.path.join(DIR, f"{family}-{firmware}.json")) as f:
         d = json.load(f)
     return Dialect(firmware=d["firmware"], native=frozenset(d["native"]),
                    words=frozenset(d["words"]), max_line=d["max_line"],

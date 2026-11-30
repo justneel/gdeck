@@ -63,8 +63,9 @@ POWER_OFF_NOTE_MS = 3000       # "Parking failed" note shown this long before sh
 class Connection:
     """Owns the Machine: finds the port, polls it, drops it when the port goes away."""
 
-    def __init__(self, on_change, on_event, fake=False, setup=None, trace=None):
+    def __init__(self, on_change, on_event, fake=False, setup=None, trace=None, firmware=None):
         self.on_change, self.on_event, self.fake = on_change, on_event, fake
+        self.firmware = firmware or (lambda: "stock")   # Setup > Preferences > Controller firmware
         self.trace = trace              # fn() -> bool: Setup > Debug > Log controller traffic
         self.setup = setup              # -> (frames, block reason, note): ui.settings.sync.plan
         self.machine, self.link = None, None
@@ -79,10 +80,16 @@ class Connection:
         if self.machine:
             return
         try:
+            grbl = self.firmware() == "grblhal"
             if self.fake:
-                from comm.fake import FakeController
-                self.link = FakeController()
+                if grbl:
+                    from comm.grbl.fake import FakeGrbl
+                    self.link = FakeGrbl()
+                else:
+                    from comm.fake import FakeController
+                    self.link = FakeController()
             else:
+                # TODO(hw): that grblHAL enumerates with the same USB IDs as stock.
                 port = L.find_port()
                 if not port:
                     self.error = "no controller on USB"
@@ -90,9 +97,13 @@ class Connection:
                 self.link = L.SerialLink(port)
                 if self.trace is not None:
                     self.link = L.TraceLink(self.link, self.trace)
-            self.machine = Machine(self.link, on_event=self.on_event)
+            if grbl:
+                from comm.grbl.machine import GrblMachine
+                self.machine = GrblMachine(self.link, on_event=self.on_event)
+            else:
+                self.machine = Machine(self.link, on_event=self.on_event)
             if self.setup is not None:
-                frames, block, note = self.setup()
+                frames, block, note = self.setup(grbl)
                 if frames is not None:
                     self.machine.set_up_on_connect(frames)
                 # The desktop fake moves nothing: don't block it for a missing RTS-X.conf.
@@ -135,7 +146,8 @@ class App:
         self.editor = Editor(self.store, None, units=self._units)
         self.conn = Connection(self._connection_changed, self._machine_event, fake=fake,
                                setup=self._controller_setup,
-                               trace=lambda: self.store.get("debug_trace"))
+                               trace=lambda: self.store.get("debug_trace"),
+                               firmware=lambda: self.store.get("controller_firmware"))
         self.exit_code = 0
         self.fake = fake
         self.idle = IdleTimer(self.store)
@@ -302,13 +314,14 @@ class App:
             return m.modal.units
         return "in" if self.store.get("imperial_units") else "mm"
 
-    def _controller_setup(self):
-        """On every (re)connect: what RTS-X pushes when it connects (ui.settings.sync)."""
+    def _controller_setup(self, grbl=False):
+        """On every (re)connect: what RTS-X pushes when it connects (ui.settings.sync), or for
+        grblHAL the same machine settings as $ lines."""
         changed = sync.refresh_from_rtsx(self.store)
         if changed:
             self.popups.message("Settings", "Machine settings were changed in stock RTS-X and have "
                                 "been copied: " + ", ".join(changed[:8]))
-        return sync.plan(self.store)
+        return sync.plan_grbl(self.store) if grbl else sync.plan(self.store)
 
     def _connection_changed(self):
         m = self.conn.machine

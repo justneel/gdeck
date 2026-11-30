@@ -937,8 +937,8 @@ class SettingsScreen(Gtk.Box):
             [("Stock", "stock"), ("grblHAL", "grblhal")],
             lambda: st.get("controller_firmware"),
             lambda v: st.set("controller_firmware", v) and None, segmented=True),
-            "Stock = RealTime's. grblHAL support in gDeck isn't built yet: this only records "
-            "the choice")
+            "Stock = RealTime's. Takes effect at the next connect (restart gDeck). grblHAL: jog, "
+            "MDI, jobs and homing so far; no probing or tool changes yet")
         jobs = []
         for key, title, hint in (
                 ("start", "At the start", "Before the file's first line"),

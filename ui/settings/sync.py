@@ -91,3 +91,13 @@ def plan(store, tracker=None):
     note = "controller set-up: %d settings, tool offset %.3f mm, spindle reference %.3f mm (from %s)" % (
         len(frames) - 2, tool, ref, source)
     return frames, None, note
+
+
+def plan_grbl(store):
+    """grblHAL: -> (lines to push on connect or None, block reason or None, note). Same rule as
+    plan(): nothing is pushed and motion stays off until settings were imported from RTS-X."""
+    from comm.grbl import settings as GS
+    if not store.imported_from:
+        return None, NOT_LOADED, "grblHAL not set up: settings never imported from RTS-X"
+    lines = GS.setup_lines({k: store.get(k) for k in GS.KEYS})
+    return lines, None, "grblHAL set-up: %d settings" % len(lines)

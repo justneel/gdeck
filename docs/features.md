@@ -101,7 +101,8 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 
 | Feature | Status |
 | --- | --- |
-| Setting to choose the controller firmware: stock or grblHAL (Setup → Preferences → Controller). Only records the choice so far: gDeck still talks to stock firmware | ⬜ |
+| Setting to choose the controller firmware: stock or grblHAL (Setup → Preferences → Controller); takes effect at the next connect | ⬜ |
+| gDeck on grblHAL: jog, MDI, jobs (streaming, M0, hold/resume, overrides, abort), homing, outputs, spindle, E-stop and servo alarms, settings push. No probing or tool changes yet | ⬜ |
 
 ## Same as stock (rebuilt in gDeck)
 

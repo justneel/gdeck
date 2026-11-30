@@ -116,7 +116,8 @@ SCHEMA = {
     "mdi_keyboard": ("str", "gcode"),             # MDI typing: 'gcode' keypad | 'full' keyboard
     "auto_power_off": ("bool", True),             # shut down after a while unused (ui/idle.py)
     "auto_power_off_min": ("int", 30),            # ... this many minutes
-    # Which firmware gDeck expects on the controller: 'stock' (RealTime) | 'grblhal'. Only recorded for now: gDeck still talks to stock only.
+    # Which firmware gDeck talks to on the next connect: 'stock' (RealTime, comm.machine) |
+    # 'grblhal' (comm.grbl.machine).
     "controller_firmware": ("str", "stock"),
 }
 

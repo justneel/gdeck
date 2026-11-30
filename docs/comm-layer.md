@@ -155,10 +155,21 @@ system mode (`0x0B`). `Machine.abort()` aborts it. All of them move the machine:
   so `Machine.modal` starts as G21 / G54 instead of reading the controller.
 - `start_line > 1` doesn't yet replay modal state (units, WCS, feed, spindle) before the first line.
 
+## grblHAL backend (`comm/grbl/`)
+
+`GrblMachine` has the same interface as `Machine` (the
+setting Setup → Preferences → Controller firmware picks one at connect). Text protocol with Grbl
+character-counting streaming, real-time bytes for hold / resume / overrides / jog cancel, and the
+grblHAL dialect (`dialects/grblhal.json`), so G10 / G38 / G92 / drill cycles are native.
+
 ## Tests
 
 ```bash
 python3 comm/tests/test_comm.py
+```
+
+```bash
+python3 comm/tests/test_grbl.py
 ```
 
 ```bash
