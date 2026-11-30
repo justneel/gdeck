@@ -97,6 +97,12 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | M0 pause with its message on a full-screen card (`M0 (MSG, Flip the board)` or a comment line just above) | ⬜ |
 | Comments with brackets inside them, like Fusion's `(ROUGHING (3))` | ⬜ |
 
+## Controller firmware (grblHAL, in progress)
+
+| Feature | Status |
+| --- | --- |
+| Setting to choose the controller firmware: stock or grblHAL (Setup → Preferences → Controller). Only records the choice so far: gDeck still talks to stock firmware | ⬜ |
+
 ## Same as stock (rebuilt in gDeck)
 
 | Feature | Status |

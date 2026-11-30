@@ -116,7 +116,11 @@ SCHEMA = {
     "mdi_keyboard": ("str", "gcode"),             # MDI typing: 'gcode' keypad | 'full' keyboard
     "auto_power_off": ("bool", True),             # shut down after a while unused (ui/idle.py)
     "auto_power_off_min": ("int", 30),            # ... this many minutes
+    # Which firmware gDeck expects on the controller: 'stock' (RealTime) | 'grblhal'. Only recorded for now: gDeck still talks to stock only.
+    "controller_firmware": ("str", "stock"),
 }
+
+CONTROLLER_FIRMWARES = ("stock", "grblhal")
 
 # RapidChange ATC parameter defaults (as RTS-X).
 # Debug switches: off again every time gDeck starts (not read back from settings.json).

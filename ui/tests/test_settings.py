@@ -87,6 +87,14 @@ class Wire(unittest.TestCase):
                                                "debug_trace")], [False, False, False])
         self.assertEqual(st2.get("trash_days"), 3)                # normal settings still kept
 
+    def test_controller_firmware_choice_is_kept(self):
+        """Owner's choice (2026-11-30): a setting to switch between stock and grblHAL."""
+        d = tempfile.mkdtemp()
+        st = Store(d, rtsx_conf="/nonexistent")
+        self.assertEqual(st.get("controller_firmware"), "stock")
+        st.set("controller_firmware", "grblhal")
+        self.assertEqual(Store(d, rtsx_conf="/nonexistent").get("controller_firmware"), "grblhal")
+
     def test_rtsx_macros_are_not_imported(self):
         """Owner's choice (2026-11-23): gDeck keeps its own macros. RTS-X's pickled macro list
         (name, PosixPath) must neither be imported nor cause a "couldn't be read" problem."""

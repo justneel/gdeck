@@ -933,6 +933,12 @@ class SettingsScreen(Gtk.Box):
             integer=True, negative=False, initial_fn=lambda: str(st.get("auto_power_off_min"))),
             "No taps, gamepad or uploads, and the machine still (never during a job)")
         self._refreshers.append(lambda: power_after.set_sensitive(bool(st.get("auto_power_off"))))
+        firmware = self.row("Controller firmware", self.choice(
+            [("Stock", "stock"), ("grblHAL", "grblhal")],
+            lambda: st.get("controller_firmware"),
+            lambda v: st.set("controller_firmware", v) and None, segmented=True),
+            "Stock = RealTime's. grblHAL support in gDeck isn't built yet: this only records "
+            "the choice")
         jobs = []
         for key, title, hint in (
                 ("start", "At the start", "Before the file's first line"),
@@ -949,6 +955,7 @@ class SettingsScreen(Gtk.Box):
         return self.page(self.section("Confirmations", *confirm),
                          self.section("Units and files", units, trash),
                          self.section("Power", power, power_after),
+                         self.section("Controller", firmware),
                          self.section("G-code added to every job", *jobs), job_hint)
 
     def _job_gcode_button(self, key, title):
