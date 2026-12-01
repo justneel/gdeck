@@ -30,7 +30,7 @@ from ui.tests.render_settings import button_labelled, pump  # noqa: E402
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
 os.makedirs(OUT, exist_ok=True)
 import ui.tests.render_machine as RM  # noqa: E402
-from comm import protocol as P  # noqa: E402
+from comm.controllers.rts import protocol as P  # noqa: E402
 RM.OUT = OUT
 
 

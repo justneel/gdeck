@@ -13,7 +13,7 @@ resend. Typing uses either the G-code keypad (KEYBOARDS "gcode") or the full on-
 (ui/gcode_edit.py). Anything that moves the machine gets an air-cut test with the spindle unplugged before
 real use.
 """
-from comm import protocol as P
+from comm import state as P
 from comm.gcode import GcodeError
 
 from . import gcode_edit as GE

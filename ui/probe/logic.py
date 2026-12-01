@@ -17,9 +17,9 @@ it moves toward the face and switches the spindle off on contact. Z never spins.
 Also a live "probe test": while the screen is open the probe input (0xB4) is read every 0.25 s,
 so touching the block to the bit shows "Touching". Check it before every probe run.
 """
-from comm import protocol as P
-from comm.settings import REVERSIBLE
-from comm.machine import MANUAL_OK
+from comm import state as P
+from comm.state import REVERSIBLE
+from comm.state import MANUAL_OK
 from comm.routines import HoleCenter, Probing
 from comm.routines.probing import CORNERS
 

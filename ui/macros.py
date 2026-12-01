@@ -63,11 +63,13 @@ class Macros:
         self._set(index, name, path)
         return None
 
-    @staticmethod
-    def check(gcode_lines):
-        """None, or why these lines can't run as a macro (the G-code layer's own check)."""
-        from comm.gcode import GcodeLayer, ModalState
-        prog = GcodeLayer().translate_program(list(gcode_lines), ModalState())
+    def check(self, gcode_lines):
+        """None, or why these lines can't run as a macro (the selected controller's G-code
+        layer)."""
+        from comm.gcode import ModalState
+        from ui.controller import gcode_layer
+        m = self._machine() if callable(self._machine) else self._machine
+        prog = gcode_layer(self.store, m).translate_program(list(gcode_lines), ModalState())
         if prog.errors:
             return "\n".join(str(e) for e in prog.errors[:4])
         return None

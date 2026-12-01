@@ -12,6 +12,8 @@ Work offsets were kept by the controller; RTS-X doesn't push them.
 """
 import enum
 
+from ...state import REVERSIBLE, SpindleMode, ToolChangeMode  # noqa: F401
+
 
 class Num(enum.IntEnum):
     """0x82 setting numbers. "axis" = sent once per axis (0 X .. 3 A); others use axis 0."""
@@ -38,26 +40,6 @@ class Num(enum.IntEnum):
     RUN_CURRENT = 26        # axis, int 0..255
     STALL_THRESHOLD = 27    # axis, int 0..4095; RTS-X sends it right before each homing phase
     INPUT_INVERTED = 28     # int bitmask, bit n = input n
-
-
-class SpindleMode(enum.IntEnum):
-    IGNORE = 255
-    MANUAL = 0
-    OUTPUT = 1
-    REDLINE = 2
-    LASER_PWM = 3
-    HUANYANG = 4
-
-
-# Spindle modes that can run in reverse (a VFD the controller drives). MANUAL / OUTPUT switch a
-# router on and off; they can't reverse. Ours, for "spin the bit in reverse for X/Y probing".
-REVERSIBLE = (SpindleMode.REDLINE, SpindleMode.HUANYANG)
-
-
-class ToolChangeMode(enum.IntEnum):
-    DISABLED = 0
-    MANUAL = 1
-    RAPID_CHANGE = 2
 
 
 class Hardware(enum.IntEnum):

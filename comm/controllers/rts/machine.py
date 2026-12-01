@@ -24,9 +24,11 @@ from dataclasses import dataclass, field
 
 from . import protocol as P
 from . import settings as S
-from .gcode import GcodeError, GcodeLayer, ModalState
-from .gcode import routine as routine_gcode_mod
-from .gcode.actions import Command, Line, Sync
+from ...gcode import GcodeError, ModalState
+from ...gcode.actions import Command, Line, Sync
+from ...state import MANUAL_OK
+from . import routine_gcode as routine_gcode_mod
+from .dialect import gcode_layer
 
 POLL_S = 0.1          # STATUS_LITE request interval (RTS-X: 100 ms)
 SLOW_POLL_S = 0.5     # TODO(hw): RTS-X's rate for offsets / homed queries not yet read
@@ -38,11 +40,8 @@ PREBUFFER_MAX = 200
 NACK_RETRY_S = 0.05
 DRAINED = (P.MachState.IDLE, P.MachState.STARVED)
 DRAINED_REPORTS = 2   # TODO(hw): consecutive idle/starved reports that mean "all motion done"
-# States in which manual motion (jog, MDI, homing, probing) is allowed. SPINDLE_ERROR is here on
-# purpose: the spindle not answering has nothing to do with moving the axes (owner's decision).
-# STARVED with no job running means the planner ran empty after a program: as good as idle.
+# Manual motion is allowed in comm.state.MANUAL_OK.
 # TODO(hw): that the controller accepts motion commands in SPINDLE_ERROR and STARVED.
-MANUAL_OK = (P.MachState.IDLE, P.MachState.SPINDLE_ERROR, P.MachState.STARVED, None)
 # Step jogs (0x20 outside system mode). The controller ignores one that arrives before it reports
 # IDLE after the previous step, with no reply (USB capture 2026-11-16: 7 of 33 quick taps lost in
 # RTS-X). So steps are sent one at a time: the next goes out after STEPPERS_STOPPED and then an
@@ -83,7 +82,7 @@ class _Job:
 class Machine:
     def __init__(self, link, gcode=None, clock=time.monotonic, on_event=None):
         self.link, self.clock = link, clock
-        self.gcode = gcode or GcodeLayer()
+        self.gcode = gcode or gcode_layer()
         self.reader = P.FrameReader()
         self.modal = ModalState()          # what the controller's modal state should be
         self.status = {"state": None, "sysmode": None, "mpos": (0.0,) * 4, "feed": 0.0,
@@ -92,7 +91,7 @@ class Machine:
         self.work_offset = None            # active offset, mm, from WCS_OFFSETS_LITE
         self.jog_speed = None              # last speed sent with 0x24
         self.ident = None
-        self.hardware = None               # comm.settings.Hardware value from IDENT, if sent
+        self.hardware = None               # comm.controllers.rts.settings.Hardware value from IDENT, if sent
         self.controller_settings = {}      # store key -> value, from the controller's JSON replies
         self.outputs = None                # 4 bools (OUTPUTS_LITE)
         self.inputs = None                 # 8 bools (INPUTS_LITE)
@@ -148,7 +147,7 @@ class Machine:
 
     def routine_gcode(self, line):
         """One routine line (G53 / G91 moves, G38.x, G10 L20, G43.1, M3/M4/M5) as the frames
-        RTS-X sends in system mode (comm/gcode/routine.py). Raises GcodeError."""
+        RTS-X sends in system mode (comm/controllers/rts/routine_gcode.py). Raises GcodeError."""
         for f in routine_gcode_mod.frames(line, self.status["mpos"], self.work_offset,
                                           self.tool_offset or 0.0, self._probe_input):
             self.link.write(f)
@@ -172,6 +171,12 @@ class Machine:
 
     def set_tool_diameter(self, mm):
         self.link.write(P.set_tool_diameter(float(mm)))
+
+    def homing_routine(self, settings, axis="all", rotary=True, parked=""):
+        """Homing is controller-specific: on stock the Pi runs the sequence
+        (comm/controllers/rts/homing.py)."""
+        from .homing import Homing
+        return Homing(settings, axis, rotary=rotary, parked=parked)
 
     def continue_after_toolchange(self):
         """A program's tool change was skipped (same tool / changes off): carry on (stock: leave
@@ -343,7 +348,7 @@ class Machine:
 
     def home(self, axis):
         """0x10: tell the controller which axis is being homed (RTS-X requestHoming). The homing
-        itself is comm.routines.homing; this alone doesn't move anything."""
+        itself is comm.controllers.rts.homing; this alone doesn't move anything."""
         self._require_idle()
         self.link.write(P.home_axis(P.AXES.index(axis)))
 

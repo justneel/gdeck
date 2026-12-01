@@ -13,7 +13,7 @@ purpose="reference":  spindle reference (0x77) = -reading, and Z is re-set (0x13
 MOVES THE MACHINE: air-cut test with the spindle unplugged first.
 """
 from . import Routine, _num
-from .. import protocol as P
+from .. import state as P
 
 
 class ToolSetter(Routine):

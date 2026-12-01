@@ -1,13 +1,10 @@
-"""What the controller firmware accepts natively, per firmware version.
-
-One JSON file per firmware version in dialects/. When RealTime adds a G-code, add it to "native"
-in a new dialect file: any extension that claims it switches off by itself (see extensions/).
+"""What a controller's firmware accepts natively: one JSON file per firmware (version), kept by
+the controller (comm/controllers/<name>/dialects/). When a firmware adds a G-code, add it to
+"native" in a new dialect file: any extension that claims it switches off by itself.
 """
 import json
 import os
 from dataclasses import dataclass
-
-DIR = os.path.join(os.path.dirname(__file__), "dialects")
 
 
 @dataclass(frozen=True)
@@ -24,14 +21,10 @@ class Dialect:
         return code in self.native
 
 
-def load(firmware="1.6.3", family="rts"):
-    """family "rts" = RealTime's firmware by version; family "grblhal" = grblHAL."""
-    with open(os.path.join(DIR, f"{family}-{firmware}.json")) as f:
+def load(path):
+    """A dialect file. Each controller keeps its own (comm/controllers/<name>/dialects/)."""
+    with open(path) as f:
         d = json.load(f)
     return Dialect(firmware=d["firmware"], native=frozenset(d["native"]),
                    words=frozenset(d["words"]), max_line=d["max_line"],
                    work_offsets=d["work_offsets"], note=d.get("note", ""), ngc=d.get("ngc", False))
-
-
-def versions():
-    return sorted(n[4:-5] for n in os.listdir(DIR) if n.startswith("rts-") and n.endswith(".json"))

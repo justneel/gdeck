@@ -19,9 +19,9 @@ import struct
 import time
 import zlib
 
+from .. import link as L
 from . import dfu
-from . import link as L
-from . import protocol as P
+from .rts import protocol as P
 
 CONF = os.path.join(os.path.expanduser("~"), ".config", "gdeck")
 STOCK_BACKUP = os.path.join(CONF, "firmware", "stock-flash.bin")      # full 256 KB

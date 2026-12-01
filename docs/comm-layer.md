@@ -2,12 +2,35 @@
 
 What our custom UI uses to talk to the controller. Python 3.11 stdlib only (the Pi's system Python;
 no pyserial, so the link uses termios). Status 2026-11-14: built and tested against a fake controller
-(`comm/fake.py`); **not run against the real controller yet**.
+(`comm/controllers/rts/fake.py`); **not run against the real controller yet**.
+
+## Layout (2026-12-01)
+
+```
+comm/
+  state.py          gDeck's machine states / modes / axis names (all controllers map onto these)
+  link.py           USB serial transport
+  gcode/            controller-neutral G-code: parse, modal state, preprocess, toolpath,
+                    G-code -> G-code rewrites (drill cycles, G52) in extensions/
+  routines/         probing, hole center, tool setter, tool change, retract: G-code only
+  controllers/
+    __init__.py     registry: get(name), gcode_layer(name); the face every controller has
+    rts/            stock RealTime firmware: machine, protocol, fake, settings, dialects/,
+                    g10_offsets (G10 -> opcodes), routine_gcode (routine lines -> opcodes), homing
+    grblhal/        generic grblHAL: machine, protocol, fake, settings, dialects/
+    dfu.py, firmware.py   STM32 ROM DFU client; switching firmware (stock restore)
+```
+
+Each controller's `gcode_layer()` is `comm.gcode.GcodeLayer(its dialect, its own extensions)`.
+Every check of G-code goes through the selected controller's layer: the connected machine's
+`machine.gcode`, or `ui/controller.py` from the Setup > Preferences > Controller firmware setting
+when nothing is connected (file info, preview, macros, job G-code, the web page). So the same file
+can pass on grblHAL (native `#` variables, G38, G92) and fail on stock firmware.
 
 ## Two rules
 
-1. **All G-code knowledge lives in `comm/gcode/`.** Nothing else parses or writes G-code.
-   Custom G-code features are one module each in `comm/gcode/extensions/`.
+1. **All G-code knowledge lives in `comm/gcode/`** (controller-neutral) **and in each controller's
+   own translation** (`comm/controllers/<name>/`). Nothing else parses or writes G-code.
 2. **The UI speaks G-code** wherever LinuxCNC's UIs do. The G-code layer turns it into native lines
    or opcodes. Only the things that aren't G-code in LinuxCNC either go straight to opcodes.
 
@@ -46,21 +69,24 @@ Modelled on LinuxCNC (Axis/gmoccapy send these as MDI).
 
 ## Removing a custom feature when RealTime adds it
 
-`comm/gcode/dialects/rts-<firmware>.json` lists what the firmware does natively. An extension only
+`comm/controllers/rts/dialects/rts-<firmware>.json` lists what the firmware does natively. An extension only
 runs for claimed codes that are **not** in `native`. When a firmware release adds, say, G10:
 
 1. Copy the newest dialect file to `rts-<new>.json`, add `"G10"` (and its words, e.g. `"L"`) to it.
 2. The `g10_offsets` extension is no longer used on that firmware; lines go to the controller as is.
    (`NativeWins` tests in `comm/tests/test_comm.py` cover this rule.)
-3. Once no supported firmware needs it, delete `extensions/g10_offsets.py` and its line in `MODULES`.
+3. Once no supported firmware needs it, delete `comm/controllers/rts/g10_offsets.py` and its entry in
+   `EXTENSIONS` (`comm/controllers/rts/dialect.py`).
 
-`GcodeLayer().describe()` reports which extensions are active for the loaded firmware.
+`<controller>.gcode_layer().describe()` reports which extensions are active for that firmware.
 
 ## Adding a feature
 
-New module in `comm/gcode/extensions/` with `CLAIMS = {...}`, `translate(block, state, dialect)`
-returning actions, and a docstring (what, how, differences from LinuxCNC, what's unverified). Add it to
-`MODULES`, add tests. If it moves the machine or changes offsets: air-cut test with the spindle
+A feature that is plain G-code rewriting (works for every controller): a module in
+`comm/gcode/extensions/`, listed in `MODULES`. A feature that needs one controller's own commands:
+a module in that controller's package, listed in its `EXTENSIONS`. Either way: `CLAIMS = {...}`,
+`translate(block, state, dialect)` returning actions, a docstring (what, how, differences from
+LinuxCNC, what's unverified), and tests. If it moves the machine or changes offsets: air-cut test with the spindle
 unplugged before real use.
 
 **Rewriting extensions** (`REWRITE = True`; `comm/gcode/preprocess.py`, 2026-11-25): instead of
@@ -83,10 +109,10 @@ Not G-code (LinuxCNC keeps these in INI/HAL, not MDI either). `Machine.set_setti
 sends `0x82` (refused while busy or moving); `Machine.request_settings()` sends `0x80` (also on
 `start()`); JSON `settings` replies land in `Machine.controller_settings` and as
 `on_event("setting", key=, value=)` with our store's key names. IDENT's hardware type goes to
-`Machine.hardware`. Numbers, enums and JSON names: `comm/settings.py`. The Settings screen is the
+`Machine.hardware`. Numbers, enums and JSON names: `comm/controllers/rts/settings.py`. The Settings screen is the
 only user: `docs/custom-ui.md`.
 
-## Executor behaviour (`comm/machine.py`)
+## Executor behaviour (`comm/controllers/rts/machine.py`)
 
 - Single-threaded: the UI calls `poll()` every ~10 ms. STATUS_LITE is requested every 100 ms.
 - MDI and jobs need state IDLE; `run()` translates the whole program first and refuses it with every
@@ -124,7 +150,7 @@ The modules:
 **They speak G-code** (2026-11-30), like the rest of gDeck: `Machine.routine_gcode(line)` with
 `G53 G0/G1` (machine-position moves), `G91 G0/G1` (relative), `G38.3` (probing; the routine picks
 the probe or tool setter input with `select_probe()`), `G10 L20 P0`, `G43.1`, `M3/M4/M5`. On stock,
-`comm/gcode/routine.py` turns each line into exactly the frames RTS-X sends in system mode
+`comm/controllers/rts/routine_gcode.py` turns each line into exactly the frames RTS-X sends in system mode
 (0x25 / 0x20, 0x60 / 0x61 + move, 0x13, 0x52, 0x74 + 0x71 / 0x72, 0x73; the frames were checked
 byte for byte against the pre-change recordings of every test). grblHAL runs the lines as written.
 What has no G-code stays a Machine call: `routine_mode()` (system mode), `select_probe()`,
@@ -166,12 +192,12 @@ system mode (`0x0B`). `Machine.abort()` aborts it. All of them move the machine:
   so `Machine.modal` starts as G21 / G54 instead of reading the controller.
 - `start_line > 1` doesn't yet replay modal state (units, WCS, feed, spindle) before the first line.
 
-## grblHAL backend (`comm/grbl/`)
+## grblHAL backend (`comm/controllers/grblhal/`)
 
 `GrblMachine` has the same interface as `Machine` (the
 setting Setup → Preferences → Controller firmware picks one at connect). Text protocol with Grbl
 character-counting streaming, real-time bytes for hold / resume / overrides / jog cancel, and the
-grblHAL dialect (`dialects/grblhal.json`), so G10 / G38 / G92 / drill cycles are native.
+grblHAL dialect (`controllers/grblhal/dialects/grblhal.json`), so G10 / G38 / G92 / drill cycles are native.
 
 ## Tests
 

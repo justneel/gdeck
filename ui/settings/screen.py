@@ -15,7 +15,7 @@ import time
 
 from gi.repository import Gtk
 
-from comm.settings import SpindleMode, ToolChangeMode
+from comm.state import SpindleMode, ToolChangeMode
 
 from .. import widgets as W
 from .. import features

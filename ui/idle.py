@@ -14,7 +14,7 @@ doesn't move with nobody watching, whatever the Exit popup's "Park near home fir
 import math
 import time
 
-from comm import protocol as P
+from comm import state as P
 
 COUNTDOWN_S = 30
 MIN_MINUTES, MAX_MINUTES = 1, 24 * 60

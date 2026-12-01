@@ -10,7 +10,7 @@ Read-only: nothing here writes RTS-X's file.
 import re
 import struct
 
-# RTS-X enum (class, member) -> stored int (comm.settings.SpindleMode / ToolChangeMode).
+# RTS-X enum (class, member) -> stored int (comm.state.SpindleMode / ToolChangeMode).
 ENUMS = {
     ("SpindleModes", "ignore"): 255, ("SpindleModes", "manual"): 0, ("SpindleModes", "output"): 1,
     ("SpindleModes", "redline"): 2, ("SpindleModes", "laser_pwm"): 3, ("SpindleModes", "huanyang"): 4,

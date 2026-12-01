@@ -16,7 +16,7 @@ No rotary (A-axis) probing.
 CHANGES MOTION AND OFFSETS: air-cut test with the spindle unplugged before real use.
 """
 from . import Routine
-from .. import protocol as P
+from .. import state as P
 
 # Corner -> (ix, iy, name): direction from that corner into the workpiece (+X right, +Y back).
 CORNERS = {

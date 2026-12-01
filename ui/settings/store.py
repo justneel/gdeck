@@ -36,7 +36,7 @@ SCHEMA = {
     "input_inverted": ("int", 0),
     "output_labels": ("strs", ["OUT0", "OUT1", "OUT2", "OUT3"]),
     # Tool
-    "toolchange_mode": ("int", 0),                # comm.settings.ToolChangeMode
+    "toolchange_mode": ("int", 0),                # comm.state.ToolChangeMode
     "toolset_enable": ("bool", False),
     "toolset_location": ("floats", [0.0, 0.0, 0.0]),
     "toolset_coarse": ("float", 500.0),
@@ -47,7 +47,7 @@ SCHEMA = {
     "rapidchange_atc_parameters3": ("dict", {}),
     "rapidchange_atc_parameters4": ("dict", {}),
     # Spindle
-    "spindle_mode": ("int", 255),                 # comm.settings.SpindleMode
+    "spindle_mode": ("int", 255),                 # comm.state.SpindleMode
     "spindle_delay": ("int", 0),
     "pwm_frequency": ("int", 1000),
     "pwm_max": ("int", 1000),
@@ -116,8 +116,8 @@ SCHEMA = {
     "mdi_keyboard": ("str", "gcode"),             # MDI typing: 'gcode' keypad | 'full' keyboard
     "auto_power_off": ("bool", True),             # shut down after a while unused (ui/idle.py)
     "auto_power_off_min": ("int", 30),            # ... this many minutes
-    # Which firmware gDeck talks to on the next connect: 'stock' (RealTime, comm.machine) |
-    # 'grblhal' (comm.grbl.machine).
+    # Which firmware gDeck talks to on the next connect: 'stock' (RealTime, comm.controllers.rts.machine) |
+    # 'grblhal' (comm.controllers.grblhal.machine).
     "controller_firmware": ("str", "stock"),
 }
 

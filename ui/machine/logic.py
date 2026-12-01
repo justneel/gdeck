@@ -14,7 +14,7 @@ speed + 0x21 fractions (-1..1) for the joystick (as RTS-X).
 Positions follow RTS-X StatusWidget: machine position is mm, work = machine - active offset, and an
 axis that isn't homed shows "?".
 
-Homing runs comm.routines.Homing.
+Homing runs comm.controllers.rts.homing.Homing.
 
 The jog settings (Step / Joystick, step size, top speed) are remembered in the store and shared
 by every screen that jogs (Machine, Probe, tool change): this one panel is used everywhere.
@@ -27,17 +27,10 @@ gets an air-cut test with the spindle unplugged before real use.
 """
 from dataclasses import dataclass, field
 
-from comm import protocol as P
+from comm import state as P
 from comm.gcode import GcodeError
-from comm.machine import MANUAL_OK
-from comm.routines import Homing
-from comm.routines.homing import AXES as HOME_AXES
-
-# Park before shutdown: this far from each X/Y/Z home end = homing's coarse back-off, where its slow
-# (fine) pass starts. The next homing then only needs the slow pass (comm.routines.homing).
-PARK_CLEARANCE_MM = {a: abs(HOME_AXES[a][3]) for a in "XYZ"}
-
-from .. import features
+from comm.state import MANUAL_OK
+from .. import controller, features
 
 MM_PER_IN = 25.4
 def motor_error_rows(errors, rotary=False):
@@ -300,17 +293,23 @@ class MachinePanel:
         return self._mdi("G53 G0 Z0")
 
     def park_targets(self):
-        """Machine position (mm) PARK_CLEARANCE_MM from each X/Y/Z home end: the ends homing seeks
-        (comm.routines.homing.AXES: X and Y at their low end, Z at the top), from the travel
-        settings, as Home all's X/Y-together move uses."""
+        """Machine position (mm) park_clearance() from each X/Y/Z home end: the ends homing seeks
+        (the selected controller's home_ends(): stock X and Y at their low end, Z at the top;
+        grblHAL from the sign of axis_home_coarse), from the travel settings."""
         # TODO(hw): assumes homing sets the home end to the travel limit (axis_home_position 0).
         lo, hi = self.store.get("axis_min_travel"), self.store.get("axis_max_travel")
         out = []
-        for a in "XYZ":
-            i, toward = HOME_AXES[a][0], HOME_AXES[a][4]
+        ends = controller.home_ends(self.store)
+        for i, a in enumerate("XYZ"):
+            toward, clear = ends[a]
             end = min(lo[i], hi[i]) if toward < 0 else max(lo[i], hi[i])
-            out.append(end + (PARK_CLEARANCE_MM[a] if toward < 0 else -PARK_CLEARANCE_MM[a]))
+            out.append(end + (clear if toward < 0 else -clear))
         return out
+
+    def park_clearance(self):
+        """Distance (mm) from the home end that park_near_home stops at: the controller's back-off
+        where the slow (fine) pass of the next homing starts."""
+        return controller.home_ends(self.store)["X"][1]
 
     def park_unavailable(self):
         """Why park_near_home can't run now ("Home first", "Not connected", ...), or ""."""
@@ -358,7 +357,7 @@ class MachinePanel:
         return self.axes() if axis == "all" else axis
 
     def home(self, axis="all", keep_work=True):
-        """Start homing (comm.routines.Homing). Moves the machine: air-cut test first."""
+        """Start homing (comm.controllers.rts.homing.Homing). Moves the machine: air-cut test first."""
         m = self.machine
         if m is None or self._state() is None:
             return "Not connected"
@@ -371,7 +370,7 @@ class MachinePanel:
         parked = self.store.get("parked_axes") or ""
         quick = "".join(a for a in self.homed_axes(axis) if a in parked and not self.homed(a))
         try:
-            m.run_routine(Homing(self.store, axis, rotary=features.ROTARY, parked=quick))
+            m.run_routine(m.homing_routine(self.store, axis, rotary=features.ROTARY, parked=quick))
             self.store.set("parked_axes", "".join(a for a in parked
                                                    if a not in self.homed_axes(axis)))
             # Unless kept: once homing succeeds, clear the active work zero of the homed axes.

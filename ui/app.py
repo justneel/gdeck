@@ -2,7 +2,7 @@
 """gDeck: the program the launcher starts for "gDeck" (gdeck/ui/run.sh).
 
     python3 -m ui.app            on the Pi (finds the controller on /dev/ttyACM*)
-    python3 -m ui.app --fake     desktop: comm.fake.FakeController instead of a serial port
+    python3 -m ui.app --fake     desktop: the selected controller's fake instead of a serial port
 
 Screens (bottom tabs): Machine (home), Run, Probe, Files, Tools, Setup. A web upload page runs on
 port 80 (ui/web/), and, if switched on in Setup > Network, the job files are shared with a
@@ -26,7 +26,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from comm import link as L  # noqa: E402
-from comm.machine import Machine  # noqa: E402
+from comm import controllers  # noqa: E402
 
 from . import features  # noqa: E402
 from . import widgets as W  # noqa: E402
@@ -34,7 +34,7 @@ from .files import logic as F  # noqa: E402
 from .files.screen import FilesScreen, pick_file  # noqa: E402
 from .gamepad import Gamepad  # noqa: E402
 from .idle import IdleTimer, machine_busy  # noqa: E402
-from .machine.logic import PARK_CLEARANCE_MM, MachinePanel, motor_error_rows  # noqa: E402
+from .machine.logic import MachinePanel, motor_error_rows  # noqa: E402
 from .machine.screen import MachineScreen  # noqa: E402
 from .macros import Macros  # noqa: E402
 from .navbar import NavBar  # noqa: E402
@@ -65,7 +65,7 @@ class Connection:
 
     def __init__(self, on_change, on_event, fake=False, setup=None, trace=None, firmware=None):
         self.on_change, self.on_event, self.fake = on_change, on_event, fake
-        self.firmware = firmware or (lambda: "stock")   # Setup > Preferences > Controller firmware
+        self.firmware = firmware or (lambda: controllers.DEFAULT)   # Setup > Preferences > Controller firmware
         self.trace = trace              # fn() -> bool: Setup > Debug > Log controller traffic
         self.setup = setup              # -> (frames, block reason, note): ui.settings.sync.plan
         self.machine, self.link = None, None
@@ -80,17 +80,13 @@ class Connection:
         if self.machine:
             return
         try:
-            grbl = self.firmware() == "grblhal"
+            name = self.firmware()
+            ctl = controllers.get(name)
             if self.fake:
-                if grbl:
-                    from comm.grbl.fake import FakeGrbl
-                    self.link = FakeGrbl()
-                else:
-                    from comm.fake import FakeController
-                    self.link = FakeController()
+                self.link = ctl.fake_link()
             else:
-                # grblHAL uses the same USB IDs as stock (0483:5740, grblHAL's
-                # usbd_desc.c), so find_port() finds either.
+                # Stock and grblHAL use the same USB IDs (0483:5740), so find_port()
+                # finds either.
                 port = L.find_port()
                 if not port:
                     self.error = "no controller on USB"
@@ -98,13 +94,9 @@ class Connection:
                 self.link = L.SerialLink(port)
                 if self.trace is not None:
                     self.link = L.TraceLink(self.link, self.trace)
-            if grbl:
-                from comm.grbl.machine import GrblMachine
-                self.machine = GrblMachine(self.link, on_event=self.on_event)
-            else:
-                self.machine = Machine(self.link, on_event=self.on_event)
+            self.machine = ctl.machine_class()(self.link, on_event=self.on_event)
             if self.setup is not None:
-                frames, block, note = self.setup(grbl)
+                frames, block, note = self.setup(ctl.NAME)
                 if frames is not None:
                     self.machine.set_up_on_connect(frames)
                 # The desktop fake moves nothing: don't block it for a missing RTS-X.conf.
@@ -238,7 +230,7 @@ class App:
         v.pack_start(park, False, False, 0)
         hint = ("Moves to %g mm from each X, Y and Z home end (Z lifts first). The next homing "
                 "then starts with its slow pass right there, and homes at full speed if the "
-                "machine was moved." % PARK_CLEARANCE_MM["X"])
+                "machine was moved." % self.panel.park_clearance())
         if why:
             hint = "Only available once the machine is homed%s. " % (
                 "" if why == "Home first" else " and idle (now: %s)" % why) + hint
@@ -315,14 +307,14 @@ class App:
             return m.modal.units
         return "in" if self.store.get("imperial_units") else "mm"
 
-    def _controller_setup(self, grbl=False):
+    def _controller_setup(self, controller="stock"):
         """On every (re)connect: what RTS-X pushes when it connects (ui.settings.sync), or for
         grblHAL the same machine settings as $ lines."""
         changed = sync.refresh_from_rtsx(self.store)
         if changed:
             self.popups.message("Settings", "Machine settings were changed in stock RTS-X and have "
                                 "been copied: " + ", ".join(changed[:8]))
-        return sync.plan_grbl(self.store) if grbl else sync.plan(self.store)
+        return sync.PLANS.get(controller, sync.plan)(self.store)
 
     def _connection_changed(self):
         m = self.conn.machine
@@ -470,7 +462,7 @@ class App:
         self._powering_off = True
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
         v.pack_start(W.label("Parking", "title"), False, False, 0)
-        v.pack_start(W.label("Moving to %g mm from home, then: %s." % (PARK_CLEARANCE_MM["X"],
+        v.pack_start(W.label("Moving to %g mm from home, then: %s." % (self.panel.park_clearance(),
                                                                      verb.lower()), wrap=True),
                      False, False, 0)
         v.pack_start(W.button("Stop (don't %s)" % verb.lower(), stop, "big"), False, False, 0)

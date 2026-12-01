@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Headless tests for the Machine (home) screen's logic: python3 ui/tests/test_machine.py
 
-Runs MachinePanel against comm.fake.FakeController and checks what goes on the wire.
+Runs MachinePanel against comm.controllers.rts.fake.FakeController and checks what goes on the wire.
 """
 import os
 import struct
@@ -12,9 +12,9 @@ import unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
 
-from comm import protocol as P                       # noqa: E402
-from comm.fake import FakeController                 # noqa: E402
-from comm.machine import Machine                     # noqa: E402
+from comm.controllers.rts import protocol as P                       # noqa: E402
+from comm.controllers.rts.fake import FakeController                 # noqa: E402
+from comm.controllers.rts.machine import Machine                     # noqa: E402
 from ui.machine.logic import JOG_LOCKED_JOB, MachinePanel, motor_error_rows   # noqa: E402
 from ui.settings.store import Store                     # noqa: E402
 
@@ -273,6 +273,20 @@ class Positions(unittest.TestCase):
         self.assertEqual(got, [(True, "Parked")])
         self.assertEqual(rig.store.get("parked_axes"), "XYZ")
         self.assertEqual([round(v, 3) for v in rig.fake.mpos[:3]], [5.0, 5.0, -5.0])
+
+    def test_home_ends_follow_the_selected_controller(self):
+        """Stock: fixed. grblHAL: the sign of axis_home_coarse, and its pull-off."""
+        rig = Rig(homed=True)
+        self.assertEqual(rig.panel.park_clearance(), 5.0)
+        flipped = [2000.0, -2000.0, -2000.0, 0.0]      # X and Z reversed vs RTS-X's defaults
+        rig.store.set("axis_home_coarse", flipped)
+        self.assertEqual(rig.panel.park_targets(), rig.panel.park_targets())
+        stock = rig.panel.park_targets()
+        rig.store.set("controller_firmware", "grblhal")
+        grbl = rig.panel.park_targets()
+        self.assertNotEqual(stock[0], grbl[0])      # X now parks at the high end
+        self.assertNotEqual(stock[2], grbl[2])      # Z at the low end
+        self.assertEqual(stock[1], grbl[1])
 
     def test_park_near_home_lowers_z_last(self):
         _rig, got, sent = self._park([50.0, 50.0, 0.0, 0.0])    # Z at the very top

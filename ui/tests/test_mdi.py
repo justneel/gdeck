@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Headless tests for the Machine screen's MDI (ui/mdi.py): python3 ui/tests/test_mdi.py
 
-Runs MdiModel against comm.fake.FakeController and checks what goes on the wire.
+Runs MdiModel against comm.controllers.rts.fake.FakeController and checks what goes on the wire.
 """
 import os
 import sys

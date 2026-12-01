@@ -15,8 +15,8 @@ Each setter returns None on success or a message for the user (error or note).
 import math
 import os
 
-from comm import settings as RS
-from comm.settings import Num
+from comm.controllers.rts import settings as RS
+from comm.controllers.rts.settings import Num
 
 MM_PER_IN = 25.4
 MICROSTEPS = ["Full", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64"]
@@ -33,7 +33,7 @@ class NotSent(Exception):
 
 
 class Editor:
-    """store: ui.settings.store.Store. machine: comm.machine.Machine or None (not connected).
+    """store: ui.settings.store.Store. machine: comm.controllers.rts.machine.Machine or None (not connected).
     units(): 'mm' or 'in' (controller's G21/G20)."""
 
     def __init__(self, store, machine=None, units=None):
@@ -122,14 +122,15 @@ class Editor:
         from ..gcode_edit import linked_file
         return linked_file((self.store.get("job_gcode") or {}).get(key))
 
-    @staticmethod
-    def check_job_gcode(key, lines):
-        """None, or why these lines can't be job G-code (checked with the G-code layer)."""
-        from comm.gcode import GcodeLayer, ModalState, _has_m6
+    def check_job_gcode(self, key, lines):
+        """None, or why these lines can't be job G-code (the selected controller's G-code
+        layer)."""
+        from comm.gcode import ModalState, _has_m6
         from comm.gcode.preprocess import MACRO_KEYS
+        from ui.controller import gcode_layer
         assert key in MACRO_KEYS
-        prog = GcodeLayer().translate_program(["M6"] if key.startswith("tool") else ["G4 P0"],
-                                              ModalState(), macros={key: lines})
+        prog = gcode_layer(self.store, self.machine).translate_program(
+            ["M6"] if key.startswith("tool") else ["G4 P0"], ModalState(), macros={key: lines})
         if prog.errors:
             return "\n".join(e.msg for e in prog.errors[:4])
         flat = [l.upper().replace(" ", "") for l in lines]

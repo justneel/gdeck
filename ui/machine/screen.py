@@ -11,7 +11,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
-from comm import protocol as P  # noqa: E402
+from comm import state as P  # noqa: E402
 
 from .. import widgets as W  # noqa: E402
 from ..jogpad import JogPad  # noqa: E402

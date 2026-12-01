@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-from comm import protocol as P                                    # noqa: E402
+from comm import state as P                                    # noqa: E402
 from ui.idle import COUNTDOWN_S, IdleTimer, machine_busy, minutes_error  # noqa: E402
 from ui.settings.store import Store                               # noqa: E402
 

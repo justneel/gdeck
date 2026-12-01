@@ -21,7 +21,7 @@ the spindle goes off the moment the probe touches, and the routine waits for it 
 CHANGES MOTION AND OFFSETS: air-cut test with the spindle unplugged before real use.
 """
 from . import Routine
-from .. import protocol as P
+from .. import state as P
 
 MIN_GAP = 3.0          # mm: hole diameter minus tool diameter must leave room to back off
 PASSES = (0, 1, 0)     # X, Y, X again

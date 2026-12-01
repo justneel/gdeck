@@ -1,5 +1,9 @@
 """G-code the firmware doesn't do natively, implemented on the Pi. One module per feature.
 
+The ones here rewrite G-code into other G-code and work for any controller. Extensions that need a
+controller's own commands (stock's G10 -> opcodes) live with that controller and are passed in
+by it (GcodeLayer(dialect, extensions=[...])).
+
 Contract for an extension module:
     CLAIMS = {"G10", ...}                 G/M codes it implements
     translate(block, state, dialect)      -> list of actions (comm.gcode.actions)
@@ -17,7 +21,6 @@ delete the module (and its line in MODULES) once no supported firmware needs it.
 import importlib
 
 MODULES = [
-    "g10_offsets",
     "canned_cycles",
     "g52_local_offset",
 ]
@@ -27,10 +30,11 @@ def load_all():
     return [importlib.import_module(f"{__name__}.{m}") for m in MODULES]
 
 
-def for_dialect(dialect):
-    """{code: extension module} for every claimed code the firmware lacks."""
+def for_dialect(dialect, extra=()):
+    """{code: extension module} for every claimed code the firmware lacks. extra: the
+    controller's own extension modules."""
     table = {}
-    for ext in load_all():
+    for ext in list(extra) + load_all():
         for code in ext.CLAIMS:
             if dialect.is_native(code):
                 continue

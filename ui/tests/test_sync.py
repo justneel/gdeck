@@ -12,7 +12,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 
-from comm import protocol as P  # noqa: E402
+from comm.controllers.rts import protocol as P  # noqa: E402
 from ui.settings import sync  # noqa: E402
 from ui.settings.store import Store  # noqa: E402
 

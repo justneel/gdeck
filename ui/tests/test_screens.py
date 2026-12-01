@@ -2,7 +2,7 @@
 """Headless tests for the Run, Files, Probe and Tools logic and the web upload page:
 python3 ui/tests/test_screens.py
 
-Everything runs against comm.fake.FakeController; nothing here is a test of the real machine.
+Everything runs against comm.controllers.rts.fake.FakeController; nothing here is a test of the real machine.
 """
 import json
 import os
@@ -16,9 +16,9 @@ import urllib.request
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
 
-from comm import protocol as P                        # noqa: E402
-from comm.fake import FakeController                  # noqa: E402
-from comm.machine import Machine                      # noqa: E402
+from comm.controllers.rts import protocol as P                        # noqa: E402
+from comm.controllers.rts.fake import FakeController                  # noqa: E402
+from comm.controllers.rts.machine import Machine                      # noqa: E402
 from ui.files import logic as F                          # noqa: E402
 from ui.machine.logic import MachinePanel                # noqa: E402
 from ui.macros import Macros                             # noqa: E402

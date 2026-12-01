@@ -22,7 +22,7 @@ os.environ.setdefault("GDECK_USB_DIRS", "")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
-from comm import protocol as P  # noqa: E402
+from comm import state as P  # noqa: E402
 from ui.app import App  # noqa: E402
 from ui.tests.render_settings import button_labelled, find, pump  # noqa: E402
 

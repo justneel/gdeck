@@ -34,9 +34,9 @@ hang the screen. Back-offs go at speed 0 (the controller's default).
 TODO(hw): which IDENT hardware type the owner's Redline reports, and that 0x20 distances are mm.
 MOVES THE MACHINE: air-cut test with the spindle unplugged first.
 """
-from . import Routine
-from .. import protocol as P
-from ..settings import Hardware
+from ...routines import Routine
+from . import protocol as P
+from .settings import Hardware
 
 # axis -> (index, switch bits, sensor backoff, coarse backoff, fine move, sign toward the switch)
 AXES = {

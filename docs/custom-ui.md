@@ -86,7 +86,7 @@ share, run-progress colour, joypad locked during a job, home prompt, nested comm
 | ✅ Program start / tool change / end macros, like Buildbotics (3) | Done: Setup > Preferences > G-code added to every job |
 | G92 inside a file (3; broken in RTS-X 1.6.3, MDI works) | Dialect leaves G92 out; also check `G91 G0 X.. Y..` on one line in macros |
 | ✅ G81 / G83 drill cycles, G52 (2) | Done: rewriting extensions (`comm/gcode/preprocess.py`) |
-| Resume after a failed tool change / "skip to next tool" (2) | Start from line with modal replay (`comm/machine.py` TODO) |
+| Resume after a failed tool change / "skip to next tool" (2) | Start from line with modal replay (`comm/controllers/rts/machine.py` TODO) |
 | File's G55–G59 used by the bounds check; G53 park moves not flagged (2) | Travel check: check G53 targets in machine coordinates; confirm it follows the file's G5x |
 | Notifications and remote: job done, tool change waiting, I/O state for dust collection, remote stop (1, someone built a Home Assistant patch for RTS-X) | Owner wants a fuller web interface (2026-11-25): scoped in `docs/web-ui.md`, waiting on its decisions |
 | ✅ Run time per tool, resettable (1) | Done: Tools list "Cut 3 h 12 min", Reset time |
@@ -110,7 +110,7 @@ to the chosen line and restores tool, spindle speed, feed, units and coolant bef
 answers the forum's "resume after a failed tool change / skip to next tool" request above.
 
 - Today: Run screen → Start from line is hidden; `Machine.run_program(start_line=…)` skips the
-  earlier lines but replays nothing (TODO in `comm/machine.py`).
+  earlier lines but replays nothing (TODO in `comm/controllers/rts/machine.py`).
 - Replay before the first line: units (G20/G21), distance mode (G90/G91, G90.1/G91.1), plane
   (G17–G19), WCS (G54–G59) and G52 / G10 offsets set earlier in the file, feed mode and F, tool
   (T + tool offset, asking for a tool change if the loaded tool differs), S and M3/M4, coolant
@@ -136,7 +136,7 @@ the UI switches to Run and shows a full-screen card.
 - **Re-homing X and Y together (forum, 2026-11-25):** Home all on a machine whose X and Y are still
   homed: after Z, one diagonal move takes X and Y to 20 mm from their home ends (half the slower
   axis's top speed), then X and Y home one by one as before over the short distance left
-  (`comm/routines/homing.py`). First homing after power-on is unchanged. The controller can only
+  (`comm/controllers/rts/homing.py`). First homing after power-on is unchanged. The controller can only
   home one axis at a time (`0x10` takes one axis), so the search itself can't be shared. Setup >
   Machine > Homing (gDeck) turns it off. Air-cut test: it moves both axes at once.
 - **Turn off when not used (owner, 2026-11-27, `ui/idle.py`):** Setup > Preferences > Power,
@@ -162,7 +162,7 @@ the UI switches to Run and shows a full-screen card.
   Used once per axis. `MachinePanel.park_near_home`, `Homing(parked=...)`. Air-cut test first.
 - **Positions:** work and machine position per axis; Zero (`G10 L20 P0 X0`), Go 0, Home per axis;
   Zero XY, Zero all, Go to XY 0, Park, Home all. Homing asks first, then runs
-  `comm.routines.Homing` (Z, X, Y, then A); the line under the buttons says what it is doing.
+  `comm.controllers.rts.homing.Homing` (Z, X, Y, then A); the line under the buttons says what it is doing.
 - **Jog** (`ui/jogpad.py`): Step (arrows with diagonals, Stop, Z / A columns, step sizes from Setup)
   or Joystick (drag stick and sliders, Slow / Medium / Fast). Before homing every jog is capped at
   Slow. While a program or routine runs the area is covered (see the wishlist table).
@@ -262,7 +262,7 @@ reverse (0x74, 0x72), wait until SPINDLE_CURRENT (0xD3) reports ≥ 90 % of the 
 spindle override; 20 s limit, else the routine fails before moving), search; the spindle-off (0x73)
 goes out from the probe-contact event itself, before anything else. Never during the Z touch. The
 bit coasts down while backing off; the routine waits for 0 rpm before its last move / setting X0 Y0.
-Failure or abort also switches it off. Needs a VFD spindle (`comm.settings.REVERSIBLE`: Redline,
+Failure or abort also switches it off. Needs a VFD spindle (`comm.state.REVERSIBLE`: Redline,
 Huanyang): the checkbox and Start refuse otherwise. Helpers on `comm.routines.Routine`
 (`spin_ready`, `spin_stop`, `spun_down`). **Unverified on the machine**: that the controller accepts
 spindle commands in system mode (RTS-X's tool change does, forward only) and that 0xD3 reports a
@@ -399,11 +399,11 @@ moves during a job or routine); letting go or unplugging the pad stops.
 
 ## Unverified (needs the machine)
 
-Everything above runs against `comm/fake.py` only. In particular:
+Everything above runs against `comm/controllers/rts/fake.py` only. In particular:
 
 - **Homing, probing, the tool setter and tool changes move the machine on their own. Air-cut test
   each with the spindle unplugged, hand on the E-stop.** Which IDENT hardware type the Redline
-  reports decides whether homing uses home switches or the "homed" flag (`comm/routines/homing.py`).
+  reports decides whether homing uses home switches or the "homed" flag (`comm/controllers/rts/homing.py`).
 - That the controller resumes a program when we leave system mode after an M6, and that CURRENT_LINE
   reports the N numbers we now put on streamed lines.
 - That jogging / MDI are accepted in `SPINDLE_ERROR` and in `STARVED` after a job.

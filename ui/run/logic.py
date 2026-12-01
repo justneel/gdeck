@@ -18,13 +18,14 @@ import os
 import time
 from dataclasses import dataclass
 
-from comm import protocol as P
-from comm.machine import MANUAL_OK
-from comm.gcode import GcodeError, GcodeLayer
+from comm import state as P
+from comm.state import MANUAL_OK
+from comm.gcode import GcodeError
+from ui.controller import gcode_layer
 from comm.gcode.operations import operation_at, operations
 from comm.gcode.toolpath import build, fmt_duration
 from comm.routines import LoadRetract, ManualToolChange
-from comm.settings import ToolChangeMode
+from comm.state import ToolChangeMode
 
 from ..card import Prompt
 from ..gcode_edit import resolve_job_gcode
@@ -104,7 +105,7 @@ class RunPanel:
             layer = m.gcode
         else:
             from comm.gcode import ModalState
-            layer = GcodeLayer()
+            layer = gcode_layer(self.store)
             prog = layer.translate_program(lines, ModalState(), macros=macros)
         vel = self.store.get("axis_velocity")
         # the preview and the travel check see what really runs: job G-code, drill cycles, G52

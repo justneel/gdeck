@@ -22,7 +22,7 @@ MOVES THE MACHINE: air-cut test with the spindle unplugged first.
 """
 from . import Routine
 from .toolset import ToolSetter
-from .. import protocol as P
+from .. import state as P
 
 
 class ManualToolChange(Routine):

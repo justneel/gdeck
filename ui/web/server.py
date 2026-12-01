@@ -202,7 +202,8 @@ def make_handler(bridge):
                     if not os.path.isfile(p):
                         raise WebError(400, "Not a file.")
                     vel = api.store.get("axis_velocity")
-                    self._json(200, file_info(p, min(vel[0], vel[1])))
+                    from ui.controller import gcode_layer
+                    self._json(200, file_info(p, min(vel[0], vel[1]), gcode_layer(api.store)))
                 except WebError as e:
                     self._json(e.code, {"ok": False, "message": e.message})
                 except OSError as e:

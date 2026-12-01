@@ -11,14 +11,14 @@ ui.settings.store keys (mm, mm/min).
 
 What they send: G-code wherever G-code has the step (machine.routine_gcode(): G53 moves, G91
 moves, G38.x probing, G10 L20, G43.1, M3/M4/M5). The backend runs it: grblHAL as is, stock through
-comm/gcode/routine.py, which turns each line into the frames RTS-X sends. Only what has no G-code
+comm/controllers/rts/routine_gcode.py, which turns each line into the frames RTS-X sends. Only what has no G-code
 goes through other Machine calls: system mode (routine_mode), which probe input a G38 uses
 (select_probe), position / spindle / offset refreshes, spindle reference and tool diameter.
 Homing's switch handling (stock only; grblHAL homes with $H) still sends its own frames.
 
 ALL OF THESE MOVE THE MACHINE: air-cut test with the spindle unplugged before real use.
 """
-from .. import protocol as P
+from .. import state as P
 
 STEP_S = 0.1          # routines are stepped every 100 ms
 SPIN_TIMEOUT_S = 20   # reverse spin: time allowed to reach speed / to stop
@@ -260,7 +260,6 @@ def _rel(x, y, z, a):
     return words.strip() or "X0"
 
 
-from .homing import Homing          # noqa: E402,F401
 from .probing import Probing        # noqa: E402,F401
 from .hole import HoleCenter        # noqa: E402,F401
 from .toolset import ToolSetter     # noqa: E402,F401

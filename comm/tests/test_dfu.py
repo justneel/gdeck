@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""DfuSe client (comm/dfu.py) against a simulated STM32 ROM DFU bootloader, and firmware
-detection / stock image checks (comm/firmware.py): python3 comm/tests/test_dfu.py
+"""DfuSe client (comm/controllers/dfu.py) against a simulated STM32 ROM DFU bootloader, and firmware
+detection / stock image checks (comm/controllers/firmware.py): python3 comm/tests/test_dfu.py
 
 Optional real-data check (skipped when absent; RealTime's files are never in the repo):
   a stock flash backup and RTS-X's fw/RTS-1.bin under work/
@@ -14,9 +14,9 @@ import zlib
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
 
-from comm import dfu, firmware as F                  # noqa: E402
-from comm.fake import FakeController                 # noqa: E402
-from comm.grbl.fake import FakeGrbl                  # noqa: E402
+from comm.controllers import dfu, firmware as F                  # noqa: E402
+from comm.controllers.rts.fake import FakeController                 # noqa: E402
+from comm.controllers.grblhal.fake import FakeGrbl                  # noqa: E402
 
 BACKUP = os.path.join(ROOT, "work", "stock-flash.bin")
 APP = os.path.join(ROOT, "work", "1.6.3", "unpacked", "RTS1", "_internal", "fw", "RTS-1.bin")

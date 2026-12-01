@@ -14,7 +14,7 @@ checked on the machine this is the riskiest part of gDeck: air-cut test it with 
 unplugged (set the load limit low and push on the spindle / use a light cut in foam).
 """
 from . import Routine
-from .. import protocol as P
+from .. import state as P
 
 LOWER_CLEAR_MM = 5.0
 LOWER_FEED = 300.0          # mm/min for the last few mm back into the cut

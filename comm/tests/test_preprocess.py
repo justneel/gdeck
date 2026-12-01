@@ -6,7 +6,8 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
-from comm import protocol as P  # noqa: E402
+from comm.controllers.rts.dialect import gcode_layer as rts_layer  # noqa: E402
+from comm.controllers.rts import protocol as P  # noqa: E402
 from comm.gcode import GcodeLayer, ModalState, m0_message  # noqa: E402
 from comm.gcode.toolpath import build  # noqa: E402
 from comm.tests.test_comm import make, run_until  # noqa: E402
@@ -14,7 +15,7 @@ from comm.tests.test_comm import make, run_until  # noqa: E402
 
 def wire(lines, macros=None):
     """[(line, wire text)] the controller would get."""
-    p = GcodeLayer().translate_program(lines, ModalState(), macros=macros)
+    p = rts_layer().translate_program(lines, ModalState(), macros=macros)
     assert p.ok, p.errors
     return [(n, a.text) for n, acts in p.steps for a in acts if hasattr(a, "text")]
 
@@ -24,7 +25,7 @@ def texts(lines, macros=None):
 
 
 def errors(lines, macros=None):
-    return [str(e) for e in GcodeLayer().translate_program(lines, ModalState(), macros=macros).errors]
+    return [str(e) for e in rts_layer().translate_program(lines, ModalState(), macros=macros).errors]
 
 
 class DrillCycles(unittest.TestCase):
@@ -70,14 +71,14 @@ class DrillCycles(unittest.TestCase):
         self.assertIn("own line", errors(["G0 Z5", "G81 X0 Y0 Z-1 R1 F10 M8"])[0])
 
     def test_mdi(self):
-        layer, st = GcodeLayer(), ModalState()
+        layer, st = rts_layer(), ModalState()
         self.assertEqual(layer.translate("G80", st), [])
         with self.assertRaisesRegex(Exception, "not as a single MDI line"):
             layer.translate("G81 X0 Y0 Z-1 R1 F10", st)
 
     def test_preview_draws_the_holes(self):
         lines = ["G21 G90", "G0 Z5", "G81 X10 Y10 Z-3 R1 F200", "X20", "G80"]
-        tp = build(GcodeLayer().expand(lines), total=len(lines))
+        tp = build(rts_layer().expand(lines), total=len(lines))
         self.assertAlmostEqual(tp.lo[2], -3.0, places=3)
         self.assertEqual(sorted(set(tp.line)), [2, 3, 4])
         self.assertEqual(len(tp.line_seconds), len(lines))
@@ -131,7 +132,7 @@ class M0(unittest.TestCase):
         self.assertEqual(m0_message("MSG, flip the board"), "flip the board")
         self.assertEqual(m0_message("msg,x"), "x")
         self.assertEqual(m0_message("change clamps"), "change clamps")
-        p = GcodeLayer().translate_program(["(Flip the part)", "M0", "M00 (MSG, again)", "G0 X1",
+        p = rts_layer().translate_program(["(Flip the part)", "M0", "M00 (MSG, again)", "G0 X1",
                                             "M0"], ModalState())
         self.assertEqual(p.messages, {2: "Flip the part", 3: "again", 5: ""})
 

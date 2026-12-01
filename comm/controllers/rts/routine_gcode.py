@@ -22,8 +22,8 @@ Anything else is refused: a routine line that can't be translated must never be 
 The probe input (probe or tool setter) isn't G-code; the routine picks it with
 Machine.select_probe().
 """
-from .. import protocol as P
-from .block import GcodeError, parse
+from ...gcode.block import GcodeError, parse
+from . import protocol as P
 
 AXES = "XYZA"
 

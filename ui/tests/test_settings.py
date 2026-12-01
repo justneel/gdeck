@@ -15,10 +15,10 @@ import unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
 
-from comm import protocol as P                       # noqa: E402
-from comm.fake import FakeController                 # noqa: E402
-from comm.machine import Machine                     # noqa: E402
-from comm.settings import Hardware, Num              # noqa: E402
+from comm.controllers.rts import protocol as P                       # noqa: E402
+from comm.controllers.rts.fake import FakeController                 # noqa: E402
+from comm.controllers.rts.machine import Machine                     # noqa: E402
+from comm.controllers.rts.settings import Hardware, Num              # noqa: E402
 from ui.settings import presets                         # noqa: E402
 from ui.settings.editor import Editor                   # noqa: E402
 from ui.settings.rtsx_import import parse_value, read_rtsx_conf   # noqa: E402
@@ -94,6 +94,20 @@ class Wire(unittest.TestCase):
         self.assertEqual(st.get("controller_firmware"), "stock")
         st.set("controller_firmware", "grblhal")
         self.assertEqual(Store(d, rtsx_conf="/nonexistent").get("controller_firmware"), "grblhal")
+
+    def test_file_checks_follow_the_selected_controller(self):
+        """The same file can pass on one controller and fail on another: every check goes through
+        the selected controller's G-code layer (ui/controller.py)."""
+        from comm.gcode import ModalState
+        from ui.controller import gcode_layer
+        st = Store(tempfile.mkdtemp(), rtsx_conf="/nonexistent")
+        prog = ["#<depth> = -2", "G38.2 Z#<depth> F100", "G92 X0"]
+        stock = gcode_layer(st).translate_program(prog, ModalState())
+        st.set("controller_firmware", "grblhal")
+        grbl = gcode_layer(st).translate_program(prog, ModalState())
+        self.assertFalse(stock.ok)
+        self.assertTrue(grbl.ok, grbl.errors)
+        self.assertEqual(gcode_layer(st).dialect.firmware, "grblHAL RTS-2")
 
     def test_rtsx_macros_are_not_imported(self):
         """Owner's choice (2026-11-23): gDeck keeps its own macros. RTS-X's pickled macro list

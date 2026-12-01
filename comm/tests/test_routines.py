@@ -11,12 +11,13 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
-from comm import protocol as P                                   # noqa: E402
-from comm.fake import FakeController                             # noqa: E402
-from comm.machine import Machine                                 # noqa: E402
-from comm.routines import HoleCenter, Homing, ManualToolChange, Probing, ToolSetter   # noqa: E402
+from comm.controllers.rts import protocol as P                                   # noqa: E402
+from comm.controllers.rts.fake import FakeController                             # noqa: E402
+from comm.controllers.rts.machine import Machine                                 # noqa: E402
+from comm.controllers.rts.homing import Homing
+from comm.routines import HoleCenter, ManualToolChange, Probing, ToolSetter   # noqa: E402
 from comm.routines.probing import plan                           # noqa: E402
-from comm.settings import Hardware                               # noqa: E402
+from comm.controllers.rts.settings import Hardware                               # noqa: E402
 
 SETTINGS = {
     "axis_max_travel": [1227.0, 1228.0, -160.0, 720.0],

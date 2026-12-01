@@ -7,12 +7,14 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
-from comm import protocol as P                               # noqa: E402
-from comm.fake import FakeController                         # noqa: E402
+from comm.controllers.rts.dialect import gcode_layer as rts_layer  # noqa: E402
+from comm.controllers.rts import protocol as P                               # noqa: E402
+from comm.controllers.rts.fake import FakeController                         # noqa: E402
 from comm.gcode import GcodeError, GcodeLayer, ModalState, parse   # noqa: E402
-from comm.gcode import dialect, extensions                   # noqa: E402
+from comm.controllers.rts import dialect
+from comm.gcode import extensions                   # noqa: E402
 from comm.gcode.actions import Command, Line, Sync           # noqa: E402
-from comm.machine import Machine                             # noqa: E402
+from comm.controllers.rts.machine import Machine                             # noqa: E402
 
 
 class Protocol(unittest.TestCase):
@@ -87,7 +89,7 @@ class Parse(unittest.TestCase):
 
 class Layer(unittest.TestCase):
     def setUp(self):
-        self.g = GcodeLayer()
+        self.g = rts_layer()
 
     def test_native_passthrough(self):
         st = ModalState()
@@ -157,19 +159,20 @@ class NativeWins(unittest.TestCase):
     """The removal rule: once firmware does a code natively, the extension stops being used."""
 
     def test_extension_switches_off_when_native(self):
+        from comm.gcode.dialect import Dialect
         base = dialect.load("1.6.3")
-        self.assertIn("G10", extensions.for_dialect(base))
-        newer = dialect.Dialect("9.9", base.native | {"G10"}, base.words | {"L"}, 127, 6)
-        self.assertNotIn("G10", extensions.for_dialect(newer))
-        acts = GcodeLayer(newer).translate("G10 L20 P0 X0", ModalState())
+        self.assertIn("G10", extensions.for_dialect(base, dialect.EXTENSIONS))
+        newer = Dialect("9.9", base.native | {"G10"}, base.words | {"L"}, 127, 6)
+        self.assertNotIn("G10", extensions.for_dialect(newer, dialect.EXTENSIONS))
+        acts = GcodeLayer(newer, dialect.EXTENSIONS).translate("G10 L20 P0 X0", ModalState())
         self.assertEqual(acts, [Line("G10L20P0X0")])
 
     def test_every_extension_follows_contract(self):
-        for ext in extensions.load_all():
+        for ext in extensions.load_all() + dialect.EXTENSIONS:
             self.assertTrue(ext.CLAIMS and callable(ext.translate) and ext.__doc__, ext.__name__)
 
     def test_describe(self):
-        self.assertEqual(GcodeLayer().describe(),
+        self.assertEqual(rts_layer().describe(),
                          {"firmware": "1.6.3", "extensions": {
                              "canned_cycles": ["G73", "G80", "G81", "G82", "G83", "G85", "G89",
                                                "G98", "G99"],
@@ -225,7 +228,7 @@ class MachineTests(unittest.TestCase):
                 (13, 3, "00000000"), (22, 0, "00000000"), (28, 0, "00000000")]
 
     def test_connect_settings_match_rtsx_byte_for_byte(self):
-        from comm import settings as S
+        from comm.controllers.rts import settings as S
         got = [P.modify_setting(n, a, v) for n, a, v in S.connect_settings(self.OWNER)]
         want = [P.frame(0x82, bytes([n, a]) + bytes.fromhex(h)) for n, a, h in self.CAPTURED]
         self.assertEqual(got, want)

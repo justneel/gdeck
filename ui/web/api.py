@@ -16,7 +16,7 @@ import threading
 import time
 from array import array
 
-from comm.gcode import GcodeLayer, ModalState, m0_message
+from comm.gcode import ModalState, m0_message
 from comm.gcode.toolpath import build, fmt_duration
 
 from ..files import logic as F
@@ -415,7 +415,7 @@ class WebApi:
         return folder, parts[-1]
 
 
-def file_info(path, rapid_mm_min=5000.0):
+def file_info(path, rapid_mm_min=5000.0, layer=None):
     """For the page's file details (run in the server thread: big files take a while)."""
     st = os.stat(path)
     out = {"name": os.path.basename(path), "size": st.st_size, "mtime": st.st_mtime}
@@ -424,8 +424,7 @@ def file_info(path, rapid_mm_min=5000.0):
     out["lines"] = len(lines)
     if len(lines) > MAX_INFO_LINES:
         return out
-    layer = GcodeLayer()
-    prog = layer.translate_program(lines, ModalState())
+    prog = layer.translate_program(lines, ModalState())   # the selected controller's layer
     tp = build(prog.source, rapid_mm_min=rapid_mm_min, total=len(lines))
     out["errors"] = [str(e) for e in prog.errors[:5]]
     out["error_count"] = len(prog.errors)

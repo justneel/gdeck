@@ -17,9 +17,9 @@ Unverified on hardware: that 0x13 changes the stored active offset (not a separa
 offset), and that 0x18 uses LinuxCNC's sign (work = machine - offset). Air-cut test first.
 Not supported: L1/L10/L11 (tool table), R (rotation).
 """
-from .. import actions as A
-from ..block import GcodeError
-from ... import protocol
+from ...gcode import actions as A
+from ...gcode.block import GcodeError
+from . import protocol
 
 CLAIMS = {"G10"}
 AXES = "XYZA"

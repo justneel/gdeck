@@ -8,6 +8,9 @@ Never add builders for 0xF0 (bootloader) or the factory opcodes here.
 import enum
 import struct
 
+# gDeck's controller-neutral vocabulary; stock's numbering is the same, so it's used as is.
+from ...state import AXES, MOTORS, MachState, SysMode, SystemMode  # noqa: F401
+
 START, END = 0x01, 0xFF
 
 
@@ -55,48 +58,6 @@ class FrameReader:
 
 
 # ---------------------------------------------------------------- enums
-
-class MachState(enum.IntEnum):
-    """Byte 1 of STATUS_LITE indexes this list."""
-    TIMEOUT = 0
-    IDLE = 1
-    CYCLE = 2
-    HOLD = 3
-    STOPPING = 4
-    STARVED = 5
-    RESUME = 6
-    ENTER_SYSTEM_CTRL = 7
-    SYSTEM_CTRL = 8
-    MOTOR_ERROR = 9
-    ESTOP = 10
-    MDI_EXECUTING = 11
-    SPINDLE_CHANGE = 12
-    SPINDLE_DELAY = 13
-    SPINDLE_USER_ON = 14
-    SPINDLE_USER_OFF = 15
-    SPINDLE_SPINWAIT = 16
-    SPINDLE_COMPLETE = 17
-    TOOLCHANGE_START = 18
-    RESTORE = 19
-    SPINDLE_ERROR = 20
-    DWELL_START = 21
-    DWELL = 22
-
-
-class SysMode(enum.IntEnum):
-    """STATUS_LITE byte 1: what the controller is doing in system control. Same numbering as the 0x0A
-    argument (SystemMode). Seen in a USB capture (2026-11-16): 0 between moves, 1 right after 0x0A 01,
-    5 during 0x20 distance moves (homing seeks), 6 during 0x21 velocity jogs; 2-4 and 7 inferred.
-    RTS-X's own names for these are one off. Don't copy them."""
-    IDLE = 0
-    HOMING = 1
-    PROBING = 2
-    TOOL_SET = 3
-    TOOL_CHANGE = 4
-    JOG_DISTANCE = 5
-    JOG_SPEED = 6
-    RESTORE = 7
-
 
 class Reply(enum.IntEnum):
     IDENT = 0x01
@@ -160,7 +121,6 @@ ERRORS = {
     253: "unsupported command", 254: "machine not ready", 255: "undefined error",
 }
 
-AXES = "XYZA"
 
 
 # ---------------------------------------------------------------- commands (host -> controller)
@@ -203,7 +163,6 @@ def request_motor_errors():  return frame(0xBE)
 
 
 # Motor (driver) numbering of MOTOR_ERRORS_LITE bits and of 0x07 (RTS-X MessageMotorError).
-MOTORS = ("X", "Y1", "Y2", "Z", "A")
 
 
 def motor_reset(driver):
@@ -226,14 +185,6 @@ def spindle_reverse():       return frame(0x72)
 def spindle_off():           return frame(0x73)
 
 
-class SystemMode(enum.IntEnum):
-    """0x0A argument. STATUS_LITE reports the same numbers (SysMode)."""
-    GENERAL = 0
-    HOMING = 1
-    PROBING = 2
-    TOOL_SET = 3
-    TOOL_CHANGE = 4
-    RESTORE = 7
 
 
 def enter_system_mode(mode):
@@ -301,7 +252,7 @@ def move_machine(x, y, z, a, feed):
 
 def modify_setting(number, axis, value):
     """0x82: change one controller setting. int (and bool) values go
-    as int32, float as float32, like RTS-X. Numbers: comm.settings.Num."""
+    as int32, float as float32, like RTS-X. Numbers: comm.controllers.rts.settings.Num."""
     if isinstance(value, (bool, int)):
         arg = struct.pack("<i", int(value))
     elif isinstance(value, float):
@@ -332,7 +283,7 @@ def decode_ident(data):
     """IDENT payload -> {"text": str|None, "hardware": int|None}.
 
     RTS-X accepts a binary IDENT (frame 01 LEN 01 <b0> <0|1> .. FF);
-    b0 + 1 is the hardware type (comm.settings.Hardware). The owner's
+    b0 + 1 is the hardware type (comm.controllers.rts.settings.Hardware). The owner's
     RTS-2 (fw 1.6.3) sends 01 01 06 03 = type 2, EXTERNAL (homing switches), and stock RTS-X homes it
     with switches (USB captures). A text form ("!I:Real Time Stepper") means old firmware."""
     if len(data) >= 2 and data[1] in (0, 1) and data[0] < 16:

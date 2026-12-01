@@ -17,8 +17,8 @@ Nothing here writes RTS-X's files.
 import os
 import time
 
-from comm import protocol as P
-from comm import settings as S
+from comm.controllers.rts import protocol as P
+from comm.controllers.rts import settings as S
 
 from .rtsx_import import read_rtsx_conf
 from .store import coerce, rtsx_conf_path
@@ -96,8 +96,12 @@ def plan(store, tracker=None):
 def plan_grbl(store):
     """grblHAL: -> (lines to push on connect or None, block reason or None, note). Same rule as
     plan(): nothing is pushed and motion stays off until settings were imported from RTS-X."""
-    from comm.grbl import settings as GS
+    from comm.controllers.grblhal import settings as GS
     if not store.imported_from:
         return None, NOT_LOADED, "grblHAL not set up: settings never imported from RTS-X"
     lines = GS.setup_lines({k: store.get(k) for k in GS.KEYS})
     return lines, None, "grblHAL set-up: %d settings" % len(lines)
+
+
+# controller name (comm.controllers) -> what to push on connect
+PLANS = {"stock": plan, "grblhal": plan_grbl}

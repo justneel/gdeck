@@ -75,9 +75,11 @@ def tools_used(lines):
 
 
 class GcodeLayer:
-    def __init__(self, dialect=None):
-        self.dialect = dialect or dialect_mod.load()
-        self.extensions = extensions.for_dialect(self.dialect)
+    def __init__(self, dialect=None, extra_extensions=()):
+        if dialect is None:
+            raise TypeError("GcodeLayer needs the controller's dialect (comm.controllers)")
+        self.dialect = dialect
+        self.extensions = extensions.for_dialect(self.dialect, extra_extensions)
         self.rewriters = {c: m for c, m in self.extensions.items() if getattr(m, "REWRITE", False)}
 
     def describe(self):

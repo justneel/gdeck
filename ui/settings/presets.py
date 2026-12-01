@@ -12,7 +12,7 @@ How they are loaded:
 import json
 import os
 
-from comm.settings import Num
+from comm.controllers.rts.settings import Num
 
 from .editor import CURRENT_MAX_A, log2_index
 

@@ -29,7 +29,7 @@ import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
-from comm.settings import Hardware  # noqa: E402
+from comm.controllers.rts.settings import Hardware  # noqa: E402
 from ui.app import App  # noqa: E402
 
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
