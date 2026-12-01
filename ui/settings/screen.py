@@ -19,6 +19,7 @@ from comm.state import SpindleMode, ToolChangeMode
 
 from .. import widgets as W
 from .. import features
+from ..topbar import TopBar
 from ..tooling import fmt_dia  # noqa: F401
 from . import presets as PR
 from .editor import MICROSTEPS
@@ -64,6 +65,7 @@ class SettingsScreen(Gtk.Box):
         self.controller_only = []      # widgets needing a connected controller
         self.stepper_only = []         # rows shown only for stepper hardware (as RTS-X)
 
+        self.pack_start(TopBar("Setup"), False, False, 0)
         self.banner = W.style(Gtk.Box(spacing=12), "banner", "warn")
         self.banner_text = W.label("", "small", wrap=True)
         self.banner.pack_start(self.banner_text, True, True, 0)

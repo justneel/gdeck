@@ -6,7 +6,7 @@
 
 Screens (bottom tabs): Machine (home), Run, Probe, Files, Tools, Setup. A web upload page runs on
 port 80 (ui/web/), and, if switched on in Setup > Network, the job files are shared with a
-Mac's Finder from the same server (ui/web/dav.py). Exit (Machine screen top bar) offers Shut down and Reboot (the selector shows after a reboot),
+Mac's Finder from the same server (ui/web/dav.py). Exit (top bar of every screen) offers Shut down and Reboot (the selector shows after a reboot),
 with a remembered "Park near home first" checkbox (MachinePanel.park_near_home).
 After a while with nobody using it (Setup > Preferences > Power, on by default: 30 min) a 30 s
 countdown shows, then it shuts down unless Cancel is tapped (ui/idle.py; never parks).
@@ -47,6 +47,7 @@ from .settings.network import Network  # noqa: E402
 from .settings.screen import SettingsScreen  # noqa: E402
 from .settings import sync  # noqa: E402
 from .settings.store import Store  # noqa: E402
+from .topbar import TopBar  # noqa: E402
 from .tools.logic import ToolsPanel, startup_outputs  # noqa: E402
 from .tools.screen import ToolsScreen  # noqa: E402
 from .web.dav import Share  # noqa: E402
@@ -167,6 +168,7 @@ class App:
         overlay.add(root)
         self.stack = Gtk.Stack()
         root.pack_start(self.stack, True, True, 0)
+        TopBar.default_exit = self._system      # Exit on every screen's top bar
         machine = lambda: self.conn.machine          # noqa: E731
         self.panel = MachinePanel(machine, self.store)
         self.run = RunPanel(machine, self.store, self.trash, panel=self.panel)
