@@ -250,7 +250,12 @@ def draw(cr, w, h, seq, t):
         cr.fill()
         cr.set_source_rgb(*GREEN)
         text = "X0 Y0" if seq.steps and len(seq.steps) > 1 else "0"
-        cr.move_to(px - 16 - cr.text_extents(text).width, py + 8)
+        tw = cr.text_extents(text).width
+        cr.set_source_rgba(0.09, 0.10, 0.12, 0.85)          # backing, so route lines don't cross it
+        cr.rectangle(px - tw / 2 - 6, py - 44, tw + 12, 28)
+        cr.fill()
+        cr.set_source_rgb(*GREEN)
+        cr.move_to(px - tw / 2, py - 23)
         cr.show_text(text)
     if not bit_behind:
         _bit(cr, v, pos, seq.bit_r, flash)

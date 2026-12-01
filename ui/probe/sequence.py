@@ -70,7 +70,7 @@ class Sequence:
     def points(self):
         """What the view should fit: the route, the block and the corner (not the whole slab, which
         runs off the picture)."""
-        pts = [(0.0, 0.0, 0.0)]
+        pts = [(0.0, 0.0, 0.0), (self.ix * 40.0, self.iy * 40.0, -THICK)]   # some stock around it
         if self.hole:
             cx, cy, R = self.hole
             pts += [(cx + R, cy + R, 0.0), (cx - R, cy - R, 0.0)]
