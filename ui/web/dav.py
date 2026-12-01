@@ -171,7 +171,9 @@ class Share:
             try:
                 vfs = os.statvfs(p)
                 free = vfs.f_bavail * vfs.f_frsize
-                props["quota-available-bytes"] = str(max(0, free - self.reserve))
+                # Not advertised: macOS's WebDAV client hangs ~90 s in mount() when the server
+                # answers quota-available-bytes (any value; found 2026-12-01 against a local
+                # copy; Apache, which omits it, mounts instantly). Disk-full checks stay in put().
                 props["quota-used-bytes"] = str((vfs.f_blocks - vfs.f_bfree) * vfs.f_frsize)
             except (OSError, AttributeError):
                 pass
