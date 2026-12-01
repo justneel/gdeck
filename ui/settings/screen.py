@@ -620,8 +620,9 @@ class SettingsScreen(Gtk.Box):
         self._refreshers.append(lambda: rpm.set_sensitive(bool(st.get("probe_reverse_spin"))))
         self._refreshers.append(lambda: spin.set_sensitive(
             ed.spindle_can_reverse() or bool(st.get("probe_reverse_spin"))))
-        children = [self.section("Probe block and speeds", *probe_rows(False)),
-                    self.section("Spin while probing", spin, rpm)]
+        children = [self.section("Probe block and speeds", *probe_rows(False))]
+        if features.PROBE_SPIN:
+            children.append(self.section("Spin while probing", spin, rpm))
         if features.ROTARY:
             children.append(self.section("Rotary probing", *probe_rows(True)))
         return self.page(*children)

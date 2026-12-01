@@ -47,7 +47,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Probe X/Y/Z from any of the four corners | ⬜ |
 | Probe directly on a conductive workpiece (no probe block) | ⬜ |
 | Hole center: touches the walls of a hole, sets X0 Y0 at its center and reports the diameter | ⬜ |
-| Spin the bit in reverse during X/Y probe moves only (VFD spindles), off the instant it touches | ⬜ |
+| Spin the bit in reverse during X/Y probe moves only (VFD spindles), off the instant it touches (hidden for now, `ui/features.py` PROBE_SPIN) | ⬜ |
 | Use the loaded tool's diameter for probing; asks for it if missing | ⬜ |
 
 ### Tools and tool changes

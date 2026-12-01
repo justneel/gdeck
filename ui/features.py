@@ -7,3 +7,4 @@ needs the missing parts first: RapidChange ATC jobs and setup wizard, rotary pro
 """
 ATC = False       # RapidChange ATC: tool change mode, Easy ATC settings, ATC jobs
 ROTARY = False    # A axis: positions, jog, homing, gamepad, Motor > A Axis, rotary presets/probing
+PROBE_SPIN = False  # reverse spin while probing X/Y: hidden for now (2026-12-01), code kept

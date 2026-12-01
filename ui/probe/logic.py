@@ -23,6 +23,7 @@ from comm.state import MANUAL_OK
 from comm.routines import HoleCenter, Probing
 from comm.routines.probing import CORNERS
 
+from .. import features
 from ..tooling import Tooling
 
 SOURCES = (("block", "Probe block"), ("workpiece", "On the workpiece"))
@@ -104,7 +105,7 @@ class ProbePanel:
 
     def reverse_rpm(self):
         """rpm for the X/Y reverse spin, or 0 (setting off, or Z only)."""
-        if self.mode == "Z" or not self.store.get("probe_reverse_spin"):
+        if not features.PROBE_SPIN or self.mode == "Z" or not self.store.get("probe_reverse_spin"):
             return 0
         return int(self.store.get("probe_reverse_rpm"))
 

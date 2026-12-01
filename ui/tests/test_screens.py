@@ -483,6 +483,9 @@ class ProbeToolsTests(unittest.TestCase):
     def test_reverse_spin_for_hole_from_the_panel(self):
         sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "comm", "tests"))
         from test_routines import round_hole
+        from ui import features
+        features.PROBE_SPIN = True
+        self.addCleanup(setattr, features, "PROBE_SPIN", False)
         rig = Rig()
         rig.store.set("probe_reverse_spin", True)
         rig.store.set("probe_reverse_rpm", 7000)
