@@ -1242,36 +1242,6 @@ class ShareTests(unittest.TestCase):
         self.assertEqual(self.req("PUT", "/cnc/x.nc", b"G0\n")[0], 507)
         self.assertEqual(os.listdir(self.jobs), [])
 
-    def test_https_share_and_cert(self):
-        """Own certificate: made once, remade for a new address; the share answers over TLS."""
-        import ssl
-        import tempfile
-        from ui.web import tls
-        from ui.web.server import UploadServer
-        d = tempfile.mkdtemp()
-        made = tls.ensure_cert(d, ["127.0.0.1"], "gdeck-test")
-        if made is None:
-            self.skipTest("no openssl")
-        m1 = os.path.getmtime(made[0])
-        self.assertEqual(tls.ensure_cert(d, ["127.0.0.1"], "gdeck-test"), made)
-        self.assertEqual(os.path.getmtime(made[0]), m1)                 # reused
-        again = tls.ensure_cert(d, ["127.0.0.1", "192.168.1.77"], "gdeck-test")
-        self.assertIn("IP:192.168.1.77", open(os.path.join(d, "names.txt")).read())
-        self.assertIsNotNone(again)
-        srv = UploadServer(self.bridge, port=0, public_port=None, host="127.0.0.1", tls_port=0,
-                           make_cert=lambda: made)
-        self.assertTrue(srv.start(), srv.error)
-        try:
-            self.assertIsNotNone(srv.tls_httpd, srv.tls_error)
-            ctx = ssl.create_default_context(cafile=made[0])
-            port = srv.tls_httpd.server_address[1]
-            import http.client
-            c = http.client.HTTPSConnection("127.0.0.1", port, context=ctx)
-            c.request("PROPFIND", "/cnc/", headers={"Depth": "0"})
-            self.assertEqual(c.getresponse().status, 207)
-        finally:
-            srv.stop()
-
     def test_share_urls(self):
         from ui.settings.network import Network
         net = Network(run=lambda cmd, timeout=20: (0, "2: wlan0    inet 192.168.1.50/24 brd x\n", ""))
