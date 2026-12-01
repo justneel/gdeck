@@ -47,6 +47,7 @@ import shutil
 import subprocess
 import threading
 import urllib.parse
+import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ..files import logic as F
@@ -110,6 +111,17 @@ def make_handler(bridge):
     class Handler(BaseHTTPRequestHandler):
         server_version = "gDeck"
         protocol_version = "HTTP/1.1"      # keep-alive for Finder; every reply has a length
+        # Headers and body leave as one write (flushed after each request), and Nagle is off:
+        # unbuffered, they went out as two packets and Nagle + the Mac's delayed ACK stalled
+        # every request ~40 ms, which made mounting the share (many requests) slow.
+        wbufsize = -1
+
+        def setup(self):
+            super().setup()
+            try:
+                self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
 
         def _is_dav(self):
             p = urllib.parse.urlparse(self.path).path

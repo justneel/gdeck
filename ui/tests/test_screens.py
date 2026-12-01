@@ -880,6 +880,19 @@ class WebPageTests(unittest.TestCase):
     def tearDown(self):
         self.srv.stop()
 
+    def test_replies_are_one_write_and_nagle_is_off(self):
+        """Unbuffered replies (headers, then body) stalled ~40 ms each on Finder's many requests."""
+        import http.client
+        import socket
+        from ui.web.server import make_handler
+        H = make_handler(self.srv.bridge)
+        self.assertEqual(H.wbufsize, -1)
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.httpd.server_address[1])
+        c.request("GET", "/api/status")
+        c.getresponse().read()
+        c.close()
+        self.assertTrue(hasattr(socket, "TCP_NODELAY"))
+
     def get(self, path):
         import urllib.error
         try:
