@@ -48,7 +48,9 @@ class GcodeKeys(Gtk.Box):
                 g = Gtk.Grid(row_spacing=8, column_spacing=8, column_homogeneous=True)
                 for r, row in enumerate(rows):
                     for c, k in enumerate(row):
-                        b = W.button(k, lambda k=k: on_key(k), "key")
+                        b = W.button(k, lambda k=k: on_key(k), "key",
+                                     help=("Adds this letter (an axis or G-code word) to the line."
+                                           if k.isalpha() else "Types this character in the line."))
                         if k == "A" and "A" not in axes:
                             b.set_sensitive(False)
                         g.attach(b, c, r, 1, 1)
@@ -58,7 +60,8 @@ class GcodeKeys(Gtk.Box):
         if enter:
             extra += (("Enter ↵", "enter"),)
         for text_, k in extra:
-            edit.pack_start(W.button(text_, lambda k=k: on_key(k), "key"), True, True, 0)
+            edit.pack_start(W.button(text_, lambda k=k: on_key(k), "key",
+                                     help=EDIT_HELP[k]), True, True, 0)
         self.pack_start(edit, False, False, 0)
 
     def show_text(self, text):
@@ -67,11 +70,16 @@ class GcodeKeys(Gtk.Box):
             self.kb.model.text = text
 
 
+EDIT_HELP = {"clear": "Clears the line.", "space": "Types a space.", "back": "Deletes the last character.",
+             "enter": "Finishes this line and starts a new one."}
+KIND_HELP = {"gcode": "Shows keys for G-code words and digits.",
+             "full": "Shows the full keyboard."}
+
 def keyboard_buttons(current, on_kind):
     """The 'G-code keys' / 'Full keyboard' toggle for a popup header."""
     out = []
     for kind, text in KEYBOARDS:
-        b = W.button(text, lambda kind=kind: on_kind(kind), "seg")
+        b = W.button(text, lambda kind=kind: on_kind(kind), "seg", help=KIND_HELP[kind])
         W.set_class(b, "selected", current == kind)
         out.append(b)
     return out
@@ -126,9 +134,12 @@ class LinesEditor:
         v.pack_start(self.keys, False, False, 0)
         row = Gtk.Box(spacing=18, homogeneous=True)
         if self.pick_file:
-            row.pack_start(W.button("Load file", self._load, "big"), True, True, 0)
-        row.pack_start(W.button("Cancel", self._cancel, "big"), True, True, 0)
-        row.pack_start(W.button("Save", self._save, "big", "value"), True, True, 0)
+            row.pack_start(W.button("Load file", self._load, "big",
+                                     help="Picks a G-code file to use as these lines."), True, True, 0)
+        row.pack_start(W.button("Cancel", self._cancel, "big",
+                                 help="Closes this without saving your changes."), True, True, 0)
+        row.pack_start(W.button("Save", self._save, "big", "value",
+                                 help="Saves these lines and closes this."), True, True, 0)
         v.pack_start(row, False, False, 0)
         v.pack_start(W.label("Enter starts a new line; tap a line to change it, ✕ removes it.",
                              "small", wrap=True), False, False, 0)
@@ -178,10 +189,12 @@ class LinesEditor:
         self._rows = []
         for i in range(len(m.lines)):
             r = Gtk.Box(spacing=8)
-            b = W.button(self._label(i), lambda i=i: self._select(i), "cell")
+            b = W.button(self._label(i), lambda i=i: self._select(i), "cell",
+                         help="Edit this line with the keys below.")
             b.get_child().set_xalign(0.0)
             W.set_class(b, "selected", i == m.cur)
-            x = W.button("✕", lambda i=i: self._delete(i), "cell")
+            x = W.button("✕", lambda i=i: self._delete(i), "cell",
+                         help="Removes this line.")
             r.pack_start(b, True, True, 0)
             r.pack_start(x, False, False, 0)
             box.pack_start(r, False, False, 0)
@@ -279,11 +292,16 @@ class LinesEditor:
         if self.on_link:
             text += (", or always use the file (it's read again every time, so changes to it are "
                      "picked up)?")
-            buttons = (("Cancel", self._build, ()), ("This time", once, ()),
-                       ("Always use file", always, ("value",)))
+            buttons = (("Cancel", self._build, (), "Goes back without loading the file."),
+                       ("This time", once, (), "Copies the file's lines in once; later changes "
+                                               "to the file aren't used."),
+                       ("Always use file", always, ("value",), "Reads the file again every "
+                                                               "time, so changes to it are "
+                                                               "picked up."))
         else:
             text += "?"
-            buttons = (("Cancel", self._build, ()), ("Load", once, ("value",)))
+            buttons = (("Cancel", self._build, (), "Goes back without loading the file."),
+                       ("Load", once, ("value",), "Copies the file's lines in."))
         v.pack_start(W.label(text, wrap=True), False, False, 0)
         v.pack_start(self.popups._buttons(*buttons), False, False, 0)
         self.popups._show(v)

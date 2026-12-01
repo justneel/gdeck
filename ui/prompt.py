@@ -14,6 +14,36 @@ from . import widgets as W  # noqa: E402
 
 CSS_CLASS = "popup-shade"
 
+# Long-press text of a card's buttons, by (card kind, button id); the card knows what it asked.
+HELP = {
+    ("toolchange", "tc_ok"): "Tap when you've done what the card says. The machine carries on "
+                             "with the next step of the tool change.",
+    ("toolchange", "abort"): "Stops the tool change now.",
+    ("spindle", "spindle_done"): "Tell the machine you've switched the spindle as asked, so the "
+                                 "job carries on.",
+    ("load", "load_resume"): "Starts the spindle, lowers the bit back into the cut and carries "
+                             "on with the job.",
+    ("load", "abort"): "Stops the job now. It can't be resumed.",
+    ("reload", "reload_yes"): "Loads the new version of the file. The job starts from the top.",
+    ("reload", "reload_no"): "Keeps the version you already loaded.",
+    ("m0", "m0_resume"): "Carries on with the job from where the M0 paused it.",
+    ("m0", "abort"): "Stops the job now. It can't be resumed.",
+    ("error", "ok"): "Closes this message.",
+    ("complete", "ok"): "Closes this message.",
+}
+
+
+def _help(p, ident, style):
+    if (p.kind, ident) in HELP:
+        return HELP[(p.kind, ident)]
+    if p.kind == "toolchange" and ident.startswith("tc_tool:"):
+        return ("Tell the machine this is the bit you put in. Its length is then measured and "
+                "the job carries on." if ident != "tc_tool:0" else
+                "The bit you put in isn't one of your tools: it's recorded as unknown.")
+    if style == "abort":
+        return "Stops what is running now."
+    return None
+
 
 class PromptCover(Gtk.EventBox):
     def __init__(self, on_press):
@@ -64,7 +94,8 @@ class PromptCover(Gtk.EventBox):
         for buttons in rows:
             row = Gtk.Box(spacing=18, homogeneous=True)
             for ident, label, style in buttons:
-                b = W.button(label, lambda i=ident: self.on_press(i), "big", style)
+                b = W.button(label, lambda i=ident: self.on_press(i), "big", style,
+                             help=_help(p, ident, style))
                 b.get_child().set_line_wrap(True)
                 b.get_child().set_justify(Gtk.Justification.CENTER)
                 b.get_child().set_max_width_chars(18)

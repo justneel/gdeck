@@ -84,7 +84,8 @@ class SettingsScreen(Gtk.Box):
                     "Backup": self._backup, "Debug": self._debug}
         for name in CATEGORIES:
             self.stack.add_named(builders[name](), name)
-            b = W.button(name, lambda n=name: self.show_page(n), "railitem")
+            b = W.button(name, lambda n=name: self.show_page(n), "railitem",
+                         help="Opens the %s settings." % name)
             b.get_child().set_xalign(0.0)
             self.rail_buttons[name] = b
             rail.pack_start(b, False, False, 0)
@@ -134,7 +135,9 @@ class SettingsScreen(Gtk.Box):
     def value_button(self, text_fn, title, prompt, apply, integer=False, negative=True,
                      controller=False, initial_fn=None, cell=False):
         """Value in a grey button (text_fn()); tap -> number pad -> apply(value) -> message or None."""
-        b = W.button("", None, "setval", *(["cellval"] if cell else []))
+        b = W.button("", None, "setval", *(["cellval"] if cell else []),
+                     help="Changes \"%s\": tap, then type the new value. %s" % (
+                         title, prompt.replace("{unit}", self.ed.len_unit()).replace("%AX", "")))
 
         def tap():
             init = initial_fn() if initial_fn else ""
@@ -178,7 +181,23 @@ class SettingsScreen(Gtk.Box):
             widget.set_valign(Gtk.Align.CENTER)
             r.pack_end(widget, False, False, 0)
         r.control = widget
+        if widget is not None:
+            self._row_help(widget, title)
         return r
+
+    def _row_help(self, widget, title):
+        """A control inside a setting's row that was given no help of its own: say which setting
+        it changes (and, in a choice, what it sets it to)."""
+        if isinstance(widget, Gtk.Button):
+            if getattr(widget, "help_text", None) is None:
+                W.set_help(widget, 'Changes "%s".' % title)
+            return
+        for b, _v in getattr(widget, "buttons", ()):
+            if getattr(b, "help_text", None) is None:
+                W.set_help(b, 'Sets "%s" to "%s".' % (title, b.get_label()))
+        if isinstance(widget, Gtk.Container):
+            for c in widget.get_children():
+                self._row_help(c, title)
 
     def check(self, text, get, apply, controller=False, hint=None):
         """An on/off setting: a row with a switch."""
@@ -272,14 +291,17 @@ class SettingsScreen(Gtk.Box):
 
         def direction(i):
             b = W.button("", lambda: self._report(ed.set_reversed(i, not st.get("axis_reversed")[i])),
-                         "setval", "cellval")
+                         "setval", "cellval", help=(
+                             "Flips which way %s moves for a positive move. Tap to switch "
+                             "between Normal and Reversed." % AXES[i]))
             self._refreshers.append(lambda: b.set_label(
                 "Reversed" if st.get("axis_reversed")[i] else "Normal"))
             self.controller_only.append(b)
             return b
 
         def microsteps(i):
-            b = W.button("", None, "setval", "cellval")
+            b = W.button("", None, "setval", "cellval", help=(
+                "Microstepping of the %s motor driver: tap to choose." % AXES[i]))
             b.connect("clicked", lambda _b: self.pop.choose(
                 "Microstepping", "%s axis" % AXES[i],
                 [(m, (lambda n=n: self._report(ed.set_microsteps(i, n)))) for n, m in
@@ -547,7 +569,8 @@ class SettingsScreen(Gtk.Box):
         sel = Gtk.Box(spacing=0, homogeneous=True)
         atc_buttons = []
         for n in range(1, 5):
-            b = W.button("ATC%d" % n, None, "seg")
+            b = W.button("ATC%d" % n, None, "seg",
+                         help="Shows the settings of ATC rack %d." % n)
             b.connect("clicked", lambda _b, n=n: (setattr(self, "atc_index", n), self.refresh()))
             atc_buttons.append(b)
             sel.pack_start(b, True, True, 0)
@@ -669,13 +692,16 @@ class SettingsScreen(Gtk.Box):
         status.set_margin_bottom(10)
         use = self.check("Jog with a gamepad", lambda: config(st)["enabled"],
                          lambda on: self._pad_set("enabled", bool(on)))
-        detect = W.button("Detect", self._pad_detect, "seg")
+        detect = W.button("Detect", self._pad_detect, "seg",
+                          help="Looks for a plugged-in gamepad.")
         sticks = []
         pad_axes = [("x", "X axis"), ("y", "Y axis"), ("z", "Z axis")]
         if features.ROTARY:
             pad_axes.append(("a", "A axis"))
         for key, text in pad_axes:
-            b = W.button("", lambda k=key: self._pad_learn("axis", k), "setval")
+            b = W.button("", lambda k=key: self._pad_learn("axis", k), "setval",
+                         help="Tap, then push the stick all the way in the direction that "
+                              "should move %s." % text)
             inv = Gtk.Switch()
             inv.set_valign(Gtk.Align.CENTER)
             inv.connect("notify::active", lambda s, _p, k=key: None if self._busy else
@@ -696,7 +722,8 @@ class SettingsScreen(Gtk.Box):
             "Tap a stick's button, then push that stick all the way."))
         buttons = []
         for key, text in ACTIONS:
-            b = W.button("", lambda k=key: self._pad_learn("button", k), "setval")
+            b = W.button("", lambda k=key: self._pad_learn("button", k), "setval",
+                         help="Tap, then press the gamepad button that should do: %s." % text)
             self._refreshers.append(lambda b=b, k=key: b.set_label(
                 "button %s" % config(st)["buttons"].get(k) if config(st)["buttons"].get(k) is not None
                 else "not set"))
@@ -770,7 +797,8 @@ class SettingsScreen(Gtk.Box):
         outputs = []
         for n, text in enumerate(("Output 0 (M3 / M4 / M5)", "Output 1 (M8 / M9)", "Output 2",
                                   "Output 3")):
-            b = W.button("", None, "setval")
+            b = W.button("", None, "setval", help=(
+                "Renames this output (shown on the Tools screen and in Setup › I/O)."))
 
             def rename(n=n):
                 self.pop.text("Rename", "Name for output %d:" % n,
@@ -826,10 +854,12 @@ class SettingsScreen(Gtk.Box):
         self._refreshers.append(self._share_refresh)
         return self.page(
             self.section("This touchscreen", self.net_info,
-                         head=W.button("Refresh", self._net_refresh, "seg")),
+                         head=W.button("Refresh", self._net_refresh, "seg",
+                                          help="Reads the network addresses again.")),
             self.section("Network drive (Mac Finder)", share, self.share_addr, self.share_info),
             self.section("Wi-Fi", self.wifi_status, self.wifi_list,
-                         head=W.button("Scan", lambda: self._wifi_scan(True), "seg")))
+                         head=W.button("Scan", lambda: self._wifi_scan(True), "seg",
+                                       help="Lists the Wi-Fi networks in range.")))
 
     def _share_refresh(self):
         """What the share toggle says: address and how to connect, or why it isn't there."""
@@ -884,7 +914,8 @@ class SettingsScreen(Gtk.Box):
         for n in nets[:20]:
             text = "%s%s   %d%%%s" % ("✓ " if n["active"] else "", n["ssid"], n["signal"],
                                       "  (locked)" if n["secure"] else "")
-            b = W.button(text, lambda n=n: self._wifi_pick(n), "choice")
+            b = W.button(text, lambda n=n: self._wifi_pick(n), "choice",
+                         help="Connects to this Wi-Fi network (asks for the password if it is locked).")
             b.get_child().set_xalign(0.0)
             b.set_size_request(-1, 96)                  # big rows: one finger, one network
             self.wifi_list.pack_start(b, False, False, 0)
@@ -975,7 +1006,8 @@ class SettingsScreen(Gtk.Box):
             first = lines[0] if len(lines[0]) <= 16 else lines[0][:15] + "…"
             return first if len(lines) == 1 else "%s (+%d)" % (first, len(lines) - 1)
 
-        b = W.button("", None, "setval")
+        b = W.button("", None, "setval", help=(
+            "Opens the G-code run %s: type lines or use a G-code file." % title.lower()))
         b.connect("clicked", lambda _b: self._open_job_gcode(key, title))
         self._refreshers.append(lambda: b.set_label(text()))
         return b
@@ -999,7 +1031,8 @@ class SettingsScreen(Gtk.Box):
             if p.group not in groups:
                 groups[p.group] = []
                 order.append(p.group)
-            b = W.button("Load", None, "seg")
+            b = W.button("Load", None, "seg", help=(
+                "Loads the \"%s\" preset: replaces the motor, travel and homing settings." % p.label))
             b.set_sensitive(p.available)
             b.connect("clicked", lambda _b, p=p: self._load_preset(p))
             if p.available:
@@ -1049,10 +1082,13 @@ class SettingsScreen(Gtk.Box):
         self.debug_state.set_margin_top(8)
         self.debug_state.set_margin_bottom(8)
         self.debug_info = W.label("", "hint", wrap=True)
-        export = W.button("Copy to USB stick", self._export_logs, "seg")
+        export = W.button("Copy to USB stick", self._export_logs, "seg", help=(
+            "Copies gDeck's log and settings to the USB stick, in a gdeck-logs-<date> folder, to "
+            "send for troubleshooting."))
         restart = W.button("Restart gDeck", lambda: self.pop.confirm(
             "Restart gDeck", "Close gDeck and start it again (the selector shows for 5 s)? Nothing "
-            "moves.", self.on_restart, yes="Restart") if self.on_restart else None, "seg")
+            "moves.", self.on_restart, yes="Restart") if self.on_restart else None, "seg",
+            help="Closes gDeck and starts it again (through the selector). Nothing moves.")
         version = "?"
         try:
             version = open(os.path.join(GDECK_DIR, "VERSION")).read().strip()

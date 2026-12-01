@@ -23,6 +23,21 @@ from .anim import ProbeAnim  # noqa: E402
 from .logic import AXIS_MODES, MODES, SOURCES  # noqa: E402
 
 
+SOURCE_HELP = {
+    "block": "Probe using the touch plate / probe block placed on the corner.",
+    "workpiece": "Probe directly on a conductive workpiece (metal), with the ground clip on it. "
+                 "No block needed.",
+}
+MODE_HELP = {
+    "Z": "Probe the top only: sets Z zero.",
+    "HOLE": "Finds the centre of a hole in a conductive workpiece and sets X0 Y0 there.",
+}
+AXIS_MODE_HELP = {
+    "XYZ": "Probe a corner: finds X, Y and Z and sets the work zero there.",
+    "X": "Probe an X face only: sets X zero.",
+    "Y": "Probe a Y face only: sets Y zero.",
+}
+
 class CornerPicker(Gtk.DrawingArea):
     """Top view of the workpiece; tap near a corner to pick it. Draws the block (or the bit's
     touch points on the workpiece) at the chosen corner."""
@@ -224,7 +239,8 @@ class ProbeScreen(Gtk.Box):
         self.hole = W.label("", "small")
         self.hole.set_hexpand(True)
         self.hole_row.pack_start(self.hole, True, True, 0)
-        self.hole_row.pack_end(W.button("Hole diameter…", self._hole_diameter, "seg"),
+        self.hole_row.pack_end(W.button("Hole diameter…", self._hole_diameter, "seg", help=(
+            "Roughly how big the hole is, so the search moves far enough.")),
                                False, False, 0)
         self.hole_row.show_all()
         self.hole_row.set_no_show_all(True)       # only for a hole
@@ -232,7 +248,8 @@ class ProbeScreen(Gtk.Box):
         row = Gtk.Box(spacing=12)                 # tool diameter (highlighted) ... probe test
         self.dia = W.label("", "dia-hl")
         row.pack_start(self.dia, False, False, 0)
-        self.dia_btn = W.button("Change", self._diameter, "seg")
+        self.dia_btn = W.button("Change", self._diameter, "seg", help=(
+            "Set the bit's diameter for this probe (X/Y probing needs it)."))
         self.dia_btn.set_no_show_all(True)        # only when probing doesn't use the tool's
         row.pack_start(self.dia_btn, False, False, 0)
         self.touch = W.label("", "pill")
@@ -242,8 +259,11 @@ class ProbeScreen(Gtk.Box):
         body.pack_start(W.section(setup), False, False, 0)
 
         run = Gtk.Box(spacing=14, homogeneous=True)
-        self.start_btn = W.button("Start probing", self._start, "go")
-        self.stop_btn = W.button("Stop", probe.stop, "abort")
+        self.start_btn = W.button("Start probing", self._start, "go", help=(
+            "Runs the probe sequence shown above. The machine moves slowly until the bit touches. "
+            "Probe clip on the bit first."))
+        self.stop_btn = W.button("Stop", probe.stop, "abort",
+                                 help="Stops the probing now.")
         run.pack_start(self.start_btn, True, True, 0)
         run.pack_start(self.stop_btn, True, True, 0)
         body.pack_start(run, False, False, 0)
@@ -258,7 +278,7 @@ class ProbeScreen(Gtk.Box):
         btns = {}
         for key, text in items:
             b = W.button(text, lambda k=key: (setter(k), self.picker.queue_draw(), self.refresh()),
-                         "seg")
+                         "seg", help=SOURCE_HELP.get(key))
             btns[key] = b
             row.pack_start(b, True, True, 0)
         parent.pack_start(row, False, False, 0)
@@ -270,11 +290,12 @@ class ProbeScreen(Gtk.Box):
         row = Gtk.Box(spacing=0, homogeneous=True)
         names = dict(MODES)
         btns = {}
-        self.axes_btn = W.button("", self._pick_axes, "seg")
+        self.axes_btn = W.button("", self._pick_axes, "seg", help=(
+            "Probe a corner or an edge: choose X, Y and Z, X only or Y only."))
         row.pack_start(self.axes_btn, True, True, 0)
         for key in ("Z", "HOLE"):
             b = W.button(names[key], lambda k=key: (self.probe.set_mode(k), self.picker.queue_draw(),
-                                                    self.refresh()), "seg")
+                                                    self.refresh()), "seg", help=MODE_HELP[key])
             btns[key] = b
             row.pack_start(b, True, True, 0)
         parent.pack_start(row, False, False, 0)
@@ -287,7 +308,7 @@ class ProbeScreen(Gtk.Box):
             self.probe.set_mode(k)
             self.picker.queue_draw()
             self.refresh()
-        self.popups.choose("Probe", None, [(names, (lambda k=k: pick(k))) for k, names in
+        self.popups.choose("Probe", None, [(names, (lambda k=k: pick(k)), AXIS_MODE_HELP[k]) for k, names in
                                            ((k, dict(MODES)[k]) for k in AXIS_MODES)])
 
     def _diameter(self):

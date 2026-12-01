@@ -12,6 +12,15 @@ from gi.repository import Gdk, Gtk  # noqa: E402
 
 from . import widgets as W  # noqa: E402
 
+HELP = {   # by page name: the long-press text of each tab
+    "machine": "Opens the Machine screen: position, jogging, homing, zeroing and macros.",
+    "run": "Opens the Run screen: load a job file, preview the toolpath, start, hold and abort.",
+    "probe": "Opens the Probe screen: find the work zero (X, Y, Z) with the probe.",
+    "files": "Opens the Files screen: job files on the touchscreen or a USB stick, and the trash.",
+    "tools": "Opens the Tools screen: tool list, tool changes and tool length measuring.",
+    "settings": "Opens Setup: spindle, tools, probe, I/O, network, preferences and backup.",
+}
+
 TABS = [  # (page name, label, icon)
     ("machine", "Machine", "crosshair"),
     ("run", "Run", "play"),
@@ -148,7 +157,7 @@ class NavBar(Gtk.Box):
         W.style(self, "navbar")
         self.tabs = {}
         for name, text, icon in tabs:
-            b = W.style(Gtk.Button(), "navtab")
+            b = W.set_help(W.style(Gtk.Button(), "navtab"), HELP.get(name))
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             ic = Icon(icon)
             inner.pack_start(ic, False, False, 0)

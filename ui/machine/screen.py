@@ -17,11 +17,19 @@ from .. import widgets as W  # noqa: E402
 from ..jogpad import JogPad  # noqa: E402
 from ..gcode_keys import GcodeKeys, LinesEditor, keyboard_buttons  # noqa: E402
 from ..mdi import MdiModel  # noqa: E402
+from ..help import COMMON  # noqa: E402
 from ..topbar import TopBar  # noqa: E402
 from .logic import MachinePanel  # noqa: E402
 
 MACRO_BUTTONS = 4              # macros shown on the screen; the rest behind "All macros"
 section = W.section
+
+
+HELP = {
+    "home_all": "Homes Z first (up to its switch), then X, then Y, so the machine knows where it "
+                "is. Needed before soft limits, Zero, Go 0 and Park work. The machine moves: keep "
+                "clear.",
+}
 
 
 class MachineScreen(Gtk.Box):
@@ -62,9 +70,12 @@ class MachineScreen(Gtk.Box):
         self.check_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         v.pack_start(self.check_box, False, False, 0)
         row = Gtk.Box(spacing=12)
-        self.home_all_big = W.button("⌂  Home all", lambda: self._home("all"), "home-all")
+        self.home_all_big = W.button("⌂  Home all", lambda: self._home("all"), "home-all",
+                                   help=HELP["home_all"])
         row.pack_start(self.home_all_big, True, True, 0)
-        self.setup_btn = W.button("Spindle settings", self.on_setup, "seg")
+        self.setup_btn = W.button("Spindle settings", self.on_setup, "seg", help=(
+            "Opens Setup › Spindle: choose how the spindle is driven (VFD, manual, on/off output, "
+            "none)."))
         row.pack_start(self.setup_btn, False, False, 0)
         v.pack_start(row, False, False, 0)
         return section(v, "attention")
@@ -81,9 +92,14 @@ class MachineScreen(Gtk.Box):
             work.set_hexpand(True)
             mach = W.label("", "mpos", xalign=1.0)
             mach.set_size_request(200, -1)
-            zero = W.button("Zero", lambda a=axis: self._act("zero", a), "cell")
-            go = W.button("Go 0", lambda a=axis: self._act("go_zero", a), "cell")
-            home = W.button("Home", lambda a=axis: self._home(a), "cell")
+            zero = W.button("Zero", lambda a=axis: self._act("zero", a), "cell",
+                           help="Makes the current %s position its work zero (G10 L20). The job's 0 "
+                                "for %s will be here. Nothing moves." % (axis, axis))
+            go = W.button("Go 0", lambda a=axis: self._act("go_zero", a), "cell",
+                         help="Moves %s to its work zero at rapid speed. Check the bit is clear "
+                              "of clamps first." % axis)
+            home = W.button("Home", lambda a=axis: self._home(a), "cell",
+                           help="Homes just %s to its switch. The machine moves." % axis)
             for b in (zero, go, home):
                 b.set_size_request(150, -1)
             for c, wdg in enumerate((name, work, mach, zero, go, home)):
@@ -92,12 +108,18 @@ class MachineScreen(Gtk.Box):
         v.pack_start(g, False, False, 0)
         row = Gtk.Box(spacing=10, homogeneous=True)
         self.move_buttons = []
-        for text, fn in (("Zero XY", lambda: self._act("zero", "XY")),
-                         ("Zero all", lambda: self._act("zero", self.panel.axes())),
-                         ("Go to XY 0", lambda: self._act("go_zero", "XY")),
-                         ("Park", lambda: self._act("park")),
-                         ("Home all", lambda: self._home("all"))):
-            b = W.button(text, fn, "cell")
+        for text, fn, hlp in (
+                ("Zero XY", lambda: self._act("zero", "XY"),
+                 "Makes the current X and Y position the work zero. Nothing moves."),
+                ("Zero all", lambda: self._act("zero", self.panel.axes()),
+                 "Makes the current position the work zero on every axis. Nothing moves."),
+                ("Go to XY 0", lambda: self._act("go_zero", "XY"),
+                 "Moves X and Y to the work zero at rapid speed, at the current height (Z doesn't "
+                 "lift). Check the path is clear."),
+                ("Park", lambda: self._act("park"),
+                 "Lifts Z to the top, then moves X and Y to the machine origin (out of the way)."),
+                ("Home all", lambda: self._home("all"), HELP["home_all"])):
+            b = W.button(text, fn, "cell", help=hlp)
             row.pack_start(b, True, True, 0)
             self.move_buttons.append((text, b))
         v.pack_start(row, False, False, 0)
@@ -142,12 +164,18 @@ class MachineScreen(Gtk.Box):
         self._macro_names = shown
         for c in self.macro_row.get_children():
             self.macro_row.remove(c)
-        self.macro_row.pack_start(W.button("MDI", self._open_mdi, "cell"), True, True, 0)
+        self.macro_row.pack_start(W.button("MDI", self._open_mdi, "cell", help=(
+            "Type one line of G-code and run it. Only when the machine is idle and homed.")), True, True, 0)
         for i, name in shown:
-            self.macro_row.pack_start(W.button(name, lambda i=i: self._run_macro(i), "cell"),
+            self.macro_row.pack_start(W.button(name, lambda i=i: self._run_macro(i), "cell",
+                                                 help="Runs the macro \"%s\" (asks first). It may move the machine." % name),
                                       True, True, 0)
         self.macro_row.pack_start(W.button("All macros" if shown else "+ Add macro",
-                                           self._macro_list, "cell"), True, True, 0)
+                                           self._macro_list, "cell", help=(
+                                               "Shows every macro button, to run or edit them."
+                                               if shown else
+                                               "Adds a button that runs a G-code file (or typed "
+                                               "G-code) when tapped.")), True, True, 0)
         self.macro_row.show_all()
 
     def _run_macro(self, i):
@@ -162,13 +190,16 @@ class MachineScreen(Gtk.Box):
         grid = Gtk.Grid(row_spacing=10, column_spacing=10, column_homogeneous=True)
         for i, name, path, ok in self.macros.all():
             cell = W.vbox(4)
-            run = W.button(name, (lambda i=i: (self.popups.close(), self._run_macro(i))), "cell")
+            run = W.button(name, (lambda i=i: (self.popups.close(), self._run_macro(i))), "cell",
+                           help="Runs this macro (asks first). It may move the machine.")
             run.set_sensitive(ok)
             cell.pack_start(run, False, False, 0)
-            cell.pack_start(W.button("Edit", lambda i=i: self._edit_macro(i), "seg"), False, False, 0)
+            cell.pack_start(W.button("Edit", lambda i=i: self._edit_macro(i), "seg",
+                                             help="Rename this macro, choose its G-code or clear it."), False, False, 0)
             grid.attach(cell, i % 3, i // 3, 1, 1)
         v.pack_start(grid, False, False, 0)
-        v.pack_start(W.button("Close", self.popups.close, "big"), False, False, 0)
+        v.pack_start(W.button("Close", self.popups.close, "big", help=COMMON["close"]),
+                     False, False, 0)
         self.popups._show(v)
 
     def _edit_macro(self, i):
@@ -198,9 +229,12 @@ class MachineScreen(Gtk.Box):
         def clear():
             self.macros.clear(i)
             self._edit_macro(i)
-        for text, fn in (("Rename", rename), ("Edit G-code", edit),
-                         ("Clear", clear), ("Back", self._macro_list)):
-            v.pack_start(W.button(text, fn, "big"), False, False, 0)
+        for text, fn, hlp in (
+                ("Rename", rename, "Changes the name shown on this macro's button."),
+                ("Edit G-code", edit, "Type the G-code this macro runs, or use a G-code file."),
+                ("Clear", clear, "Empties this macro slot."),
+                ("Back", self._macro_list, "Goes back to the list of macros.")):
+            v.pack_start(W.button(text, fn, "big", help=hlp), False, False, 0)
         self.popups._show(v)
         self._macro_names = None
 
@@ -213,7 +247,7 @@ class MachineScreen(Gtk.Box):
         head.pack_start(W.label("MDI", "title"), True, True, 0)
         for b in keyboard_buttons(self.mdi.keyboard(), self._mdi_keyboard):
             head.pack_start(b, False, False, 0)
-        head.pack_start(W.button("Close", self._close_mdi, "seg"), False, False, 0)
+        head.pack_start(W.button("Close", self._close_mdi, "seg", help=COMMON["close"]), False, False, 0)
         v.pack_start(head, False, False, 0)
         display = W.label(" ", xalign=0.0)
         frame = W.style(Gtk.EventBox(), "display")
@@ -227,8 +261,10 @@ class MachineScreen(Gtk.Box):
         v.pack_start(kb, False, False, 0)
 
         row = Gtk.Box(spacing=18, homogeneous=True)
-        stop = W.button("Stop", self.mdi.stop, "big", "abort")
-        send = W.button("Send", self._mdi_send, "big", "value")
+        stop = W.button("Stop", self.mdi.stop, "big", "abort",
+                        help="Stops the MDI line that is running now.")
+        send = W.button("Send", self._mdi_send, "big", "value",
+                        help="Runs the G-code line above. The machine may move.")
         row.pack_start(stop, True, True, 0)
         row.pack_start(send, True, True, 0)
         v.pack_start(row, False, False, 0)
@@ -295,7 +331,8 @@ class MachineScreen(Gtk.Box):
             for c in ui["hist"].get_children():
                 ui["hist"].remove(c)
             for line in lines:
-                b = W.button(line, lambda line=line: self._mdi_recall(line), "cell")
+                b = W.button(line, lambda line=line: self._mdi_recall(line), "cell",
+                             help="Puts this earlier line back in the box (it isn't sent yet).")
                 b.get_child().set_xalign(0.0)
                 ui["hist"].pack_start(b, False, False, 0)
             if not lines:

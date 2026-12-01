@@ -207,14 +207,15 @@ def main():
     hits = []
     b = button_labelled(scr, "Home all")
     b.connect("clicked", lambda _b: hits.append(1))
+    settle(app, 8)
     b._long_press.emit("pressed", 10.0, 10.0)
     settle(app, 2)
     snap(win, "90_long_press_help")
     checks.append(("long press shows help", app.popups.help_current is not None))
     checks.append(("long press doesn't tap", not hits))
-    app.popups.help_current.get_child().get_children()[-1].get_children()[0].clicked()
-    settle(app, 1)
-    checks.append(("help OK closes", app.popups.help_current is None))
+    app.popups.help_dismiss()          # a tap fades it away
+    settle(app, 30)
+    checks.append(("help tap fades it", app.popups.help_current is None))
     # turn off when not used: countdown dialog after the set time, Cancel keeps it on
     now = [0.0]
     app.idle.clock = lambda: now[0]

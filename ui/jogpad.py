@@ -25,6 +25,14 @@ ARROWS = [  # (label, dx, dy) in a 3x3 grid; None = the Stop button
 
 
 
+MODE_HELP = {
+    "step": "Jog in fixed steps: each tap of an arrow moves the step size below.",
+    "joystick": "Jog continuously: drag the round pad (X/Y) or the slider (Z); further out is "
+                "faster; let go to stop.",
+}
+AXIS_HELP = "Jogs %s one step (the step size below) in this direction."
+DIAG_HELP = "Jogs diagonally, one step in X and Y."
+
 class Stick(Gtk.DrawingArea):
     """Drag stick: a round XY pad (kind='xy') or a vertical slider (kind='z'/'a'). Reports deflection
     -1..1 (up and right positive) while touched, and 0 on release; springs back to center
@@ -137,7 +145,7 @@ class JogPad(Gtk.Overlay):
         self.mode_btns = {}
         seg = Gtk.Box(spacing=0)
         for mode, text in (("step", "Step"), ("joystick", "Joystick")):
-            b = W.button(text, lambda m=mode: self.set_mode(m), "seg")
+            b = W.button(text, lambda m=mode: self.set_mode(m), "seg", help=MODE_HELP[mode])
             self.mode_btns[mode] = b
             seg.pack_start(b, False, False, 0)
         head.pack_end(seg, False, False, 0)
@@ -164,9 +172,9 @@ class JogPad(Gtk.Overlay):
 
     # ------------------------------------------------------------ building
 
-    def _step_button(self, text, on_tap, cls="jog"):
+    def _step_button(self, text, on_tap, cls="jog", help=None):
         """A jog arrow: each tap moves one step of the selected size."""
-        b = W.button(text, lambda: self._report(on_tap()), cls)
+        b = W.button(text, lambda: self._report(on_tap()), cls, help=help)
         if self.compact:
             W.set_class(b, "compact", True)
         return b
@@ -180,25 +188,28 @@ class JogPad(Gtk.Overlay):
         for r, row in enumerate(ARROWS):
             for c, cell in enumerate(row):
                 if cell is None:
-                    b = self._step_button("Stop", lambda: self.panel.stop(), "jog")
+                    b = self._step_button("Stop", lambda: self.panel.stop(), "jog",
+                                           help="Stops the current movement now (the jog, probe or routine).")
                     W.set_class(b, "stop", True)
                 else:
                     text, dx, dy = cell
-                    b = self._step_button(text, lambda dx=dx, dy=dy: self.panel.step(dx=dx, dy=dy))
+                    b = self._step_button(text, lambda dx=dx, dy=dy: self.panel.step(dx=dx, dy=dy),
+                                           help=DIAG_HELP if dx and dy else AXIS_HELP % (
+                                               "X" if dx else "Y"))
                     self.arrow_buttons.append(b)
                 grid.attach(b, c, r, 1, 1)
         pads.pack_start(grid, False, False, 0)
         self.z_col = Gtk.Grid(row_spacing=10)
-        zp = self._step_button("Z+", lambda: self.panel.step(dz=1))
-        zm = self._step_button("Z−", lambda: self.panel.step(dz=-1))
+        zp = self._step_button("Z+", lambda: self.panel.step(dz=1), help=AXIS_HELP % "Z")
+        zm = self._step_button("Z−", lambda: self.panel.step(dz=-1), help=AXIS_HELP % "Z")
         self.z_col.attach(zp, 0, 0, 1, 1)
         self.z_col.attach(W.label("Z", "axis", xalign=0.5), 0, 1, 1, 1)
         self.z_col.attach(zm, 0, 2, 1, 1)
         self.arrow_buttons += [zp, zm]
         pads.pack_start(self.z_col, False, False, 0)
         self.a_col = Gtk.Grid(row_spacing=10)
-        ap = self._step_button("A+", lambda: self.panel.step(da=1))
-        am = self._step_button("A−", lambda: self.panel.step(da=-1))
+        ap = self._step_button("A+", lambda: self.panel.step(da=1), help=AXIS_HELP % "A")
+        am = self._step_button("A−", lambda: self.panel.step(da=-1), help=AXIS_HELP % "A")
         self.a_col.attach(ap, 0, 0, 1, 1)
         self.a_col.attach(W.label("A", "axis", xalign=0.5), 0, 1, 1, 1)
         self.a_col.attach(am, 0, 2, 1, 1)
@@ -234,7 +245,8 @@ class JogPad(Gtk.Overlay):
         row = Gtk.Box(spacing=10, homogeneous=True)
         self.speed_btns = []
         for i, name in enumerate(self.panel.view().speed_names):
-            b = W.button(name, lambda i=i: self._set_speed(i), "seg")
+            b = W.button(name, lambda i=i: self._set_speed(i), "seg",
+                         help="Top speed for the joystick and gamepad: %s." % name)
             self.speed_btns.append(b)
             row.pack_start(b, True, True, 0)
         v.pack_start(row, False, False, 0)
@@ -302,7 +314,8 @@ class JogPad(Gtk.Overlay):
                 self.dist_row.remove(b)
             self.dist_btns = []
             for i, text in enumerate(labels):
-                b = W.button(text, lambda k=i: self._set_dist(k), "seg")
+                b = W.button(text, lambda k=i: self._set_dist(k), "seg",
+                             help="Step size: each tap of an arrow moves %s." % text)
                 self.dist_btns.append(b)
                 self.dist_row.pack_start(b, True, True, 0)
             self.dist_row.show_all()

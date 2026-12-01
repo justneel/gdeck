@@ -67,10 +67,13 @@ class ToolsScreen(Gtk.Overlay):
         v.pack_start(self.cur_info, False, False, 0)
         row = Gtk.Box(spacing=12, homogeneous=True)
         self.btns = []
-        b = W.button("Change tool…", self._change, "cell")
+        b = W.button("Change tool…", self._change, "cell", help=(
+            "Manual tool change: the machine raises Z and goes to the change position, waits for "
+            "you to swap the bit, then measures it on the tool setter."))
         self.btns.append(b)
         row.pack_start(b, True, True, 0)
-        self.set_btn = W.button("", self._set_current, "cell")   # label/visibility per mode
+        self.set_btn = W.button("", self._set_current, "cell", help=(
+            "Tell gDeck which tool is in the spindle now, without moving anything."))   # label/visibility per mode
         self.set_btn.set_no_show_all(True)
         self.btns.append(self.set_btn)
         row.pack_start(self.set_btn, True, True, 0)
@@ -81,10 +84,15 @@ class ToolsScreen(Gtk.Overlay):
         v = W.vbox(10)
         v.pack_start(W.label("Tool setter", "colhead"), False, False, 0)
         row = Gtk.Box(spacing=12, homogeneous=True)
-        for text, fn in (("Measure tool", self._measure),
-                         ("Spindle reference", self._reference),
-                         ("Reset offset", self._reset)):
-            b = W.button(text, fn, "cell")
+        for text, fn, hlp in (
+                ("Measure tool", self._measure,
+                 "Measures the bit in the spindle on the tool setter and sets the tool length "
+                 "offset. The machine moves."),
+                ("Spindle reference", self._reference,
+                 "Measures the spindle nose on the tool setter with NO bit in. Tool lengths are "
+                 "measured from it. Do this once, or after moving the setter."),
+                ("Reset offset", self._reset, "Sets the tool length offset to 0.")):
+            b = W.button(text, fn, "cell", help=hlp)
             self.btns.append(b)
             row.pack_start(b, True, True, 0)
         v.pack_start(row, False, False, 0)
@@ -92,7 +100,8 @@ class ToolsScreen(Gtk.Overlay):
         v.pack_start(self.setter_info, False, False, 0)
         self.status = W.label("", "small", wrap=True)
         v.pack_start(self.status, False, False, 0)
-        self.stop_btn = W.button("Stop", tools.stop, "abort")
+        self.stop_btn = W.button("Stop", tools.stop, "abort", help=(
+            "Stops the current tool movement or measuring now."))
         v.pack_start(self.stop_btn, False, False, 0)
         body.pack_start(W.section(v), False, False, 0)
 
@@ -101,7 +110,8 @@ class ToolsScreen(Gtk.Overlay):
         head = Gtk.Box(spacing=12)
         self.table_title = W.label("Your tools", "colhead")
         head.pack_start(self.table_title, True, True, 0)
-        head.pack_end(W.button("+ Add tool", lambda: self._edit_tool(None), "seg"), False, False, 0)
+        head.pack_end(W.button("+ Add tool", lambda: self._edit_tool(None), "seg",
+                                help="Adds a tool to your list (number, name and diameter, as tracked in Setup)."), False, False, 0)
         v.pack_start(head, False, False, 0)
         self.table = W.vbox(8)
         v.pack_start(self.table, False, False, 0)
@@ -159,7 +169,8 @@ class ToolsScreen(Gtk.Overlay):
         options = [(tl.full_label(t["number"], imperial),
                     lambda n=t["number"]: self._report(self.tools.change_tool(n)))
                    for t in tl.table() if t["number"] != cur]
-        options.append(("Other tool number…", self._change_number))
+        options.append(("Other tool number…", self._change_number,
+                        "Type the number of a tool that isn't in the list."))
         self.popups.choose("Change tool", "Which tool goes in? " + go, options)
 
     def _change_number(self):
@@ -315,12 +326,15 @@ class ToolsScreen(Gtk.Overlay):
         lbl.set_hexpand(True)
         row.pack_start(lbl, True, True, 0)
         if buttons:
-            row.pack_end(W.button("Delete", lambda n=t["number"]: self._delete_tool(n), "seg"),
+            row.pack_end(W.button("Delete", lambda n=t["number"]: self._delete_tool(n), "seg",
+                                    help="Removes this tool from your list. You're asked first."),
                          False, False, 0)
             if used:
-                row.pack_end(W.button("Reset time", lambda n=t["number"]: self._reset_time(n), "seg"),
+                row.pack_end(W.button("Reset time", lambda n=t["number"]: self._reset_time(n), "seg",
+                                        help="Sets this tool's cutting time back to zero."),
                              False, False, 0)
-            row.pack_end(W.button("Edit", lambda t=dict(t): self._edit_tool(t), "seg"), False, False, 0)
+            row.pack_end(W.button("Edit", lambda t=dict(t): self._edit_tool(t), "seg",
+                                    help="Changes this tool's number, name or diameter."), False, False, 0)
         return row
 
     # ------------------------------------------------------------ drag to reorder (numbers off)
@@ -535,6 +549,9 @@ class ToolsScreen(Gtk.Overlay):
         self.spin_info.set_text(info)
         for i, label, on, start in tl.outputs():
             b = self.out_btns[i]
+            W.set_help(b, "Switches the output \"%s\" on or off.%s" % (label, (
+                " \"Start-up\" means it's switched on whenever gDeck connects (Setup › I/O)."
+                if start else "")))
             b.set_label("%s: %s%s" % (label, "ON" if on else "off" if on is not None else "?",
                                       "  (start-up)" if start else ""))
             W.set_class(b, "selected", bool(on))

@@ -21,6 +21,21 @@ from .preview import Preview  # noqa: E402
 MM_PER_IN = 25.4
 
 
+START_HELP = {
+    False: "Starts the loaded job from the beginning, after a last check. The machine moves and "
+           "the spindle starts: keep clear.",
+    True: "Carries on with the paused job from where it stopped. The machine moves again: keep "
+          "clear.",
+}
+VIEW_HELP = {
+    "top": "Look straight down on the toolpath.",
+    "front": "Look at the toolpath from the front.",
+    "iso": "Angled 3D view of the toolpath.",
+    "machine": "Zooms out to the whole machine's travel, with the job where it will really run "
+               "(from the work zero).",
+    "fit": "Zooms to fit the job.",
+}
+
 class RunScreen(Gtk.Overlay):
     def __init__(self, run, panel, popups, on_files=None, tool_text=None):
         super().__init__()
@@ -54,7 +69,9 @@ class RunScreen(Gtk.Overlay):
         self.name.set_ellipsize(3)            # end
         self.name.set_hexpand(True)
         head.pack_start(self.name, True, True, 0)
-        head.pack_end(W.button("Load file", self._files, "seg"), False, False, 0)
+        head.pack_end(W.button("Load file", self._files, "seg", help=(
+            "Pick another job file (Files screen). Cancel there brings you back with the current "
+            "file kept.")), False, False, 0)
         v.pack_start(head, False, False, 0)
         self.info = W.label("Load a file from Files (or upload one from a laptop).", "hint",
                             wrap=True)
@@ -68,7 +85,8 @@ class RunScreen(Gtk.Overlay):
         self.delete_box.connect("toggled", lambda b: self.run.set_delete_after_run(b.get_active()))
         row.pack_start(self.delete_box, False, False, 0)
         # "Start from line…" removed for now (owner, 2026-11-24); _start_from stays for later.
-        self.from_line_btn = W.button("Start from line…", self._start_from, "seg")
+        self.from_line_btn = W.button("Start from line…", self._start_from, "seg",
+                                       help="Starts the job from a line you choose.")
         v.pack_start(row, False, False, 0)
         return W.section(v)
 
@@ -83,12 +101,19 @@ class RunScreen(Gtk.Overlay):
         bar.set_margin_end(10)
         for name, text in (("top", "Top"), ("front", "Front"), ("iso", "3D"), ("machine", "Machine"),
                            ("fit", "Fit")):
-            bar.pack_start(W.button(text, lambda n=name: self.view.set_view(n), "seg"), False, False, 0)
+            bar.pack_start(W.button(text, lambda n=name: self.view.set_view(n), "seg",
+                                    help=VIEW_HELP[name]), False, False, 0)
         # Spindle load history: the cuts already run take the colour of the load (grey to red)
-        self.load_btn = W.button("Spindle load", self._toggle_load, "seg")
+        self.load_btn = W.button("Spindle load", self._toggle_load, "seg", help=(
+            "Colours the part already cut by how hard the spindle worked there: green for 10 % "
+            "load or less, through yellow to red for 90 % or more (grey: no reading). Tap again "
+            "for the normal colours. The data stays until you load another file or start the next "
+            "run."))
         bar.pack_start(self.load_btn, False, False, 0)
         # Expand: the preview takes the file card's and Feed / Spindle's room (readability).
-        self.expand_btn = W.button("Expand", self._toggle_expand, "seg")
+        self.expand_btn = W.button("Expand", self._toggle_expand, "seg", help=(
+            "Makes the preview bigger by hiding the file card and the feed / spindle overrides. "
+            "Tap again (Shrink) to bring them back."))
         bar.pack_start(self.expand_btn, False, False, 0)
         ov.add_overlay(bar)
         hint = W.label("Drag to turn · pinch to zoom · two fingers to move · double-tap to fit",
@@ -118,18 +143,23 @@ class RunScreen(Gtk.Overlay):
             g.attach(W.label(name, "colhead"), 0, r, 1, 1)
             lbl.set_hexpand(True)
             g.attach(lbl, 1, r, 1, 1)
-            g.attach(W.button("−", lambda f=fn: f(-1), "ovr"), 2, r, 1, 1)
+            g.attach(W.button("−", lambda f=fn: f(-1), "ovr",
+                                help="Lowers the %s override by 10 %%." % name.lower()), 2, r, 1, 1)
             ov.set_size_request(150, -1)
             g.attach(ov, 3, r, 1, 1)
-            g.attach(W.button("+", lambda f=fn: f(1), "ovr"), 4, r, 1, 1)
-        g.attach(W.button("Reset", lambda: self.run.feed(0), "cell"), 5, 0, 1, 2)
+            g.attach(W.button("+", lambda f=fn: f(1), "ovr",
+                                help="Raises the %s override by 10 %%." % name.lower()), 4, r, 1, 1)
+        g.attach(W.button("Reset", lambda: self.run.feed(0), "cell", help=(
+            "Sets the feed and spindle overrides back to 100 %.")), 5, 0, 1, 2)
         return W.section(g)
 
     def _controls(self):
         row = Gtk.Box(spacing=14, homogeneous=True)
-        self.start_btn = W.button("▶  Start", self._start, "go")
-        self.hold_btn = W.button("❚❚  Hold", self.run.hold, "hold")
-        self.abort_btn = W.button("■  Abort", self._abort, "abort")
+        self.start_btn = W.button("▶  Start", self._start, "go", help=START_HELP[False])
+        self.hold_btn = W.button("❚❚  Hold", self.run.hold, "hold", help=(
+            "Pauses the job: the machine decelerates and stops on the path. Start resumes it."))
+        self.abort_btn = W.button("■  Abort", self._abort, "abort", help=(
+            "Stops the job now. It can't be resumed; start again from the beginning."))
         for b in (self.start_btn, self.hold_btn, self.abort_btn):
             row.pack_start(b, True, True, 0)
         self.why = W.label("", "hint", xalign=0.5, wrap=True)   # out-of-travel reasons are long
@@ -287,6 +317,7 @@ class RunScreen(Gtk.Overlay):
         running, paused = run.running(), run.paused()
         ok, why = run.can_start()
         self.start_btn.set_label("▶  Resume" if paused else "▶  Start")
+        W.set_help(self.start_btn, START_HELP[paused])
         self.start_btn.set_sensitive(paused or ok)
         self.hold_btn.set_sensitive(running and not paused)
         self.abort_btn.set_sensitive(running)

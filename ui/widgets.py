@@ -6,7 +6,9 @@ full-screen window, nothing for the window manager to misplace, and they work of
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, Gtk  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+
+from .help import COMMON
 
 CSS = b"""
 window, .screen { background-color: #16191d; color: #e8ecef; }
@@ -48,6 +50,7 @@ combobox button { background-color: #305578; min-height: 64px; }
 combobox cellview, combobox label, menuitem label, menu menuitem { font-size: 32px; }
 .popup-shade { background-color: rgba(0, 0, 0, 0.72); }
 .popup { background-color: #22282e; border: 3px solid #5d6b77; border-radius: 10px; padding: 24px; }
+.popup.help-tip { border: 2px solid #8a9aa8; padding: 14px 18px; }
 .display { background-color: #0d0f12; border: 2px solid #3a4b59; padding: 16px; }
 .display label, label.display { font-size: 48px; }
 .banner { background-color: #2a2f35; padding: 10px 16px; }
@@ -201,15 +204,24 @@ def _long_press_help(b):
         if _help_popups is None:
             return
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-        from .help import clean, help_for
-        _help_popups.help(clean(b.get_label()) or "Help", help_for(b.get_label()))
+        from .help import GENERIC, clean
+        _help_popups.help(clean(b.get_label()) or "Help", getattr(b, "help_text", None) or GENERIC,
+                          anchor=b)
     g.connect("pressed", pressed)
     b._long_press = g            # PyGObject: keep the gesture alive with the button
 
 
-def button(text, on_click=None, *classes):
+def set_help(b, text):
+    """What a long press on this button says. Set by the screen that owns the button (never looked
+    up from its label: two buttons with the same label can do different things)."""
+    b.help_text = text
+    return b
+
+
+def button(text, on_click=None, *classes, help=None):
     b = Gtk.Button(label=text)
     style(b, *classes)
+    set_help(b, help)
     if on_click:
         b.connect("clicked", lambda _b: on_click())
     _long_press_help(b)
@@ -300,26 +312,103 @@ class Popups:
         self.current = shade
         return box
 
-    def help(self, title, text):
-        """A help card ON TOP of whatever is showing (an open dialog stays open underneath)."""
-        shade = style(Gtk.EventBox(), "popup-shade")
-        box = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24), "popup")
-        box.set_halign(Gtk.Align.CENTER)
-        box.set_valign(Gtk.Align.CENTER)
-        box.set_size_request(860, -1)
-        box.pack_start(label(title, "title"), False, False, 0)
-        box.pack_start(label(text, wrap=True), False, False, 0)
+    HELP_WIDTH = 520
+    HELP_FADE_S = 0.4
 
-        def done():
-            self.overlay.remove(shade)
-            shade.destroy()
-            if getattr(self, "help_current", None) is shade:
-                self.help_current = None
-        box.pack_start(self._buttons(("OK", done, ("value",))), False, False, 0)
-        shade.add(box)
+    @staticmethod
+    def help_seconds(text):
+        """How long a help tip stays: a couple of seconds, plus reading time for longer text."""
+        return 2.5 + len(text) / 14.0
+
+    def help(self, title, text, anchor=None):
+        """A small help tip near `anchor` (the long-pressed button): no buttons, stays a while
+        (longer for longer text), then fades. A tap anywhere (inside or outside it) fades it now.
+        It sits above whatever is showing, so an open dialog stays open underneath."""
+        self.help_dismiss(now=True)
+        shade = Gtk.EventBox()
+        shade.set_visible_window(False)
+        shade.set_above_child(True)
+        shade.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.TOUCH_MASK)
+        card = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "popup", "help-tip")
+        card.set_size_request(self.HELP_WIDTH, -1)
+        card.pack_start(label(title, "title"), False, False, 0)
+        card.pack_start(label(text, wrap=True), False, False, 0)
+        card.set_halign(Gtk.Align.START)
+        card.set_valign(Gtk.Align.START)
+        card.show_all()                      # (so its height can be measured)
+        x, y = self._help_position(card, anchor)
+        card.set_margin_start(x)
+        card.set_margin_top(y)
+        shade.add(card)
+        shade.connect("button-press-event", lambda *_: self.help_dismiss() or True)
         self.overlay.add_overlay(shade)
         shade.show_all()
         self.help_current = shade
+        self._help_timer = GLib.timeout_add(int(self.help_seconds(text) * 1000), self._help_fade)
+
+    def _help_position(self, card, anchor):
+        """Top-left of the tip in overlay coordinates: under the button (above it when there's no
+        room), kept on screen."""
+        ow, oh = self.overlay.get_allocated_width(), self.overlay.get_allocated_height()
+        w = self.HELP_WIDTH
+        _min, h = card.get_preferred_height_for_width(w)
+        if anchor is None or oh <= 1:
+            return max(0, (ow - w) // 2), max(0, (oh - h) // 3)
+        pos = anchor.translate_coordinates(self.overlay, 0, 0)
+        ax, ay = pos if pos else (0, 0)
+        aw, ah = anchor.get_allocated_width(), anchor.get_allocated_height()
+        x = min(max(8, ax + aw // 2 - w // 2), max(8, ow - w - 8))
+        y = ay + ah + 10
+        if y + h > oh - 8:
+            y = max(8, ay - h - 10)
+        return int(x), int(y)
+
+    def _help_fade(self):
+        """Start fading the tip (timer fired or tapped)."""
+        self._help_timer = None
+        shade = getattr(self, "help_current", None)
+        if shade is None:
+            return False
+        steps = max(1, int(self.HELP_FADE_S / 0.03))
+        state = {"i": 0}
+
+        def tick():
+            state["i"] += 1
+            shade.set_opacity(max(0.0, 1.0 - state["i"] / steps))
+            if state["i"] >= steps:
+                self._help_remove(shade)
+                return False
+            return True
+        self._help_fading = GLib.timeout_add(30, tick)
+        return False
+
+    def help_dismiss(self, now=False):
+        """Fade the tip away (now=True: remove it at once)."""
+        t = getattr(self, "_help_timer", None)
+        if t is not None:
+            GLib.source_remove(t)
+            self._help_timer = None
+        if getattr(self, "help_current", None) is None or getattr(self, "_help_fading", None):
+            if now:
+                self._help_remove(getattr(self, "help_current", None))
+            return
+        if now:
+            self._help_remove(self.help_current)
+        else:
+            self._help_fade()
+
+    def _help_remove(self, shade):
+        f = getattr(self, "_help_fading", None)
+        if f is not None:
+            GLib.source_remove(f)
+            self._help_fading = None
+        if shade is None:
+            return
+        if shade.get_parent() is self.overlay:
+            self.overlay.remove(shade)
+        shade.destroy()
+        if getattr(self, "help_current", None) is shade:
+            self.help_current = None
 
     def close(self):
         if self.current is not None:
@@ -328,9 +417,10 @@ class Popups:
             self.current = None
 
     def _buttons(self, *pairs):
+        """pairs: (text, fn, classes[, help])."""
         row = Gtk.Box(spacing=18, homogeneous=True)
-        for text, fn, cls in pairs:
-            row.pack_start(button(text, fn, "big", *cls), True, True, 0)
+        for text, fn, cls, *h in pairs:
+            row.pack_start(button(text, fn, "big", *cls, help=h[0] if h else None), True, True, 0)
         return row
 
     # ------------------------------------------------------------ message / confirm
@@ -344,10 +434,11 @@ class Popups:
             self.close()
             if on_close:
                 on_close()
-        v.pack_start(self._buttons(("OK", ok, ())), False, False, 0)
+        v.pack_start(self._buttons(("OK", ok, (), COMMON["ok"])), False, False, 0)
         self._show(v)
 
-    def confirm(self, title, text, on_yes, yes="Yes", no="No", extra=None):
+    def confirm(self, title, text, on_yes, yes="Yes", no="No", extra=None, yes_help=None,
+                no_help=None):
         """extra: a widget shown under the text (e.g. a checkbox the caller reads in on_yes)."""
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
         v.pack_start(label(title, "title"), False, False, 0)
@@ -358,10 +449,11 @@ class Popups:
         def go():
             self.close()
             on_yes()
-        v.pack_start(self._buttons((no, self.close, ()), (yes, go, ("value",))), False, False, 0)
+        v.pack_start(self._buttons((no, self.close, (), no_help or COMMON["no"]),
+                                   (yes, go, ("value",), yes_help or COMMON["yes"])), False, False, 0)
         self._show(v)
 
-    def card(self, title, content, on_yes, yes="Yes", no="Cancel"):
+    def card(self, title, content, on_yes, yes="Yes", no="Cancel", yes_help=None, no_help=None):
         """A popup with your own widget under the title and No / Yes buttons."""
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         v.pack_start(label(title, "title"), False, False, 0)
@@ -370,7 +462,8 @@ class Popups:
         def go():
             self.close()
             on_yes()
-        v.pack_start(self._buttons((no, self.close, ()), (yes, go, ("value",))), False, False, 0)
+        v.pack_start(self._buttons((no, self.close, (), no_help or COMMON["no"]),
+                                   (yes, go, ("value",), yes_help or COMMON["yes"])), False, False, 0)
         self._show(v)
 
     # ------------------------------------------------------------ number pad
@@ -401,28 +494,30 @@ class Popups:
                 on_value(val, box.get_active())
             else:
                 on_value(val)
-        v.pack_start(self._buttons(("Cancel", self.close, ()), ("OK", ok, ("value",))), False, False, 0)
+        v.pack_start(self._buttons(("Cancel", self.close, (), COMMON["cancel"]),
+                                   ("OK", ok, ("value",), COMMON["ok_value"])), False, False, 0)
         self._show(v)
         return pad
 
     # ------------------------------------------------------------ list of choices
 
     def choose(self, title, prompt, options):
-        """options: [(label, fn)]; tapping one closes the popup and calls fn()."""
+        """options: [(label, fn) or (label, fn, help)]; tapping one closes the popup and calls fn()."""
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         v.pack_start(label(title, "title"), False, False, 0)
         if prompt:
             v.pack_start(label(prompt, wrap=True), False, False, 0)
         grid = Gtk.Grid(row_spacing=12, column_spacing=12, column_homogeneous=True)
-        for i, (text, fn) in enumerate(options):
-            grid.attach(button(text, lambda fn=fn: (self.close(), fn()), "big"), i % 2, i // 2, 1, 1)
+        for i, (text, fn, *h) in enumerate(options):
+            grid.attach(button(text, lambda fn=fn: (self.close(), fn()), "big",
+                               help=h[0] if h else COMMON["choice"]), i % 2, i // 2, 1, 1)
         sw = drag_scroll(Gtk.ScrolledWindow())
         sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         sw.set_propagate_natural_height(True)
         sw.set_max_content_height(1100)
         sw.add(grid)
         v.pack_start(sw, False, False, 0)
-        v.pack_start(self._buttons(("Cancel", self.close, ())), False, False, 0)
+        v.pack_start(self._buttons(("Cancel", self.close, (), COMMON["cancel"])), False, False, 0)
         self._show(v)
 
     # ------------------------------------------------------------ diameter picker
@@ -467,7 +562,8 @@ class Popups:
             head = Gtk.Box(spacing=12)
             head.pack_start(label(title, "title"), True, True, 0)
             for text, imp in (("mm", False), ("in", True)):
-                b = button(text, lambda imp=imp: (state.update(imperial=imp), build()), "seg")
+                b = button(text, lambda imp=imp: (state.update(imperial=imp), build()), "seg",
+                           help="Shows the diameters in %s." % ("inches" if imp else "millimetres"))
                 set_class(b, "selected", state["imperial"] == imp)
                 head.pack_start(b, False, False, 0)
             v.pack_start(head, False, False, 0)
@@ -480,7 +576,9 @@ class Popups:
             if allow_none:
                 opts.append(("None", lambda: done(0.0), not initial_mm))
             for i, (text, fn, sel) in enumerate(opts):
-                b = button(text, fn, "big")
+                b = button(text, fn, "big", help=(
+                    "Another diameter: type it in." if text == "Other…" else
+                    "No diameter." if text == "None" else "Uses this diameter."))
                 set_class(b, "selected", sel)
                 grid.attach(b, i % 3, i // 3, 1, 1)
             v.pack_start(grid, False, False, 0)
@@ -488,7 +586,7 @@ class Popups:
                 if box.get_parent() is not None:      # rebuilt for the other unit: move it over
                     box.get_parent().remove(box)
                 v.pack_start(box, False, False, 0)
-            v.pack_start(self._buttons(("Cancel", self.close, ())), False, False, 0)
+            v.pack_start(self._buttons(("Cancel", self.close, (), COMMON["cancel"])), False, False, 0)
             self._show(v)
         build()
     # ------------------------------------------------------------ keyboard
@@ -503,7 +601,8 @@ class Popups:
         def ok():
             self.close()
             on_text(kb.text)
-        v.pack_start(self._buttons(("Cancel", self.close, ()), ("OK", ok, ("value",))), False, False, 0)
+        v.pack_start(self._buttons(("Cancel", self.close, (), COMMON["cancel"]),
+                                   ("OK", ok, ("value",), COMMON["ok_value"])), False, False, 0)
         self._show(v)
         return kb
 
@@ -523,12 +622,14 @@ class NumberPad(Gtk.Box):
         grid = Gtk.Grid(row_spacing=10, column_spacing=10, column_homogeneous=True)
         for r, row in enumerate(self.KEYS):
             for c, k in enumerate(row):
-                b = button(k, lambda k=k: self.press(k), "key")
+                b = button(k, lambda k=k: self.press(k), "key", help=(
+                    "Changes the sign of the number." if k == "±" else
+                    "Adds a decimal point." if k == "." else "Types this digit."))
                 if (k == "±" and not negative) or (k == "." and integer):
                     b.set_sensitive(False)
                 grid.attach(b, c, r, 1, 1)
-        grid.attach(button("⌫", lambda: self.press("back"), "key"), 0, 4, 2, 1)
-        grid.attach(button("C", lambda: self.press("clear"), "key"), 2, 4, 1, 1)
+        grid.attach(button("⌫", lambda: self.press("back"), "key", help=COMMON["backspace"]), 0, 4, 2, 1)
+        grid.attach(button("C", lambda: self.press("clear"), "key", help=COMMON["clear"]), 2, 4, 1, 1)
         self.pack_start(grid, False, False, 0)
 
     def press(self, k):
@@ -565,6 +666,11 @@ class NumberPad(Gtk.Box):
 class Keyboard(Gtk.Box):
     """Android-style keyboard (ui.keyboard.KeyboardModel): letters, ?123 and =\\< symbol pages."""
     UNITS = 20                    # grid width: a normal key is 2 units, ⇧/⌫/page keys 3
+    KEY_HELP = {"shift": "Capital letters for the next letter. Tap twice to keep them on.",
+                "back": COMMON["backspace"], "space": "Types a space.",
+                "page:?123": "Shows numbers and common symbols.",
+                "page:=\\<": "Shows more symbols.",
+                "page:abc": "Back to the letters."}
 
     def __init__(self, initial="", max_len=None, on_change=None, display=True, caps=False):
         """on_change(text) after every key; display=False leaves out the text line (the caller
@@ -602,7 +708,8 @@ class Keyboard(Gtk.Box):
             col = (self.UNITS - total) // 2
             for k in row:
                 w = self._width(k)
-                b = button(self.model.label(k), lambda k=k: self.press(k), "key")
+                b = button(self.model.label(k), lambda k=k: self.press(k), "key",
+                           help=self.KEY_HELP.get(k, COMMON["key"]))
                 if k == "shift" and self.model.shift != "off":
                     set_class(b, "selected", True)
                 self.grid.attach(b, col, r, w, 1)

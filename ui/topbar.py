@@ -24,7 +24,9 @@ class TopBar(Gtk.Box):
         self.info = W.label("", "hint")
         self.pack_start(self.info, False, False, 0)
         if on_exit:
-            self.pack_end(W.button("Exit", on_exit, "seg"), False, False, 0)
+            self.pack_end(W.button("Exit", on_exit, "seg", help=(
+                "Shut the touchscreen down, or reboot it (the start-up selector shows after a "
+                "reboot).")), False, False, 0)
 
     def refresh(self, v, tool=""):
         """v: MachinePanel.view(); tool: e.g. "T3 · 41.2 mm"."""

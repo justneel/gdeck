@@ -21,6 +21,7 @@ from ui.controller import gcode_layer  # noqa: E402
 from comm.gcode.toolpath import build, fmt_duration  # noqa: E402
 
 from .. import widgets as W  # noqa: E402
+from ..help import COMMON  # noqa: E402
 from ..topbar import TopBar  # noqa: E402
 from . import logic as F  # noqa: E402
 
@@ -38,6 +39,11 @@ list.files row:selected { background-color: #1f4b3e; border-color: #6fd58a; }
 .sharebanner .baddr { font-size: 40px; font-weight: bold; color: #6fd58a; }
 """
 
+SOURCE_HELP = {
+    "jobs": "The G-code files on the touchscreen.",
+    "usb": "Files on a plugged-in USB stick.",
+    "trash": "Deleted job files. Empty it, or restore a file.",
+}
 SOURCES = (("jobs", "Job files"), ("usb", "USB stick"), ("trash", "Trash"))
 MAX_INFO_LINES = 400000          # bigger files: no toolpath scan for the info card
 
@@ -92,7 +98,8 @@ class FilesScreen(Gtk.Box):
         seg = Gtk.Box(spacing=0, homogeneous=True)
         self.src_btns = {}
         for key, text in SOURCES:
-            b = W.button(text, lambda k=key: self.set_source(k), "seg")
+            b = W.button(text, lambda k=key: self.set_source(k), "seg",
+                         help=SOURCE_HELP[key])
             self.src_btns[key] = b
             seg.pack_start(b, True, True, 0)
         body.pack_start(seg, False, False, 0)
@@ -101,16 +108,18 @@ class FilesScreen(Gtk.Box):
         # "Cancel" back to the Run screen when Files was opened from its "Load file" (owner,
         # 2026-11-24: no way back out). Hidden when Files was opened from the bottom bar.
         self._return = None
-        self.back_btn = W.button("Cancel", lambda: self._return and self._return(), "seg")
+        self.back_btn = W.button("Cancel", lambda: self._return and self._return(), "seg",
+                                help="Goes back to the Run screen with the current file kept.")
         self.back_btn.set_no_show_all(True)
         nav.pack_start(self.back_btn, False, False, 0)
-        self.up_btn = W.button("↑ Up", self._up, "seg")
+        self.up_btn = W.button("↑ Up", self._up, "seg", help="Goes up one folder.")
         nav.pack_start(self.up_btn, False, False, 0)
         self.where = W.label("", "hint")
         self.where.set_ellipsize(1)        # start
         self.where.set_hexpand(True)
         nav.pack_start(self.where, True, True, 0)
-        self.sort_btn = W.button("", self._toggle_sort, "seg")
+        self.sort_btn = W.button("", self._toggle_sort, "seg", help=(
+            "Switches the list between newest first and A–Z."))
         nav.pack_end(self.sort_btn, False, False, 0)
         body.pack_start(nav, False, False, 0)
 
@@ -266,13 +275,16 @@ class FilesScreen(Gtk.Box):
                 self.card_title.set_text("Trash")
                 self.card_info.set_text("Tap a file to restore it or delete it for good.")
                 if self.trash.items():
-                    self._action("Empty trash", self._empty_trash, "abort")
+                    self._action("Empty trash", self._empty_trash, "abort",
+                                 "Deletes everything in the trash for good.")
             else:
                 self.card_title.set_text(d["name"])
                 self.card_info.set_text("From %s" % d["from"])
                 # primary on the right (owner, 2026-11-24)
-                self._action("Delete forever", lambda: self._purge(d), "abort")
-                self._action("Restore", lambda: self._restore(d), "value")
+                self._action("Delete forever", lambda: self._purge(d), "abort",
+                             "Deletes this file for good. It can't be restored.")
+                self._action("Restore", lambda: self._restore(d), "value",
+                             "Puts this file back where it was deleted from.")
         elif d is None:
             self.card_title.set_text("No file selected")
             self.card_info.set_text("Tap a file to see its size and run time.")
@@ -286,14 +298,17 @@ class FilesScreen(Gtk.Box):
             self._load_info(d)
             # primary (Load) on the right, Delete / Copy on the left (owner, 2026-11-24)
             if self.source == "usb":
-                self._action("Copy to job files", lambda: self._copy(d), "value")
+                self._action("Copy to job files", lambda: self._copy(d), "value",
+                             "Copies this file from the USB stick to the touchscreen's job files.")
             else:
-                self._action("Delete", lambda: self._delete(d), "abort")
-            self._action("Load", lambda: self._load(d), "go")
+                self._action("Delete", lambda: self._delete(d), "abort",
+                             "Moves this file to the trash. You can restore it from there.")
+            self._action("Load", lambda: self._load(d), "go",
+                         "Loads this file on the Run screen.")
         self.actions.show_all()
 
-    def _action(self, text, fn, style):
-        b = W.button(text, fn, "big", style)
+    def _action(self, text, fn, style, help=None):
+        b = W.button(text, fn, "big", style, help=help)
         b.set_size_request(-1, 96)
         self.actions.pack_start(b, True, True, 0)
 
@@ -448,5 +463,5 @@ def pick_file(popups, title, on_path, folder=None):
     v.pack_start(sw, True, True, 0)
     if not paths:
         v.pack_start(W.label("No G-code files in the job files yet.", "hint"), False, False, 0)
-    v.pack_start(W.button("Cancel", popups.close, "big"), False, False, 0)
+    v.pack_start(W.button("Cancel", popups.close, "big", help=COMMON["cancel"]), False, False, 0)
     popups._show(v)

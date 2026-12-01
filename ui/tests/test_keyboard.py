@@ -71,17 +71,31 @@ class DiameterTests(unittest.TestCase):
 
 
 class HelpTests(unittest.TestCase):
-    """Long-press help texts (ui/help.py)."""
+    """Long-press help (ui/help.py): the text belongs to the button, never to its label."""
 
-    def test_lookup(self):
-        from ui.help import GENERIC, help_for
-        self.assertIn("Homes Z first", help_for("⌂  Home all"))
-        self.assertIn("job", help_for("▶  Start"))
-        self.assertIn("output", help_for("Dust: ON  (start-up)"))
-        self.assertIn("new bit", help_for("Done: T3 is in"))
-        self.assertIn("motor", help_for("Reset Z"))
-        self.assertIn("Jogs", help_for("X+"))
-        self.assertEqual(help_for("Something new"), GENERIC)
+    def test_no_label_lookup(self):
+        import ui.help as H
+        self.assertFalse(hasattr(H, "help_for"))
+        self.assertTrue(H.GENERIC and H.COMMON["cancel"])
+
+    def test_same_label_different_help(self):
+        try:
+            from ui import widgets as W
+        except Exception:                       # no GTK on this machine
+            self.skipTest("GTK not available")
+        a = W.button("Edit", None, help="Edits a tool.")
+        b = W.button("Edit", None, help="Edits a macro.")
+        c = W.button("Edit", None)
+        self.assertEqual((a.help_text, b.help_text, c.help_text),
+                         ("Edits a tool.", "Edits a macro.", None))
+
+    def test_tip_seconds_grow_with_text(self):
+        try:
+            from ui.widgets import Popups
+        except Exception:
+            self.skipTest("GTK not available")
+        self.assertLess(Popups.help_seconds("Short."), Popups.help_seconds("x" * 300))
+        self.assertGreaterEqual(Popups.help_seconds(""), 2.0)
 
 
 if __name__ == "__main__":

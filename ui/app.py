@@ -29,7 +29,8 @@ from comm import link as L  # noqa: E402
 from comm import controllers  # noqa: E402
 
 from . import features  # noqa: E402
-from . import widgets as W  # noqa: E402
+from . import widgets as W
+from .help import COMMON  # noqa: E402
 from .files import logic as F  # noqa: E402
 from .files.screen import FilesScreen, pick_file  # noqa: E402
 from .gamepad import Gamepad  # noqa: E402
@@ -238,10 +239,15 @@ class App:
                 "" if why == "Home first" else " and idle (now: %s)" % why) + hint
         v.pack_start(W.label(hint, "hint", wrap=True), False, False, 0)
         row = Gtk.Box(spacing=18, homogeneous=True)
-        row.pack_start(W.button("Shut down", self._shutdown, "big"), True, True, 0)
-        row.pack_start(W.button("Reboot", self._reboot, "big"), True, True, 0)
+        row.pack_start(W.button("Shut down", self._shutdown, "big", help=(
+            "Shuts the touchscreen computer down safely. Wait until the screen goes dark before "
+            "switching the machine off.")), True, True, 0)
+        row.pack_start(W.button("Reboot", self._reboot, "big", help=(
+            "Restarts the touchscreen computer. The start-up selector shows when it's back, where "
+            "you can pick stock RTS-X or gDeck.")), True, True, 0)
         v.pack_start(row, False, False, 0)
-        v.pack_start(W.button("Cancel", self.popups.close, "big"), False, False, 0)
+        v.pack_start(W.button("Cancel", self.popups.close, "big", help=COMMON["cancel"]),
+                     False, False, 0)
         self.popups._show(v)
 
     def _files_from_run(self):
@@ -403,9 +409,13 @@ class App:
                                    "title" if err else ""), True, True, 0)
             if err and m is not None:
                 row.pack_start(W.button("Reset %s" % name, lambda i=i: m.reset_motor(i), "big",
-                                        "value"), False, False, 0)
+                                        "value", help=(
+                                            "Clears this motor's error (closed-loop drive) so it "
+                                            "can move again. Check the axis is free first. You'll "
+                                            "need to home again.")), False, False, 0)
             v.pack_start(row, False, False, 0)
-        v.pack_start(self.popups._buttons(("Dismiss", self.popups.close, ())), False, False, 0)
+        v.pack_start(self.popups._buttons(("Dismiss", self.popups.close, (),
+                                                      "Closes this. Anything still in error stays in error.")), False, False, 0)
         self.popups._show(v)
         self._motor_popup = self.popups.current
 
@@ -467,7 +477,8 @@ class App:
         v.pack_start(W.label("Moving to %g mm from home, then: %s." % (self.panel.park_clearance(),
                                                                      verb.lower()), wrap=True),
                      False, False, 0)
-        v.pack_start(W.button("Stop (don't %s)" % verb.lower(), stop, "big"), False, False, 0)
+        v.pack_start(W.button("Stop (don't %s)" % verb.lower(), stop, "big",
+                              help="Stops the parking move and doesn't %s." % verb.lower()), False, False, 0)
         self.popups._show(v)
 
     # ------------------------------------------------------------ run
@@ -568,7 +579,8 @@ class App:
         def cancel():
             self.idle.cancel()
             self._idle_close()
-        v.pack_start(self.popups._buttons(("Cancel", cancel, ("value",))), False, False, 0)
+        v.pack_start(self.popups._buttons(("Cancel", cancel, ("value",),
+                                                      "Keeps the machine on and restarts the idle timer.")), False, False, 0)
         self.popups._show(v)
         self._idle_popup = self.popups.current
 
