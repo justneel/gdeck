@@ -399,7 +399,7 @@ class UploadServer:
 
     def _start_tls(self):
         """HTTPS on tls_port, same handler. A failure only leaves HTTPS off."""
-        if not self.tls_port or self.make_cert is None:
+        if self.tls_port is None or self.make_cert is None:
             return
         try:
             files = self.make_cert()
