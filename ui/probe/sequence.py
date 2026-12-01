@@ -6,7 +6,7 @@ the direction (ix, iy) of comm.routines.probing.CORNERS. Every number is taken f
 comm.routines.probing.plan() and the same formulas as Probing.service(), so the picture is the
 route the routine drives (ui/tests/test_probe_sequence.py checks it against the routine itself).
 
-Camera (ui/probe/anim.py): always from the front, square to the stock, tilted down.
+Camera (ui/probe/anim.py): from the front, tilted down and turned sideways toward the touched faces.
 """
 import math
 from dataclasses import dataclass, field
