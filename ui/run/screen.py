@@ -85,7 +85,7 @@ class RunScreen(Gtk.Overlay):
                            ("fit", "Fit")):
             bar.pack_start(W.button(text, lambda n=name: self.view.set_view(n), "seg"), False, False, 0)
         # Spindle load history: the cuts already run take the colour of the load (grey to red)
-        self.load_btn = W.button("Load", self._toggle_load, "seg")
+        self.load_btn = W.button("Spindle load", self._toggle_load, "seg")
         bar.pack_start(self.load_btn, False, False, 0)
         # Expand: the preview takes the file card's and Feed / Spindle's room (readability).
         self.expand_btn = W.button("Expand", self._toggle_expand, "seg")
