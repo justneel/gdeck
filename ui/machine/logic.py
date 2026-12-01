@@ -49,7 +49,6 @@ def motor_error_rows(errors, rotary=False):
 
 SPEED_NAMES = ("Slow", "Medium", "Fast")   # joystick top speed -> store jog_speeds[0..2]
 STEP_SPEED_INDEX = 1                       # step jogs use jog_speeds[1] ("Medium")
-UNHOMED_SPEED_INDEX = 0                    # before homing every jog is capped at jog_speeds[0]
 MOVING_SYSMODES = (P.SysMode.JOG_DISTANCE, P.SysMode.JOG_SPEED)
 
 JOG_LOCKED_JOB = "Jogging disabled while a program is running"
@@ -83,7 +82,7 @@ class View:
     can_move: bool = False   # zero / go-to / park / step jog
     move_reason: str = ""
     can_jog: bool = False
-    jog_note: str = ""       # e.g. "Not homed: jogging is capped at Slow"
+    jog_note: str = ""       # e.g. "Not homed: soft limits don't apply."
     jog_locked: str = ""     # overlay text over the jog area ("" = not locked)
     routine: str = ""        # what a running routine is doing (homing ...)
     distances: list = field(default_factory=list)   # labels for the step buttons
@@ -229,7 +228,7 @@ class MachinePanel:
         if m is not None and m.routine is not None:
             v.routine = m.routine.status
         if v.can_jog and not self.all_homed():
-            v.jog_note = "Not homed: jogging is capped at Slow and soft limits don't apply."
+            v.jog_note = "Not homed: soft limits don't apply."
         elif not v.can_jog and m is not None and st is not None and not v.jog_locked:
             v.jog_note = "Jogging needs the machine idle."
         queued = getattr(m, "steps_pending", 0) - 1 if m is not None else 0
@@ -450,10 +449,8 @@ class MachinePanel:
         return ("%g" % d) + ('"' if units == "in" else "")
 
     def _speed(self, index):
-        """Store jog speed (mm/min) in controller units; capped at Slow until homed.
+        """Store jog speed (mm/min) in controller units.
         TODO(hw): that 0x24 / 0x20 speeds follow G20/G21 like the other jog values."""
-        if not self.all_homed():
-            index = min(index, UNHOMED_SPEED_INDEX)
         mm = self.store.get("jog_speeds")[index]
         return mm / MM_PER_IN if self.units() == "in" else mm
 

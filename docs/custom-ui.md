@@ -164,8 +164,7 @@ the UI switches to Run and shows a full-screen card.
   Zero XY, Zero all, Go to XY 0, Park, Home all. Homing asks first, then runs
   `comm.controllers.rts.homing.Homing` (Z, X, Y, then A); the line under the buttons says what it is doing.
 - **Jog** (`ui/jogpad.py`): Step (arrows with diagonals, Stop, Z / A columns, step sizes from Setup)
-  or Joystick (drag stick and sliders, Slow / Medium / Fast). Before homing every jog is capped at
-  Slow. While a program or routine runs the area is covered (see the wishlist table).
+  or Joystick (drag stick and sliders, Slow / Medium / Fast). Jog speed isn't limited before homing. While a program or routine runs the area is covered (see the wishlist table).
 - **Macros:** the first 4 assigned macros, and All macros (12 slots: run, rename, Edit G-code,
   clear). Edit G-code is the job G-code line editor (`ui/gcode_keys.LinesEditor`): MDI keys, Enter
   per line, checked on Save and written to `~/gcode/macros/<name>.nc`; Load file copies a file in

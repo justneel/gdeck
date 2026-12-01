@@ -105,8 +105,8 @@ class Readiness(unittest.TestCase):
         self.assertFalse(v.can_move)
         self.assertEqual(rig.panel.zero("X"), "Home first")
         self.assertEqual(rig.sent(0x13), [])
-        self.assertTrue(v.can_jog)                       # jogging allowed, capped at Slow
-        self.assertIn("capped at Slow", v.jog_note)
+        self.assertTrue(v.can_jog)                       # jogging allowed, any speed
+        self.assertIn("soft limits", v.jog_note)
 
     def test_homed_is_ready(self):
         rig = Rig(homed=True)
@@ -400,11 +400,11 @@ class Jogging(unittest.TestCase):
         self.assertTrue(v.can_move)
         self.assertEqual(rig.panel.zero("X"), "Wait for the jog to finish.")
 
-    def test_unhomed_step_is_capped_at_slow(self):
+    def test_unhomed_step_not_capped(self):
         rig = Rig()
         rig.panel.step(dz=1)
         speed = struct.unpack("<5f", rig.sent(0x20)[-1])[4]
-        self.assertEqual(speed, rig.store.get("jog_speeds")[0])
+        self.assertEqual(speed, rig.store.get("jog_speeds")[rig.panel.speed_level])
 
     def test_step_never_jogs_continuously(self):
         rig = Rig(homed=True)
@@ -444,11 +444,11 @@ class Jogging(unittest.TestCase):
         rig.panel.stick(a=1.0)
         self.assertEqual(rig.sent(0x21), [])
 
-    def test_unhomed_stick_capped_at_slow(self):
+    def test_unhomed_stick_not_capped(self):
         rig = Rig()
         rig.panel.set_speed_level(2)
         rig.panel.stick(x=1.0)
-        self.assertEqual(struct.unpack("<f", rig.sent(0x24)[-1])[0], rig.store.get("jog_speeds")[0])
+        self.assertEqual(struct.unpack("<f", rig.sent(0x24)[-1])[0], rig.store.get("jog_speeds")[2])
 
     def test_jog_choices_are_remembered(self):
         rig = Rig(homed=True)
