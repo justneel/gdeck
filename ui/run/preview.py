@@ -38,6 +38,8 @@ import cairo  # noqa: E402
 
 from comm.gcode.toolpath import SPEED_MAIN, SPEED_MEDIUM, SPEED_RAPID, SPEED_SLOW, speed_groups  # noqa: E402
 
+from .logic import LOAD_HIGH, LOAD_LOW, LOAD_STEPS, load_step  # noqa: E402
+
 INTERACTIVE_SEGMENTS = 12000
 WIDTH_MIN, WIDTH_MAX = 1.2, 2.8                           # cut line width, px
 WIDTH_SAMPLES = 8000                                      # segments looked at to pick the width
@@ -50,6 +52,13 @@ CUT_RGB = ((SPEED_MAIN, (0.25, 0.5, 1.0)),                # blue, drawn first (m
            (SPEED_SLOW, (1.0, 0.3, 0.3)),                 # red
            (SPEED_RAPID, RAPID_RGB))                      # fast G1 travel
 DONE_RGB = (0.38, 0.4, 0.43)
+LOAD_RGB = (1.0, 0.2, 0.2)                                # spindle load >= 90 %
+
+
+def load_color(step):
+    """Grey (step 0) to red (last step)."""
+    t = step / (LOAD_STEPS - 1)
+    return tuple(DONE_RGB[i] + (LOAD_RGB[i] - DONE_RGB[i]) * t for i in range(3))
 
 
 def depth_levels(tp, idx, levels=DEPTH_LEVELS):
@@ -135,6 +144,9 @@ class Preview(Gtk.DrawingArea):
         self.fit_target = "job"           # what fit() frames: "job" | "machine" (envelope + job)
         self._groups = None               # (tp id, speed_groups(tp))
         self._levels = None               # (tp id, {speed group: depth_levels})
+        self.show_load = False            # colour the cuts already run by spindle load
+        self.load_by_line = {}            # file line -> highest spindle load % (RunPanel's dict)
+        self.load_version = 0             # changes when the colours would
         self._width = WIDTH_MAX           # cut line width for the last full drawing, px
         self._size = None
         self.set_size_request(-1, 600)
@@ -181,6 +193,19 @@ class Preview(Gtk.DrawingArea):
         self.done_line = 0
         self._auto_fit = True
         self.fit()
+
+    def set_load(self, by_line, version):
+        """The spindle load history to colour by (shown only while show_load is on)."""
+        self.load_by_line = by_line
+        if version != self.load_version:
+            self.load_version = version
+            if self.show_load:
+                self._invalidate()
+
+    def set_show_load(self, on):
+        if bool(on) != self.show_load:
+            self.show_load = bool(on)
+            self._invalidate()
 
     def set_envelope(self, lo, hi):
         """Machine travel box in work coordinates (None, None = unknown)."""
@@ -271,7 +296,8 @@ class Preview(Gtk.DrawingArea):
             cr.show_text(text)
             return
         key = (w, h, self.yaw, self.pitch, self.scale, tuple(self.pan), self.done_line,
-               self.interacting, self.envelope, id(self.tp))
+               self.interacting, self.envelope, id(self.tp), self.show_load,
+               self.load_version if self.show_load else 0)
         if self._cache is None or self._cache[0] != key:
             surf = cairo.ImageSurface(cairo.FORMAT_RGB24, max(w, 1), max(h, 1))
             self._render(cairo.Context(surf), w, h)
@@ -280,6 +306,8 @@ class Preview(Gtk.DrawingArea):
         cr.paint()
         self._draw_tool(cr)
         self._draw_height_note(cr, h)
+        if self.show_load:
+            self._draw_load_legend(cr, w, h)
 
     def _render(self, cr, w, h):
         cr.set_source_rgb(0.05, 0.06, 0.07)
@@ -358,7 +386,16 @@ class Preview(Gtk.DrawingArea):
                     cr.set_source_rgb(*depth_shade(rgb, k))
                     self._segments(cr, idx, a, b, c, d, e, kx, ky)
         # cuts already run
-        if split:
+        if split and self.show_load:
+            by_step = {}
+            for i in range(0, min(split, n), step):
+                if kind[i]:
+                    load = self.load_by_line.get(tp.line[i])
+                    by_step.setdefault(0 if load is None else load_step(load), []).append(i)
+            for k in sorted(by_step):                  # grey first, the heavy cuts on top
+                cr.set_source_rgb(*load_color(k))
+                self._segments(cr, by_step[k], a, b, c, d, e, kx, ky)
+        elif split:
             cr.set_source_rgb(*DONE_RGB)
             self._segments(cr, [i for i in range(0, min(split, n), step) if kind[i]],
                            a, b, c, d, e, kx, ky)
@@ -419,6 +456,24 @@ class Preview(Gtk.DrawingArea):
         cr.set_font_size(22)
         cr.set_source_rgb(0.62, 0.67, 0.72)
         cr.move_to(14, h - 44)
+        cr.show_text(text)
+
+    def _draw_load_legend(self, cr, w, h):
+        """Bottom-right: the grey-to-red scale of the spindle load colours."""
+        bw, bh, x0, y0 = 220, 16, w - 234, h - 40
+        grad = cairo.LinearGradient(x0, 0, x0 + bw, 0)
+        grad.add_color_stop_rgb(0, *load_color(0))
+        grad.add_color_stop_rgb(1, *load_color(LOAD_STEPS - 1))
+        cr.set_source(grad)
+        cr.rectangle(x0, y0, bw, bh)
+        cr.fill()
+        cr.select_font_face("Sans", 0, 0)
+        cr.set_font_size(18)
+        cr.set_source_rgb(0.62, 0.67, 0.72)
+        cr.move_to(x0, y0 - 6)
+        cr.show_text("Spindle load  %d %%" % LOAD_LOW)
+        text = "%d %%" % LOAD_HIGH
+        cr.move_to(x0 + bw - cr.text_extents(text).x_advance, y0 - 6)
         cr.show_text(text)
 
     def _draw_tool(self, cr):

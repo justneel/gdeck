@@ -51,7 +51,8 @@ from .topbar import TopBar  # noqa: E402
 from .tools.logic import ToolsPanel, startup_outputs  # noqa: E402
 from .tools.screen import ToolsScreen  # noqa: E402
 from .web.dav import Share  # noqa: E402
-from .web.server import Bridge, UploadServer  # noqa: E402
+from .web.server import Bridge, UploadServer, TLS_PORT  # noqa: E402
+from .web.tls import ensure_cert  # noqa: E402
 from .web.api import WebApi  # noqa: E402
 
 POLL_MS = 10
@@ -212,7 +213,11 @@ class App:
                                   self.trash, job_dir=F.job_dir,
                                   busy_paths=lambda: bridge.share.busy_paths() if bridge.share else ())
             bridge.api = self.web_api
-            self.web = UploadServer(bridge)
+            self.web = UploadServer(
+                bridge, tls_port=TLS_PORT,
+                make_cert=lambda: ensure_cert(os.path.join(self.store.dir, "tls"),
+                                              [ip for _i, ip in self.network.addresses()],
+                                              self.network.hostname()))
         self.store.listen(lambda key, _v: key == "file_share" and self._apply_share())
 
     # ------------------------------------------------------------ pages
@@ -488,9 +493,12 @@ class App:
         if self.web is not None:
             if self.web.start():
                 self.network.web_port = self.web.public_port
+                self.network.tls_port = TLS_PORT if self.web.tls_httpd else None
             self._apply_share()
             if self.web.error:
                 print("web upload page: %s" % self.web.error, file=sys.stderr)
+            if self.web.tls_error:
+                print("web https: %s" % self.web.tls_error, file=sys.stderr)
         if self.store.problems:
             self.popups.message("Settings", "Some settings couldn't be read and use defaults:\n"
                                 + "\n".join(self.store.problems[:6]))
@@ -598,7 +606,7 @@ class App:
             self.settings.tick()
         # a job card can be needed while another screen is shown
         if name != "run" and self.run.current_prompt() is not None and \
-                self.run.current_prompt().kind in ("toolchange", "load"):
+                self.run.current_prompt().kind in ("toolchange", "load", "reload"):
             self.show("run")
         return True
 

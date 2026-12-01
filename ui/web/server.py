@@ -48,6 +48,7 @@ import subprocess
 import threading
 import urllib.parse
 import socket
+import ssl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ..files import logic as F
@@ -57,6 +58,7 @@ from .page import PAGE
 
 PORT = 8000            # what the server listens on
 PUBLIC_PORT = 80       # what people type (redirected to PORT)
+TLS_PORT = 8443        # HTTPS with the touchscreen's own certificate (ui/web/tls.py)
 
 
 def _sudo(args):
@@ -365,8 +367,12 @@ def make_handler(bridge):
 
 
 class UploadServer:
-    def __init__(self, bridge, port=PORT, host="", public_port=PUBLIC_PORT, redirect=redirect_port):
+    def __init__(self, bridge, port=PORT, host="", public_port=PUBLIC_PORT, redirect=redirect_port,
+                 tls_port=None, make_cert=None):
         self.bridge, self.port, self.host = bridge, port, host
+        self.tls_port, self.make_cert = tls_port, make_cert     # make_cert() -> (cert, key) | None
+        self.tls_httpd = None
+        self.tls_error = None
         self.httpd = None
         self.error = None
         self.wanted_public = public_port
@@ -382,6 +388,7 @@ class UploadServer:
         self.httpd.daemon_threads = True
         t = threading.Thread(target=self.httpd.serve_forever, name="gdeck-web", daemon=True)
         t.start()
+        self._start_tls()
         if self.wanted_public and self.wanted_public != self.port:
             if self.redirect(self.wanted_public, self.port):
                 self.public_port = self.wanted_public
@@ -390,9 +397,34 @@ class UploadServer:
                                                                           self.port)
         return True
 
+    def _start_tls(self):
+        """HTTPS on tls_port, same handler. A failure only leaves HTTPS off."""
+        if not self.tls_port or self.make_cert is None:
+            return
+        try:
+            files = self.make_cert()
+            if not files:
+                raise OSError("couldn't make a certificate")
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(*files)
+            h = ThreadingHTTPServer((self.host, self.tls_port), make_handler(self.bridge))
+            # handshake in the connection's own thread, so a stalled client can't block accept()
+            h.socket = ctx.wrap_socket(h.socket, server_side=True, do_handshake_on_connect=False)
+        except (OSError, ssl.SSLError) as e:
+            self.tls_error = str(e)
+            self.tls_httpd = None
+            return
+        h.daemon_threads = True
+        self.tls_httpd = h
+        threading.Thread(target=h.serve_forever, name="gdeck-web-tls", daemon=True).start()
+
     def stop(self):
         if self.bridge.api is not None:
             self.bridge.api.events.close()
+        if self.tls_httpd:
+            self.tls_httpd.shutdown()
+            self.tls_httpd.server_close()
+            self.tls_httpd = None
         if self.httpd:
             self.httpd.shutdown()
             self.httpd.server_close()

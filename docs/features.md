@@ -37,6 +37,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Debug switches for air cuts: run a job without M3/M4 (spindle) and/or M8/M9 (coolant/outputs); log controller traffic | ⬜ |
 | G-code added to every job: at the start, before and after every tool change (e.g. dust boot up / down), at the end; modes it changes are put back. Typed with the MDI keys (Enter per line) or loaded from a file, once or always re-read | ⬜ |
 | Spindle load (%) next to the spindle speed while a job runs | ⬜ |
+| Spindle load history in the 3D preview (Load button): the cuts already run take the colour of the highest load on their line, grey (10 % or less) to red (90 % or more), with a scale; the data is kept in memory after the run until another file is loaded or the next run starts | ⬜ |
 | Pause the job when the spindle load stays above a limit (off by default); optionally raise the bit and stop the spindle while paused, then Resume spins up and goes back into the cut | ⬜ |
 | The job's run time stays on the Run screen after it finishes ("finished in …") | ⬜ |
 
@@ -70,6 +71,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Web page: Hold and Abort a running job (nothing on the page starts motion; not an E-stop) | ⬜ |
 | Web page: "needs you" banner and beep for a tool change (again after a minute), M0 pause, error, E-stop, job finished | ⬜ |
 | Web page: job files with folders, rename, move, multi-select, delete to the trash and restore, folder uploads, download, file details, load on the touchscreen | ⬜ |
+| A new version of the loaded file (uploaded through the web page or the network share, or replaced any other way) while no job runs: a popup asks "Load the new version?" (once the copy has finished; declining isn't asked again for that version; never during a job) | ⬜ |
 | Home Assistant / script API: `/api/status` (incl. outputs and inputs), `/api/events` (Server-Sent Events), outputs switchable while no job runs | ⬜ |
 | Trash with restore; empties itself after N days | ⬜ |
 

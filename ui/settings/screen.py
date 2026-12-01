@@ -855,7 +855,8 @@ class SettingsScreen(Gtk.Box):
         self.share_addr.set_text("\n".join(urls))
         self.share_info.set_text(
             "On the Mac: Finder > Go > Connect to Server (⌘K), type the address above, then "
-            "Connect. No user name or password: anyone on this network can add, rename and "
+            "Connect. The https:// address is encrypted but its certificate is the touchscreen's "
+            "own, so the Mac says it isn't trusted. No user name or password: anyone on this network can add, rename and "
             "delete job files while this is on. Files deleted from the Mac go to the Trash on "
             "the Files screen. New files show up in Files when the copy has finished.")
 

@@ -12,6 +12,10 @@ Ours: reverse_rpm > 0 spins the bit in reverse (so it can't cut) during each X /
 only, coarse and fine; the spindle goes off the moment the probe touches, and the routine waits
 for it to stop before returning to the start height. Never during the Z touch.
 
+Ours: mode "X" or "Y" probes one axis only (the bit is put beside the face, at the height to touch
+it): no Z touch, no raise / lower / out moves, just the coarse + fine search toward the face,
+the axis set, and a 5 mm back-off. The side comes from the corner (its X or Y half).
+
 No rotary (A-axis) probing.
 CHANGES MOTION AND OFFSETS: air-cut test with the spindle unplugged before real use.
 """
@@ -49,7 +53,7 @@ class Probing(Routine):
                  reverse_rpm=0):
         super().__init__(settings)
         self.reverse_rpm = int(reverse_rpm or 0)
-        self.mode = mode                      # 'Z' | 'XYZ'
+        self.mode = mode                      # 'Z' | 'XYZ' | 'X' | 'Y' (one axis only)
         self.source, self.corner = source, corner
         self.tool_diameter = float(tool_diameter or 0.0)
         self.p = plan(source, corner, settings.get("probe_dimensions"))
@@ -67,8 +71,12 @@ class Probing(Routine):
         if machine.status["state"] not in (P.MachState.IDLE, P.MachState.SPINDLE_ERROR, None):
             self.fail("Machine not ready")
             return
-        self.state = "START_COARSE_Z"
-        self.status = "Probe search on Z axis"
+        if self.mode in ("X", "Y"):
+            self.state = "START_SINGLE"
+            self.status = "Probe search on %s axis" % self.mode
+        else:
+            self.state = "START_COARSE_Z"
+            self.status = "Probe search on Z axis"
         self.stale_pos()
         self.set_timeout(2, "Failed to read machine position")
 
@@ -103,8 +111,18 @@ class Probing(Routine):
         dx, dy, lower = p["dx"], p["dy"], p["lower"]
         coarse, fine = abs(self.cfg("probe_coarse")) or 1.0, abs(self.cfg("probe_fine")) or 1.0
 
+        # ---------------------------------------------------------------- one axis only
+        if st == "START_SINGLE":
+            if not self.in_system_mode():
+                self.enter_mode()
+                return
+            if self.need_pos():
+                return
+            self.m.set_tool_diameter(self.td())
+            self.state = "START_COARSE_X" if self.mode == "X" else "START_COARSE_Y"
+
         # ---------------------------------------------------------------- Z
-        if st == "START_COARSE_Z":
+        elif st == "START_COARSE_Z":
             if not self.in_system_mode():
                 self.enter_mode()
                 return
@@ -227,7 +245,7 @@ class Probing(Routine):
                 return
             self.set_axis(0, -dx * (p["x_dim"] + self.td() / 2))
             self.move_to(mp[0] - dx * 5, mp[1], mp[2], mp[3])
-            self.state = "RAISE_Y"
+            self.state = "START_COMPLETE" if self.mode == "X" else "RAISE_Y"
             self.set_timeout(2, "Failed to back off X axis")
 
         # ---------------------------------------------------------------- Y
@@ -304,6 +322,9 @@ class Probing(Routine):
         # ---------------------------------------------------------------- finish
         elif st == "START_COMPLETE":
             if self.steppers_running or self.need_pos() or not self.spun_down():
+                return
+            if self.mode in ("X", "Y"):
+                self.finish(True, "Probing complete")      # one axis: nothing to raise back
                 return
             self.status = "Returning to start height"
             self.move_to(mp[0], mp[1], self.start_height, mp[3])

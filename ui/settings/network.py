@@ -39,6 +39,7 @@ class Network:
         self.run = run
         self.pre = ["sudo", "-n"] if sudo else []
         self.web_port = 80          # the app sets the upload page's real port (None = not running)
+        self.tls_port = None        # the app sets the HTTPS port once it is serving (None = no HTTPS)
 
     def hostname(self):
         return socket.gethostname()
@@ -62,7 +63,11 @@ class Network:
 
     def share_urls(self):
         """Addresses for Finder > Connect to Server (the job-files share rides on the same server)."""
-        return [u.rstrip("/") + SHARE_PATH for u in self.upload_urls()]
+        urls = [u.rstrip("/") + SHARE_PATH for u in self.upload_urls()]
+        if self.web_port and self.tls_port:
+            urls += ["https://%s:%d%s" % (ip, self.tls_port, SHARE_PATH)
+                     for _iface, ip in self.addresses()]
+        return urls
 
     def wifi_list(self, rescan=False):
         """[{ssid, signal, secure, active}] strongest first, one entry per SSID."""

@@ -271,6 +271,46 @@ class RunTests(unittest.TestCase):
         self.assertIn("program is running", msg)
         self.assertEqual(rig.run_panel.file.name, "a.nc")
 
+    def _ticks(self, rig, n):
+        for _ in range(n):
+            rig.run(1)
+            rig.run_panel.tick()
+
+    def test_new_version_of_loaded_file_asks_to_load(self):
+        rig = Rig()
+        rp = rig.run_panel
+        a = rig.write("a.nc", JOB)
+        rp.load(a)
+        self._ticks(rig, 30)
+        self.assertIsNone(rp.current_prompt())            # unchanged: no popup
+        rig.write("a.nc", JOB + ["G0 X1"])                # new version arrives
+        self._ticks(rig, 60)
+        pr = rp.current_prompt()
+        self.assertEqual(pr.kind, "reload")
+        self.assertEqual([b[0] for b in pr.buttons], ["reload_yes", "reload_no"])
+        rp.press("reload_no")                             # keep: not asked again for it
+        self._ticks(rig, 60)
+        self.assertIsNone(rp.current_prompt())
+        self.assertEqual(len(rp.file.lines), len(JOB))
+        rig.write("a.nc", JOB + ["G0 X2", "G0 X3"])       # another new version
+        self._ticks(rig, 60)
+        self.assertEqual(rp.current_prompt().kind, "reload")
+        rp.press("reload_yes")
+        self.assertEqual(len(rp.file.lines), len(JOB) + 2)
+        self._ticks(rig, 60)
+        self.assertIsNone(rp.current_prompt())
+
+    def test_new_version_while_running_does_not_ask(self):
+        rig = Rig()
+        rp = rig.run_panel
+        a = rig.write("a.nc", JOB)
+        rp.load(a)
+        rp.start()
+        self._ticks(rig, 2)
+        rig.write("a.nc", JOB + ["G0 X1"])
+        self._ticks(rig, 60)
+        self.assertNotEqual(getattr(rp.current_prompt(), "kind", None), "reload")
+
     def test_spindle_error_allows_start_with_warning(self):
         rig = Rig()
         rig.run_panel.load(rig.write("job.nc", JOB))
@@ -344,6 +384,42 @@ class ForumFeatureTests(unittest.TestCase):
         self.assertEqual(rig.run_panel.tooling.run_time(3), t)    # editing keeps it
         rig.run_panel.tooling.reset_run_time(3)
         self.assertEqual(rig.run_panel.tooling.run_time(3), 0.0)
+
+    def test_load_history_kept_until_next_file(self):
+        """Highest spindle load per line is recorded during the run, stays after it, and goes
+        when another file is loaded (owner, 2026-12-01)."""
+        from ui.run.logic import LOAD_STEPS, load_step
+        self.assertEqual((load_step(5), load_step(10), load_step(90), load_step(100)),
+                         (0, 0, LOAD_STEPS - 1, LOAD_STEPS - 1))
+        rig = Rig()
+        rp = rig.run_panel
+        rp.load(rig.write("h.nc", ["G21 G90", "G0 Z5", "G0 X0 Y0", "G1 Z-1 F300"] +
+                          ["G1 X%d Y%d F1000" % (i % 40, i % 25) for i in range(100)] + ["G0 Z5", "M30"]))
+        rig.fake.lines_per_poll = 1
+        rig.fake.spindle_rpm = 12000
+        rig.fake.spindle_load = 20.0
+        rig.fake.write(P.request_spindle_current())
+        self.assertIsNone(rp.start())
+        v0 = rp.load_version
+        for _ in range(2000):
+            rig.run(1, 0.1)
+            rig.fake.spindle_load = 80.0 if (rig.machine.current_line or 0) >= 60 else 20.0
+            rp.tick()
+            if rp.last_result:
+                break
+        self.assertEqual(rp.last_result, "complete")
+        self.assertTrue(rp.load_by_line)
+        self.assertGreater(rp.load_version, v0)
+        self.assertEqual(max(rp.load_by_line.values()), 80.0)
+        self.assertLess(min(rp.load_by_line.values()), 80.0)
+        rig.run(10)
+        rp.tick()                                  # after the run: nothing is added
+        n = len(rp.load_by_line)
+        rig.run(10)
+        rp.tick()
+        self.assertEqual(len(rp.load_by_line), n)
+        rp.load(rig.write("other.nc", JOB))
+        self.assertEqual(rp.load_by_line, {})
 
     def test_spindle_load_and_final_time(self):
         rig = Rig()
@@ -1165,6 +1241,36 @@ class ShareTests(unittest.TestCase):
         self.bridge.share = self.share
         self.assertEqual(self.req("PUT", "/cnc/x.nc", b"G0\n")[0], 507)
         self.assertEqual(os.listdir(self.jobs), [])
+
+    def test_https_share_and_cert(self):
+        """Own certificate: made once, remade for a new address; the share answers over TLS."""
+        import ssl
+        import tempfile
+        from ui.web import tls
+        from ui.web.server import UploadServer
+        d = tempfile.mkdtemp()
+        made = tls.ensure_cert(d, ["127.0.0.1"], "gdeck-test")
+        if made is None:
+            self.skipTest("no openssl")
+        m1 = os.path.getmtime(made[0])
+        self.assertEqual(tls.ensure_cert(d, ["127.0.0.1"], "gdeck-test"), made)
+        self.assertEqual(os.path.getmtime(made[0]), m1)                 # reused
+        again = tls.ensure_cert(d, ["127.0.0.1", "192.168.1.77"], "gdeck-test")
+        self.assertIn("IP:192.168.1.77", open(os.path.join(d, "names.txt")).read())
+        self.assertIsNotNone(again)
+        srv = UploadServer(self.bridge, port=0, public_port=None, host="127.0.0.1", tls_port=0,
+                           make_cert=lambda: made)
+        self.assertTrue(srv.start(), srv.error)
+        try:
+            self.assertIsNotNone(srv.tls_httpd, srv.tls_error)
+            ctx = ssl.create_default_context(cafile=made[0])
+            port = srv.tls_httpd.server_address[1]
+            import http.client
+            c = http.client.HTTPSConnection("127.0.0.1", port, context=ctx)
+            c.request("PROPFIND", "/cnc/", headers={"Depth": "0"})
+            self.assertEqual(c.getresponse().status, 207)
+        finally:
+            srv.stop()
 
     def test_share_urls(self):
         from ui.settings.network import Network

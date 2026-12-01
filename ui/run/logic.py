@@ -33,7 +33,25 @@ from ..tooling import Tooling
 
 MM_PER_IN = 25.4
 LOAD_HOLD_S = 0.5          # load must stay at / over the limit this long (not one spike)
+WATCH_S = 1.0              # how often the loaded file is checked for a new version
 LOAD_SPINUP = 0.9          # ignore the load until the spindle is at 90 % of its speed (spin-up)
+
+
+LOAD_LOW, LOAD_HIGH, LOAD_STEPS = 10.0, 90.0, 16   # colour scale: grey at <= 10 %, red at >= 90 %
+
+
+def load_step(load):
+    """Colour step 0..LOAD_STEPS-1 for a spindle load in % (0 = grey, last = red)."""
+    t = (load - LOAD_LOW) / (LOAD_HIGH - LOAD_LOW)
+    return int(round(max(0.0, min(1.0, t)) * (LOAD_STEPS - 1)))
+
+
+def _signature(path):
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
 
 
 @dataclass
@@ -71,6 +89,15 @@ class RunPanel:
         self._load_since = None            # when the load first reached the limit
         self.overload = None               # {"load", "limit", "stage"} while paused for load
         self.retract = None                # LoadRetract routine while one runs
+        self._file_sig = None              # (mtime_ns, size) of the loaded file when it was read
+        self._seen_sig = None              # last signature polled (a change must hold for 2 polls)
+        self._asked_sig = None             # signature the reload popup was shown / declined for
+        self._watch_at = None
+        # Spindle load history (owner, 2026-12-01): highest load % seen on each file line, kept in
+        # memory after the run until the next file is loaded or the next run starts. The preview
+        # can colour the cuts already run by it. load_version changes when the colours would.
+        self.load_by_line = {}
+        self.load_version = 0
 
     @property
     def machine(self):
@@ -88,6 +115,8 @@ class RunPanel:
         except OSError as e:
             return "Can't read %s: %s" % (os.path.basename(path), e)
         self.file = self._check(path, lines)
+        self._file_sig = self._asked_sig = self._seen_sig = _signature(path)
+        self.clear_load_history()
         self.last_result = None
         self.prompt = None
         self.on_change()
@@ -118,7 +147,27 @@ class RunPanel:
     def unload(self):
         if not self.running():
             self.file = None
+            self.clear_load_history()
             self.on_change()
+
+    def clear_load_history(self):
+        if self.load_by_line:
+            self.load_version += 1
+        self.load_by_line = {}
+
+    def record_load(self):
+        """Keep the highest spindle load seen on the line being run (needs a load reading, i.e.
+        a spindle that reports it, and the spindle turning)."""
+        m = self.machine
+        load = m.spindle.get("load")
+        line = m.current_line or 0
+        if load is None or line <= 0 or not (m.status.get("spindle_on") or (m.spindle.get("rpm") or 0) > 0):
+            return
+        old = self.load_by_line.get(line)
+        if old is None or load > old:
+            self.load_by_line[line] = load
+            if old is None or load_step(old) != load_step(load):
+                self.load_version += 1
 
     def set_delete_after_run(self, on):
         self.delete_after_run = bool(on)
@@ -322,6 +371,7 @@ class RunPanel:
         except (GcodeError, RuntimeError) as e:
             return str(e)
         self.started_at, self.ended_at = self.clock(), None
+        self.clear_load_history()
         self.paused_at, self.paused_total = None, 0.0
         self.last_result = None
         self.prompt = None
@@ -528,7 +578,11 @@ class RunPanel:
             self.prompt = None
         elif button == "abort":
             self.abort()
-        else:
+        elif button == "reload_yes":
+            self.prompt = None
+            if self.file is not None:
+                self.load(self.file.path)
+        else:                                      # incl. "reload_no": keep the loaded version
             self.prompt = None
 
     # ------------------------------------------------------------ tool run time
@@ -537,16 +591,47 @@ class RunPanel:
         """Called every UI refresh: counts the time the loaded tool cuts (job running, spindle on,
         not paused, not in a tool change) for the Tools screen's run time per tool."""
         now = self.clock()
+        self._watch_file(now)
         last, self._tick_at = self._tick_at, now
         if last is None or not self.running():
             return
         m = self.machine
+        self.record_load()
         self._watch_load(now)
         on = bool(m.status.get("spindle_on") or (m.spindle.get("rpm") or 0) > 0)
         if on and not self.paused() and self.toolchange is None:
             self._run_acc += min(max(now - last, 0.0), 2.0)
         if self._run_acc >= 60.0:                   # don't write the SD card every refresh
             self._flush_run_time()
+
+    # ------------------------------------------------------------ loaded file replaced
+
+    def _watch_file(self, now):
+        """The loaded file changed on disk (new upload through the web page or the share) while no
+        job runs: ask whether to load the new version. Waits until the file stops changing (two
+        polls with the same signature, so a copy in progress doesn't ask early); a declined
+        version isn't asked about again."""
+        if self.file is None:
+            return
+        if self._watch_at is not None and now - self._watch_at < WATCH_S:
+            return
+        self._watch_at = now
+        m = self.machine
+        if self.running() or (m is not None and m.busy):
+            return
+        sig = _signature(self.file.path)
+        settled = sig == self._seen_sig
+        self._seen_sig = sig
+        if sig is None or not settled or sig in (self._file_sig, self._asked_sig):
+            return
+        if self.prompt is not None:               # another card is up: ask when it's gone
+            return
+        self._asked_sig = sig
+        self.prompt = Prompt("reload", "File changed",
+                             "%s was replaced with a new version.\n\nLoad the new version?"
+                             % self.file.name,
+                             [("reload_yes", "Load new version", "go"),
+                              ("reload_no", "Keep current", "value")])
 
     # ------------------------------------------------------------ spindle load pause
 
@@ -624,6 +709,7 @@ class RunPanel:
             self.prompt = Prompt("complete", "Program complete", text, [("ok", "OK", "value")])
         if deleted and not deleted.startswith("!"):
             self.file = None
+            self.clear_load_history()
             self.on_change()
 
     # ------------------------------------------------------------ web uploads

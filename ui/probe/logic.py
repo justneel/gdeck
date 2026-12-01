@@ -1,6 +1,6 @@
 """The Probe screen's behaviour, without GTK (unit-tested).
 
-Choices (remembered): Z only, X/Y/Z, or hole center; probe block or directly on a conductive
+Choices (remembered): X/Y/Z, X only, Y only, Z only, or hole center; probe block or directly on a conductive
 workpiece; which corner (front-left, front-right, back-left, back-right). Start runs
 comm.routines.Probing. Hole center (conductive workpiece only) asks for the approximate hole
 diameter, which limits how far each search goes, and runs comm.routines.HoleCenter.
@@ -27,7 +27,9 @@ from .. import features
 from ..tooling import Tooling
 
 SOURCES = (("block", "Probe block"), ("workpiece", "On the workpiece"))
-MODES = (("XYZ", "X, Y and Z"), ("Z", "Z only"), ("HOLE", "Hole center"))
+MODES = (("XYZ", "X, Y and Z"), ("X", "X only"), ("Y", "Y only"), ("Z", "Z only"),
+         ("HOLE", "Hole center"))
+AXIS_MODES = ("XYZ", "X", "Y")             # the ones that touch an X and/or Y face (need the diameter)
 GRID = (("BL", "BR"), ("FL", "FR"))       # top view: back row, front row
 
 
@@ -63,6 +65,26 @@ class ProbePanel:
         self.corner = corner
         self.store.set("probe_corner", corner)
 
+    def set_side(self, axis, inward):
+        """One-axis modes: pick the left/right (axis 0) or front/back (axis 1) side by the
+        direction into the workpiece (+1 = the workpiece is at +X / +Y of the bit), keeping the
+        other half of the corner."""
+        ix, iy, _ = CORNERS[self.corner]
+        want = (inward, iy) if axis == 0 else (ix, inward)
+        for c, (cx, cy, _n) in CORNERS.items():
+            if (cx, cy) == want:
+                self.set_corner(c)
+                return
+
+    def edge_name(self):
+        """'left edge' / 'right edge' / 'front edge' / 'back edge' for X only / Y only, else ''."""
+        ix, iy, _ = CORNERS[self.corner]
+        if self.mode == "X":
+            return "left edge" if ix > 0 else "right edge"
+        if self.mode == "Y":
+            return "front edge" if iy > 0 else "back edge"
+        return ""
+
     def hole_diameter(self):
         return self.store.get("probe_hole_diameter")
 
@@ -90,7 +112,7 @@ class ProbePanel:
 
     def needs_diameter(self):
         """X/Y probing with no known diameter: ask for one at Start."""
-        return self.mode == "XYZ" and self.tool_diameter()[0] <= 0
+        return self.mode in AXIS_MODES and self.tool_diameter()[0] <= 0
 
     def ask_diameter(self):
         """What to ask when the diameter is missing: (text, checkbox label or None)."""
@@ -110,32 +132,26 @@ class ProbePanel:
         return int(self.store.get("probe_reverse_rpm"))
 
     def description(self):
-        """What will happen, in words, for the card under the choices."""
+        """What to set up, in one short line for under the choices."""
         text = self._description()
         if self.reverse_rpm():
-            text += (" The bit spins in reverse at %d rpm while it moves toward each %s, and "
-                     "stops on contact." % (self.reverse_rpm(),
-                                            "wall" if self.mode == "HOLE" else "X/Y face"))
+            text += " Bit spins in reverse at %d rpm while probing." % self.reverse_rpm()
         return text
 
     def _description(self):
-        dims = self.store.get("probe_dimensions")
         name = CORNERS[self.corner][2].lower()
         if self.mode == "HOLE":
-            return ("Clip on the bit, ground lead on the workpiece (it must conduct). Jog the bit "
-                    "into the hole, roughly in the middle and below its top edge. It touches the "
-                    "wall on both sides in X, then Y, then X again. X0 Y0 = the hole center; Z "
-                    "is not changed and the bit stays in the hole.")
+            return "Bit in the hole, near the middle and below its top edge."
         if self.mode == "Z":
-            if self.source == "block":
-                return ("Put the probe block on the workpiece under the bit. Z0 = top of the "
-                        "workpiece (block %.2f mm thick)." % dims[2])
-            return "Bit above the workpiece. Z0 = the touched surface (needs a conductive workpiece)."
-        if self.source == "block":
-            return ("Put the probe block on the %s corner, bit over the block about 10 mm from its "
-                    "inner edges. X0 Y0 = that corner, Z0 = top of the workpiece." % name)
-        return ("Bit over the workpiece about 10 mm in from the %s corner. It touches the top, then "
-                "both edges from outside. X0 Y0 = the corner, Z0 = the top." % name)
+            return ("Block on the workpiece, bit above it." if self.source == "block"
+                    else "Bit above the workpiece.")
+        if self.mode in ("X", "Y"):
+            edge = self.edge_name()
+            return ("Block flush with the %s, bit beside it, low enough to touch it." % edge
+                    if self.source == "block" else
+                    "Bit beside the %s, low enough to touch it." % edge)
+        return ("Block on the %s corner, bit over it." % name if self.source == "block" else
+                "Bit over the workpiece, near the %s corner." % name)
 
     # ------------------------------------------------------------ run
 
@@ -166,7 +182,7 @@ class ProbePanel:
                 msg = self.tooling.save_current_diameter(dia)
                 if msg:
                     return msg
-        if self.mode == "XYZ" and dia <= 0:
+        if self.mode in AXIS_MODES and dia <= 0:
             return "Enter the tool diameter (X/Y probing needs it)."
         rpm = self.reverse_rpm()
         if rpm and self.store.get("spindle_mode") not in REVERSIBLE:

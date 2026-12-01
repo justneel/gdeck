@@ -330,6 +330,42 @@ class ProbeTests(unittest.TestCase):
                 self.assertAlmostEqual(cy - fc.offset[1], 0.0, 2, (source, corner))
                 self.assertAlmostEqual(top - fc.offset[2], 0.0, 2, (source, corner))
 
+    def test_single_axis_x_and_y_move_only_that_axis(self):
+        """Mode X / Y: no Z touch, no raise or lower, only the search toward the face (plus the
+        back-off); the axis is set so X0 / Y0 is the workpiece edge, the others are untouched."""
+        from comm.routines.probing import CORNERS
+        cx, cy, top, td = 200.0, 150.0, -40.0, 6.0
+        for mode in ("X", "Y"):
+            for source in ("block", "workpiece"):
+                for corner in CORNERS:
+                    m, fc, clock, ev, s = rig(probe_dimensions=[54.0, 50.0, 15.0])
+                    fc.homed = [True] * 4
+                    p = plan(source, corner, [54.0, 50.0, 15.0])
+                    face_x = cx - p["dx"] * p["x_dim"]
+                    face_y = cy - p["dy"] * p["y_dim"]
+                    fc.contacts = {(0, p["dx"]): face_x - p["dx"] * td / 2,
+                                   (1, p["dy"]): face_y - p["dy"] * td / 2}
+                    # beside the face, 12 mm short of it, at the touching height
+                    fc.mpos = [face_x - p["dx"] * 12, face_y - p["dy"] * 12, top - 6, 0.0]
+                    if mode == "X":
+                        fc.mpos[1] = cy + p["dy"] * 30
+                    else:
+                        fc.mpos[0] = cx + p["dx"] * 30
+                    log = record_moves(fc)
+                    start = list(fc.mpos)
+                    m.run_routine(Probing(s, mode, source, corner, td))
+                    run(m, clock, lambda: m.routine is None)
+                    self.assertTrue(done(ev)[-1]["ok"], (mode, source, corner, done(ev)))
+                    moved = set(i for mv in log for i in mv[0])
+                    self.assertEqual(moved, {0 if mode == "X" else 1}, (mode, source, corner))
+                    ax = 0 if mode == "X" else 1
+                    edge = (cx, cy)[ax]
+                    self.assertAlmostEqual(edge - fc.offset[ax], 0.0, 2, (mode, source, corner))
+                    for other in (0, 1, 2):
+                        if other != ax:
+                            self.assertAlmostEqual(fc.mpos[other], start[other], 3)
+                    self.assertEqual([p[0] for p in fc.sent(0x13)], [ax])
+
 
 def record_moves(fc):
     """Wrap the fake's moves: [(moving axes, armed, spindle direction, rx index)]."""

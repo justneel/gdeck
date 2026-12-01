@@ -1,0 +1,238 @@
+"""What a probe run will do, as 3D waypoints for the confirmation animation (no GTK, unit-tested).
+
+Coordinates are millimetres with the workpiece corner being probed at (0, 0), Z = 0 at the top of
+the workpiece, +X right and +Y back (like the machine). The workpiece extends from the corner in
+the direction (ix, iy) of comm.routines.probing.CORNERS. Every number is taken from
+comm.routines.probing.plan() and the same formulas as Probing.service(), so the picture is the
+route the routine drives (ui/tests/test_probe_sequence.py checks it against the routine itself).
+
+Camera: with the probe block the view is from inside the workpiece looking at the corner, so the
+block's inner faces (the ones the bit touches) face the viewer; directly on the workpiece it is
+from outside the corner, so the workpiece's outer faces do. Either way the bit is in front.
+"""
+import math
+from dataclasses import dataclass, field
+
+from comm.routines.probing import CORNERS, DEFAULT_TOOL_DIAMETER, plan
+
+SPAN = 100.0           # drawn size of the workpiece, mm
+THICK = 18.0           # drawn thickness of the workpiece, mm
+START_HEIGHT = 16.0    # how far above the touched surface the bit starts (display only)
+MOVE_SPEED = 45.0      # mm/s in the animation
+PROBE_SPEED = 22.0
+MIN_LEG = 0.35         # s
+DWELL = 0.55           # s: pause after a touch (the contact flashes)
+
+
+@dataclass
+class Box:
+    x0: float
+    x1: float
+    y0: float
+    y1: float
+    z0: float
+    z1: float
+
+    def points(self):
+        return [(x, y, z) for x in (self.x0, self.x1) for y in (self.y0, self.y1)
+                for z in (self.z0, self.z1)]
+
+
+@dataclass
+class Leg:
+    step: str                  # chip it belongs to: "Z", "X", "Y"
+    a: tuple                   # bit tip start
+    b: tuple                   # bit tip end
+    contact: tuple = None      # where it touches (a probe leg), else None
+    t0: float = 0.0
+    t1: float = 0.0            # end of the move (the dwell follows for a probe leg)
+
+    def length(self):
+        return math.dist(self.a, self.b)
+
+
+@dataclass
+class Sequence:
+    ix: int
+    iy: int
+    view: int                  # +1 from outside the corner, -1 from inside
+    bit_r: float
+    slab: Box
+    block: Box = None
+    hole: tuple = None         # (cx, cy, radius) in the top face
+    targets: list = field(default_factory=list)    # (x, y, z, radius) rings on a top face
+    origin: tuple = None       # where zero ends up (x, y, z), or None
+    legs: list = field(default_factory=list)
+    steps: list = field(default_factory=list)      # [(letter, short text)]
+    total: float = 0.0
+
+    def contacts(self):
+        return [lg.contact for lg in self.legs if lg.contact]
+
+    def points(self):
+        pts = list(self.slab.points())
+        if self.block:
+            pts += self.block.points()
+        for lg in self.legs:
+            pts += [lg.a, lg.b]
+            pts += [(p[0], p[1], p[2] + 40) for p in (lg.a, lg.b)]
+        return pts
+
+
+class _Builder:
+    def __init__(self, seq):
+        self.seq = seq
+        self.pos = None
+
+    def start(self, p):
+        self.pos = p
+
+    def go(self, step, p, contact=None):
+        self.seq.legs.append(Leg(step, self.pos, p, contact))
+        self.pos = p
+
+
+def _timeline(seq):
+    t = 0.0
+    for lg in seq.legs:
+        speed = PROBE_SPEED if lg.contact else MOVE_SPEED
+        lg.t0 = t
+        t += max(MIN_LEG, lg.length() / speed)
+        lg.t1 = t
+        if lg.contact:
+            t += DWELL
+    seq.total = t
+
+
+def build(mode, source, corner, tool_dia, dims, hole_dia=0.0):
+    """mode: XYZ / X / Y / Z / HOLE. dims: the probe block [x, y, thickness] (mm)."""
+    ix, iy, _ = CORNERS[corner]
+    r = (tool_dia or DEFAULT_TOOL_DIAMETER) / 2.0
+    block = source == "block" and mode != "HOLE"
+    p = plan(source, corner, dims)
+    dx, dy, lower = p["dx"], p["dy"], p["lower"]
+    xd, yd, top = p["x_dim"], p["y_dim"], p["z_set"]
+
+    def span(i, a, b):
+        lo, hi = sorted((i * a, i * b))
+        return lo, hi
+
+    if mode == "HOLE":
+        slab = Box(-SPAN / 2, SPAN / 2, -SPAN / 2, SPAN / 2, -THICK, 0.0)
+    else:
+        x0, x1 = span(ix, 0, SPAN)
+        y0, y1 = span(iy, 0, SPAN)
+        slab = Box(x0, x1, y0, y1, -THICK, 0.0)
+    seq = Sequence(ix, iy, -1 if block and mode in ("XYZ", "X", "Y") else 1, r, slab)
+    b = _Builder(seq)
+
+    if mode == "HOLE":
+        R = (hole_dia or 25.0) / 2.0
+        seq.hole = (0.0, 0.0, R)
+        room = max(R - r, 1.0)
+        z = -6.0
+        sx, sy = -0.3 * room, 0.25 * room
+        b.start((sx, sy, z))
+        # X pass: +X wall, back to the start, -X wall, to the midpoint
+        wall = math.sqrt(max(room * room - sy * sy, 0.0))
+        b.go("X", (wall, sy, z), (wall + r, sy, z))
+        b.go("X", (sx, sy, z))
+        b.go("X", (-wall, sy, z), (-wall - r, sy, z))
+        b.go("X", (0.0, sy, z))
+        wall = math.sqrt(max(room * room, 0.0))
+        b.go("Y", (0.0, wall, z), (0.0, wall + r, z))
+        b.go("Y", (0.0, sy, z))
+        b.go("Y", (0.0, -wall, z), (0.0, -wall - r, z))
+        b.go("Y", (0.0, 0.0, z))
+        seq.origin = (0.0, 0.0, 0.0)
+        seq.steps = [("X", "walls"), ("Y", "walls")]
+        _timeline(seq)
+        return seq
+
+    if block:
+        if mode == "Z":
+            # the block sits anywhere on the workpiece; draw it away from the edges
+            cx, cy = ix * 45.0, iy * 45.0
+            seq.block = Box(cx - dims[0] / 2, cx + dims[0] / 2, cy - dims[1] / 2,
+                            cy + dims[1] / 2, 0.0, top)
+        else:
+            bx0, bx1 = span(ix, 0, xd)
+            by0, by1 = span(iy, 0, yd)
+            seq.block = Box(bx0, bx1, by0, by1, 0.0, top)
+
+    face_x, face_y = -dx * xd, -dy * yd
+    ctr_x, ctr_y = face_x - dx * r, face_y - dy * r          # bit center when it touches
+
+    if mode == "Z":
+        sx, sy = (seq.block.x0 + seq.block.x1) / 2 if block else ix * 30.0, \
+            (seq.block.y0 + seq.block.y1) / 2 if block else iy * 30.0
+        b.start((sx, sy, top + START_HEIGHT))
+        b.go("Z", (sx, sy, top), (sx, sy, top))
+        b.go("Z", (sx, sy, top + START_HEIGHT))
+        seq.targets.append((sx, sy, top, r))
+        seq.steps = [("Z", "top")]
+        seq.origin = None
+    elif mode == "XYZ":
+        sx, sy = -dx * xd + dx * 10, -dy * yd + dy * 10
+        seq.targets.append((sx, sy, top, r))
+        z0 = top + START_HEIGHT
+        b.start((sx, sy, z0))
+        b.go("Z", (sx, sy, top), (sx, sy, top))
+        zu = top + 5
+        b.go("Z", (sx, sy, zu))
+        b.go("X", (sx - dx * (20 + r), sy, zu))
+        zl = zu - lower
+        b.go("X", (sx - dx * (20 + r), sy, zl))
+        b.go("X", (ctr_x, sy, zl), (face_x, sy, zl))
+        bx = ctr_x - dx * 5
+        b.go("X", (bx, sy, zl))
+        b.go("Y", (bx, sy, zl + lower))
+        px, py = bx + dx * (15 + 2 * r), sy - dy * (20 + r)
+        b.go("Y", (px, py, zl + lower))
+        b.go("Y", (px, py, zl))
+        b.go("Y", (px, ctr_y, zl), (px, face_y, zl))
+        b.go("Y", (px, ctr_y - dy * 5, zl))
+        b.go("Z", (px, ctr_y - dy * 5, z0))
+        seq.steps = [("Z", "top"), ("X", "face"), ("Y", "face")]
+        seq.origin = (0.0, 0.0, 0.0)
+    else:
+        zl = max(top - 6.0, -THICK + 4.0)
+        if mode == "X":
+            ypos = iy * (yd / 2.0 if block else 25.0)
+            b.start((ctr_x - dx * 16, ypos, zl))
+            b.go("X", (ctr_x, ypos, zl), (face_x, ypos, zl))
+            b.go("X", (ctr_x - dx * 5, ypos, zl))
+        else:
+            xpos = ix * (xd / 2.0 if block else 25.0)
+            b.start((xpos, ctr_y - dy * 16, zl))
+            b.go("Y", (xpos, ctr_y, zl), (xpos, face_y, zl))
+            b.go("Y", (xpos, ctr_y - dy * 5, zl))
+        seq.steps = [(mode, "face")]
+        seq.origin = None
+    _timeline(seq)
+    return seq
+
+
+def at(seq, t):
+    """State at time t: (tip position, index of the current leg, set of contact indexes reached,
+    flash 0..1 (just touched)). t is clamped to the run."""
+    t = min(max(t, 0.0), seq.total)
+    reached = []
+    flash = 0.0
+    pos = seq.legs[0].a
+    cur = 0
+    for i, lg in enumerate(seq.legs):
+        if t < lg.t0:
+            break
+        cur = i
+        if t >= lg.t1:
+            pos = lg.b
+            if lg.contact:
+                reached.append(i)
+                dt = t - lg.t1
+                if dt < DWELL:
+                    flash = 1.0 - dt / DWELL
+        else:
+            f = (t - lg.t0) / max(lg.t1 - lg.t0, 1e-9)
+            pos = tuple(a + (b - a) * f for a, b in zip(lg.a, lg.b))
+    return pos, cur, reached, flash

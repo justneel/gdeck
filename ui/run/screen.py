@@ -84,6 +84,9 @@ class RunScreen(Gtk.Overlay):
         for name, text in (("top", "Top"), ("front", "Front"), ("iso", "3D"), ("machine", "Machine"),
                            ("fit", "Fit")):
             bar.pack_start(W.button(text, lambda n=name: self.view.set_view(n), "seg"), False, False, 0)
+        # Spindle load history: the cuts already run take the colour of the load (grey to red)
+        self.load_btn = W.button("Load", self._toggle_load, "seg")
+        bar.pack_start(self.load_btn, False, False, 0)
         # Expand: the preview takes the file card's and Feed / Spindle's room (readability).
         self.expand_btn = W.button("Expand", self._toggle_expand, "seg")
         bar.pack_start(self.expand_btn, False, False, 0)
@@ -147,6 +150,11 @@ class RunScreen(Gtk.Overlay):
         W.set_class(self.expand_btn, "selected", big)
         self.view._auto_fit = True
         self.view.fit()
+
+    def _toggle_load(self):
+        on = not self.view.show_load
+        self.view.set_show_load(on)
+        W.set_class(self.load_btn, "selected", on)
 
     def _files(self):
         if self.on_files:
@@ -257,6 +265,8 @@ class RunScreen(Gtk.Overlay):
             tlo = getattr(m, "tool_offset", None) or 0.0   # work Z also subtracts the tool offset
             tool_pos = tuple(m.status["mpos"][i] - m.work_offset[i] - (tlo if i == 2 else 0.0)
                              for i in range(3))
+        self.view.set_load(run.load_by_line, run.load_version)
+        self.load_btn.set_sensitive(bool(run.load_by_line) or self.view.show_load)
         self.view.set_progress(line if (run.running() or run.last_result) else 0, tool_pos)
         self.view.set_envelope(*self._envelope())
         imperial = v.units == "in"
