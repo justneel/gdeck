@@ -17,7 +17,6 @@ from gi.repository import GLib, Gtk  # noqa: E402
 from . import sequence as S  # noqa: E402
 
 PITCH = math.radians(42)
-YAW = math.radians(28)            # sideways turn from a straight-on front view
 FPS = 25
 HOLD = 1.2                         # s: rest at the end before it loops
 BIT_LEN = 14.0                     # drawn length of the cutting part, mm
@@ -36,10 +35,8 @@ class View:
     """Orthographic projection of scene mm to the drawing area, fitted to the whole route."""
 
     def __init__(self, seq, w, h, top_margin=90, margin=24):
-        # From the front, turned sideways by YAW toward the side whose faces the bit touches
-        # (seq.view: +1 the workpiece's outer faces, -1 the block's inner faces).
-        self.f = (seq.view * seq.ix * math.sin(YAW), math.cos(YAW))   # look direction
-        self.r = (self.f[1], -self.f[0])                              # screen right
+        self.f = (0.0, 1.0)                                  # always from the front, looking back
+        self.r = (1.0, 0.0)                                  # screen right = +X
         pts = [self.raw(p) for p in seq.points()]
         xs, ys = [p[0] for p in pts], [p[1] for p in pts]
         pad = 5.0                                           # mm of slab around the action
