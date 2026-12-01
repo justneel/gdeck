@@ -535,6 +535,29 @@ class ToolTests(unittest.TestCase):
         self.assertEqual([round(v, 3) for v in self.fc.mpos[:3]], [50.0, 60.0, -180.0])
         self.assertIn(0x0B, self.fc.opcodes())
 
+    def test_toolchange_already_at_changer_no_warning(self):
+        self.fc.contacts = {(2, -1): -90.0}
+        self.fc.mpos = [300.0, 10.0, -20.0, 0.0]
+        tc = ManualToolChange(self.s, next_tool=3, current_tool=1, spindle_reference=-70.0)
+        self.m.run_routine(tc)
+        seen = []
+        run(self.m, self.clock, lambda: seen.append(tc.waiting) or tc.waiting == "change")
+        self.assertNotIn("clear", seen)
+        self.assertEqual(self.fc.mpos[:3], [300.0, 10.0, -20.0])     # never raised
+        tc.confirm()
+        run(self.m, self.clock, lambda: self.m.routine is None)
+        self.assertTrue(done(self.ev)[-1]["ok"], done(self.ev))
+        self.assertAlmostEqual(tc.new_tool_offset, -160.0, 3)         # probed after the confirm
+
+    def test_toolchange_warn_move_false_skips_clear(self):
+        self.fc.mpos = [50.0, 60.0, -30.0, 0.0]
+        tc = ManualToolChange(self.s, next_tool=3, current_tool=1, spindle_reference=-70.0,
+                              warn_move=False)
+        self.m.run_routine(tc)
+        seen = []
+        run(self.m, self.clock, lambda: seen.append(tc.waiting) or tc.waiting == "change")
+        self.assertNotIn("clear", seen)
+
 
 if __name__ == "__main__":
     unittest.main()

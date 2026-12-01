@@ -31,8 +31,9 @@ class ManualToolChange(Routine):
 
     def __init__(self, settings, next_tool, current_tool=0, return_to=None, spindle_rpm=0,
                  spindle_target=0, spindle_reference=0.0, old_tool_offset=0.0, unload_only=False,
-                 next_label=None, current_label=None):
+                 next_label=None, current_label=None, warn_move=True):
         super().__init__(settings)
+        self.warn_move = warn_move             # False: the caller already warned (Tools screen)
         self.next_tool, self.current_tool = int(next_tool), int(current_tool)
         # What the prompts call the tools (the UI's names: "T3", "1/4 downcut", "the new bit").
         self.next_label = next_label or "tool T%d" % self.next_tool
@@ -69,6 +70,11 @@ class ManualToolChange(Routine):
     def location(self):
         return [float(v) for v in self.cfg("manual_toolchange_location")]
 
+    def at_changer(self, tol=0.05):
+        """The gantry is already at the tool change position (X, Y and Z)."""
+        mp, loc = self.mpos, self.location()
+        return mp is not None and all(abs(mp[i] - loc[i]) <= tol for i in range(3))
+
     def confirm(self):
         """The user tapped OK on the current prompt."""
         if self.waiting == "clear":
@@ -87,7 +93,9 @@ class ManualToolChange(Routine):
                 return
             if self.need_pos():
                 return
-            if mp[2] != 0:
+            if self.at_changer():
+                pass                           # already there: no raise, no warning
+            elif mp[2] != 0:
                 self.status = "Raising tool."
                 self.move_to(mp[0], mp[1], 0.0, mp[3])
             self.state = "SAFE_Z"
@@ -104,6 +112,9 @@ class ManualToolChange(Routine):
             if self.m.spindle.get("rpm"):
                 self.spindle(None)
                 return
+            if self.at_changer() or not self.warn_move:
+                self.state = "GOTO_POS"        # no move to warn about (or already warned)
+                return
             self.waiting = "clear"
             self.state = "WAIT_CLEAR"
             self._deadline = None
@@ -115,6 +126,9 @@ class ManualToolChange(Routine):
             return
         elif st == "GOTO_POS":
             self.status = "Moving to manual tool change position."
+            if self.at_changer():
+                self.state = "WAIT_LOWER"
+                return
             if mp[0] != loc[0] or mp[1] != loc[1]:
                 self.move_to(loc[0], loc[1], 0.0, mp[3])
             self.state = "WAIT_POS"

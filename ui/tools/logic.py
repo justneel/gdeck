@@ -143,7 +143,8 @@ class ToolsPanel:
         return self._run(ManualToolChange(self.store, next_tool=n, current_tool=self.current_tool(),
                                           next_label=nxt, current_label=now,
                                           spindle_reference=self.store.get("spindle_reference"),
-                                          old_tool_offset=(m.tool_offset or 0.0)))
+                                          old_tool_offset=(m.tool_offset or 0.0),
+                                          warn_move=False))   # the Tools screen already asked
 
     def running(self):
         m = self.machine

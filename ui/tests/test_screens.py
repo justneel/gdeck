@@ -607,9 +607,7 @@ class ToolModeTests(unittest.TestCase):
         self.assertEqual(rig.tools.tooling.current_diameter(), 3.175)
         # from the Tools screen: nothing asked up front, the tool is picked at the change step
         self.assertIsNone(rig.tools.change_tool())
-        rig.until(lambda: rig.tools.waiting() == "clear")
-        rig.tools.press("tc_ok")
-        rig.until(lambda: rig.tools.waiting() == "change")
+        rig.until(lambda: rig.tools.waiting() == "change")     # screen popup already warned: no 2nd
         pr = rig.tools.toolchange_prompt(False)
         self.assertEqual(pr.buttons[-1], ("abort", "Stop", "abort"))
         rig.tools.press(pr.buttons[0][0])
