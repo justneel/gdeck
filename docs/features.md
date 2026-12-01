@@ -37,7 +37,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Debug switches for air cuts: run a job without M3/M4 (spindle) and/or M8/M9 (coolant/outputs); log controller traffic | ⬜ |
 | G-code added to every job: at the start, before and after every tool change (e.g. dust boot up / down), at the end; modes it changes are put back. Typed with the MDI keys (Enter per line) or loaded from a file, once or always re-read | ⬜ |
 | Spindle load (%) next to the spindle speed while a job runs | ⬜ |
-| Spindle load history in the 3D preview (Load button): the cuts already run take the colour of the highest load on their line, grey (10 % or less) to red (90 % or more), with a scale; the data is kept in memory after the run until another file is loaded or the next run starts | ⬜ |
+| Spindle load history in the 3D preview (Load button): the cuts already run take the colour of the highest load on their line, green (10 % or less) through yellow to red (90 % or more), with a scale; grey where there was no reading; the data is kept in memory after the run until another file is loaded or the next run starts | ⬜ |
 | Pause the job when the spindle load stays above a limit (off by default); optionally raise the bit and stop the spindle while paused, then Resume spins up and goes back into the cut | ⬜ |
 | The job's run time stays on the Run screen after it finishes ("finished in …") | ⬜ |
 

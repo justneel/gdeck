@@ -63,8 +63,8 @@ HELP = {
     "Machine": "Zooms out to the whole machine's travel, with the job where it will really run "
                "(from the work zero).",
     "Fit": "Zooms to fit the job.",
-    "Spindle load": "Colours the part already cut by how hard the spindle worked there: grey for "
-                    "10 % load or less, up to red for 90 % or more. Tap again for the normal "
+    "Spindle load": "Colours the part already cut by how hard the spindle worked there: green for "
+                    "10 % load or less, through yellow to red for 90 % or more (grey: no reading). Tap again for the normal "
                     "colours. The data stays until you load another file or start the next run.",
     "Expand": "Makes the preview bigger by hiding the file card and the feed / spindle overrides.",
     "Shrink": "Brings back the file card and the feed / spindle overrides.",

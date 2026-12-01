@@ -52,13 +52,15 @@ CUT_RGB = ((SPEED_MAIN, (0.25, 0.5, 1.0)),                # blue, drawn first (m
            (SPEED_SLOW, (1.0, 0.3, 0.3)),                 # red
            (SPEED_RAPID, RAPID_RGB))                      # fast G1 travel
 DONE_RGB = (0.38, 0.4, 0.43)
-LOAD_RGB = (1.0, 0.2, 0.2)                                # spindle load >= 90 %
+LOAD_STOPS = ((0.2, 0.85, 0.3), (1.0, 0.85, 0.15), (1.0, 0.2, 0.2))   # green, yellow, red
 
 
 def load_color(step):
-    """Grey (step 0) to red (last step)."""
-    t = step / (LOAD_STEPS - 1)
-    return tuple(DONE_RGB[i] + (LOAD_RGB[i] - DONE_RGB[i]) * t for i in range(3))
+    """Green (step 0, load 10 % or less) through yellow to red (last step, 90 % or more)."""
+    t = step / (LOAD_STEPS - 1) * (len(LOAD_STOPS) - 1)
+    i = min(int(t), len(LOAD_STOPS) - 2)
+    f = t - i
+    return tuple(LOAD_STOPS[i][k] + (LOAD_STOPS[i + 1][k] - LOAD_STOPS[i][k]) * f for k in range(3))
 
 
 def depth_levels(tp, idx, levels=DEPTH_LEVELS):
@@ -391,9 +393,9 @@ class Preview(Gtk.DrawingArea):
             for i in range(0, min(split, n), step):
                 if kind[i]:
                     load = self.load_by_line.get(tp.line[i])
-                    by_step.setdefault(0 if load is None else load_step(load), []).append(i)
-            for k in sorted(by_step):                  # grey first, the heavy cuts on top
-                cr.set_source_rgb(*load_color(k))
+                    by_step.setdefault(-1 if load is None else load_step(load), []).append(i)
+            for k in sorted(by_step):                  # no reading (grey) first, heavy cuts on top
+                cr.set_source_rgb(*(DONE_RGB if k < 0 else load_color(k)))
                 self._segments(cr, by_step[k], a, b, c, d, e, kx, ky)
         elif split:
             cr.set_source_rgb(*DONE_RGB)
@@ -459,11 +461,11 @@ class Preview(Gtk.DrawingArea):
         cr.show_text(text)
 
     def _draw_load_legend(self, cr, w, h):
-        """Bottom-right: the grey-to-red scale of the spindle load colours."""
+        """Bottom-right: the green-to-red scale of the spindle load colours."""
         bw, bh, x0, y0 = 220, 16, w - 234, h - 40
         grad = cairo.LinearGradient(x0, 0, x0 + bw, 0)
-        grad.add_color_stop_rgb(0, *load_color(0))
-        grad.add_color_stop_rgb(1, *load_color(LOAD_STEPS - 1))
+        for k, rgb in enumerate(LOAD_STOPS):
+            grad.add_color_stop_rgb(k / (len(LOAD_STOPS) - 1), *rgb)
         cr.set_source(grad)
         cr.rectangle(x0, y0, bw, bh)
         cr.fill()
