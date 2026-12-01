@@ -679,7 +679,7 @@ class ToolModeTests(unittest.TestCase):
         self.assertEqual(pr.title, "Tool change")
         self.assertEqual([b[1] for b in pr.buttons],
                          ["1/4 downcut  ·  ⌀6.35 mm", "no name  ·  ⌀3.175 mm", "Not in the list",
-                          "Abort job"])
+                          "Cancel"])
         rig.run_panel.press(pr.buttons[1][0])
         rig.until(lambda: rig.run_panel.last_result == "complete")
         self.assertEqual(rig.store.get("current_tool"), 2)

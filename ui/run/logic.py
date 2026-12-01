@@ -531,7 +531,7 @@ class RunPanel:
         tc = self.toolchange
         if tc is None:
             return None
-        return self.tooling.prompt(tc, self._units() == "in", "Abort job")
+        return self.tooling.prompt(tc, self._units() == "in", "Cancel")
 
     def overload_prompt(self):
         """The card while a job is paused for high spindle load (built fresh each time)."""

@@ -281,7 +281,7 @@ class Tooling:
     STEPS = ["Raise Z, spindle off", "Move to the change position", "Change the tool",
              "Measure the tool", "Back to the job"]
 
-    def prompt(self, tc, imperial, abort_label="Abort job", steps=True):
+    def prompt(self, tc, imperial, abort_label="Cancel", steps=True):
         """The tool-change card for routine `tc` (in a job or from the Tools screen)."""
         mode = self.mode()
         title = ("Tool change: %s" % self.label(tc.next_tool, imperial)) if mode == "number" \
