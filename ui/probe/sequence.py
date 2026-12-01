@@ -6,16 +6,14 @@ the direction (ix, iy) of comm.routines.probing.CORNERS. Every number is taken f
 comm.routines.probing.plan() and the same formulas as Probing.service(), so the picture is the
 route the routine drives (ui/tests/test_probe_sequence.py checks it against the routine itself).
 
-Camera: with the probe block the view is from inside the workpiece looking at the corner, so the
-block's inner faces (the ones the bit touches) face the viewer; directly on the workpiece it is
-from outside the corner, so the workpiece's outer faces do. Either way the bit is in front.
+Camera (ui/probe/anim.py): always from the front, square to the stock, tilted down.
 """
 import math
 from dataclasses import dataclass, field
 
 from comm.routines.probing import CORNERS, DEFAULT_TOOL_DIAMETER, plan
 
-SPAN = 100.0           # drawn size of the workpiece, mm
+SPAN = 80.0           # drawn size of the workpiece, mm
 THICK = 18.0           # drawn thickness of the workpiece, mm
 START_HEIGHT = 16.0    # how far above the touched surface the bit starts (display only)
 MOVE_SPEED = 45.0      # mm/s in the animation
@@ -70,12 +68,17 @@ class Sequence:
         return [lg.contact for lg in self.legs if lg.contact]
 
     def points(self):
-        pts = list(self.slab.points())
+        """What the view should fit: the route, the block and the corner (not the whole slab, which
+        runs off the picture)."""
+        pts = [(0.0, 0.0, 0.0)]
+        if self.hole:
+            cx, cy, R = self.hole
+            pts += [(cx + R, cy + R, 0.0), (cx - R, cy - R, 0.0)]
         if self.block:
             pts += self.block.points()
         for lg in self.legs:
             pts += [lg.a, lg.b]
-            pts += [(p[0], p[1], p[2] + 40) for p in (lg.a, lg.b)]
+            pts += [(p[0], p[1], p[2] + 30) for p in (lg.a, lg.b)]
         return pts
 
 
@@ -194,7 +197,7 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0):
         b.go("Y", (px, ctr_y - dy * 5, zl))
         b.go("Z", (px, ctr_y - dy * 5, z0))
         seq.steps = [("Z", "top"), ("X", "face"), ("Y", "face")]
-        seq.origin = (0.0, 0.0, 0.0)
+        seq.origin = (0.0, 0.0, top)
     else:
         zl = max(top - 6.0, -THICK + 4.0)
         if mode == "X":

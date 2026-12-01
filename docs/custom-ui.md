@@ -56,7 +56,7 @@ uses them). A job with tool changes while Setup > Tool is RapidChange (set in RT
 | File list: bigger font, space between files | Files screen: 104 px rows, 34 px names, 10 px gaps |
 | Remember the movement method everywhere | Step / Joystick, step size and top speed are stored and shared by every jog panel (one `MachinePanel`) |
 | Setting for the "program ended" popup | Setup > General > Preferences |
-| Probe from any corner | Probe screen: 4 corners, probe block or the workpiece itself |
+| Probe from any corner | Probe screen: 4 corners, probe block or the workpiece itself; X only / Y only from the drop-down; Start shows a 3D route animation (`ui/probe/anim.py`) |
 | Probe a hole's center | Probe screen → Hole center (conductive workpiece); sets X0 Y0, reports the diameter |
 | 3D view with multi-touch | Run screen preview: drag = orbit, pinch = zoom, two fingers = pan, double-tap = fit |
 | Close passes hard to tell apart in 3D | Cuts darker the deeper they are (16 steps, 42 % at the bottom); cut lines thin out (2.8 → 1.2 px) when passes are close on screen and widen again when zoomed in (`preview.line_width`); G18 / G19 arcs (Fusion's lead-ins) drawn as arcs, not chords (2026-11-24) |

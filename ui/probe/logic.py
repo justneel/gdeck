@@ -24,6 +24,7 @@ from comm.routines import HoleCenter, Probing
 from comm.routines.probing import CORNERS
 
 from .. import features
+from . import sequence as seqmod
 from ..tooling import Tooling
 
 SOURCES = (("block", "Probe block"), ("workpiece", "On the workpiece"))
@@ -152,6 +153,20 @@ class ProbePanel:
                     "Bit beside the %s, low enough to touch it." % edge)
         return ("Block on the %s corner, bit over it." % name if self.source == "block" else
                 "Bit over the workpiece, near the %s corner." % name)
+
+    def sequence(self, diameter=None):
+        """The route Start will drive, for the confirmation's animation (diameter: the answer
+        to ask_diameter(), if any)."""
+        dia = float(diameter) if diameter and diameter > 0 else self.tool_diameter()[0]
+        return seqmod.build(self.mode, self.source, self.corner, dia,
+                            self.store.get("probe_dimensions"), self.hole_diameter() or 0.0)
+
+    def zero_text(self):
+        """Where zero ends up, short: 'X0 Y0 Z0 = front left corner'."""
+        name = CORNERS[self.corner][2].lower()
+        return {"XYZ": "X0 Y0 Z0 = %s corner" % name, "X": "X0 = %s" % self.edge_name(),
+                "Y": "Y0 = %s" % self.edge_name(), "Z": "Z0 = top of the workpiece",
+                "HOLE": "X0 Y0 = hole center"}[self.mode]
 
     # ------------------------------------------------------------ run
 

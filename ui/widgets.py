@@ -129,6 +129,11 @@ button.go:disabled, button.hold:disabled, button.abort:disabled { background-col
 .step-done { color: #6fd58a; }
 .step-now { color: #ffffff; font-weight: bold; }
 .step-todo { color: #6f7b86; }
+.dia-hl { background-color: #305578; border-radius: 6px; padding: 4px 16px; font-weight: bold;
+          font-size: 30px; color: #ffffff; }
+.dia-hl.big { font-size: 40px; padding: 6px 22px; background-color: #1f6f5c; }
+.chip { background-color: #2a3036; border-radius: 6px; padding: 4px 16px; font-size: 28px;
+        color: #c9d1d8; }
 progressbar trough { min-height: 28px; background-color: #0d0f12; border-radius: 6px; }
 progressbar progress { min-height: 28px; background-color: #138a6a; border-radius: 6px; }
 """
@@ -349,6 +354,18 @@ class Popups:
         v.pack_start(label(text, wrap=True), False, False, 0)
         if extra is not None:
             v.pack_start(extra, False, False, 0)
+
+        def go():
+            self.close()
+            on_yes()
+        v.pack_start(self._buttons((no, self.close, ()), (yes, go, ("value",))), False, False, 0)
+        self._show(v)
+
+    def card(self, title, content, on_yes, yes="Yes", no="Cancel"):
+        """A popup with your own widget under the title and No / Yes buttons."""
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        v.pack_start(label(title, "title"), False, False, 0)
+        v.pack_start(content, False, False, 0)
 
         def go():
             self.close()
