@@ -11,6 +11,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
 from . import widgets as W  # noqa: E402
+from .toolanim import ToolChangeAnim  # noqa: E402
 
 CSS_CLASS = "popup-shade"
 
@@ -69,6 +70,8 @@ class PromptCover(Gtk.EventBox):
         self._key = key
         for c in self.box.get_children():
             self.box.remove(c)
+        if p.kind == "toolchange":
+            self.box.pack_start(ToolChangeAnim(), False, False, 0)     # at the top
         self.box.pack_start(W.label(p.title, "title"), False, False, 0)
         if p.steps:
             steps = W.vbox(6)
@@ -81,27 +84,33 @@ class PromptCover(Gtk.EventBox):
         text = W.label(p.text, wrap=True)
         text.set_max_width_chars(46)
         self.box.pack_start(text, False, False, 0)
-        # One row; with several choices (a tool change's diameters) they wrap 3 per row and
-        # Stop / Abort gets its own row, away from them.
+        # One row; with several choices (a tool change's tools) a single vertical list, in the
+        # order given (the Tools list's), and Stop / Abort on its own row below, away from them.
         main = [b for b in p.buttons if b[2] != "abort"]
-        # long labels (a tool list: "1/4 downcut · ⌀6.35 mm") two per row, else three
-        per = 2 if any(len(b[1]) > 14 for b in main) else 3
-        # Positive on the right (owner, 2026-11-24): in a row, Stop / Abort / Cancel come first.
         stops = [b for b in p.buttons if b[2] == "abort"]
-        rows = [stops + main] if len(main) <= 1 else \
-            [main[i:i + per] for i in range(0, len(main), per)] + \
-            [[b for b in p.buttons if b[2] == "abort"]]
+        # Positive on the right (owner, 2026-11-24): in a row, Stop / Abort / Cancel come first.
+        rows = [stops + main] if len(main) <= 1 else [[b] for b in main] + [stops]
+        lst = self.box
+        if len(main) > 6:                 # a long tool list scrolls instead of running off screen
+            sw = Gtk.ScrolledWindow()
+            sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            sw.set_min_content_height(6 * 172)
+            lst = W.vbox(22)
+            sw.add(lst)
+            W.drag_scroll(sw)
+            self.box.pack_start(sw, False, False, 0)
         for buttons in rows:
+            if lst is not self.box and buttons is rows[-1]:
+                lst = self.box
             row = Gtk.Box(spacing=18, homogeneous=True)
             for ident, label, style in buttons:
                 b = W.button(label, lambda i=ident: self.on_press(i), "big", style,
                              help=_help(p, ident, style))
                 b.get_child().set_line_wrap(True)
                 b.get_child().set_justify(Gtk.Justification.CENTER)
-                b.get_child().set_max_width_chars(18)
-                row.pack_start(b,
-                               True, True, 0)
-            self.box.pack_start(row, False, False, 0)
+                b.get_child().set_max_width_chars(60 if len(main) > 1 else 18)
+                row.pack_start(b, True, True, 0)
+            lst.pack_start(row, False, False, 0)
         self.box.show_all()
         self.set_no_show_all(False)
         self.show_all()
