@@ -207,5 +207,190 @@ class Detect(unittest.TestCase):
         self.assertEqual(F.detect(Boot(), wait=0.05, sleep=lambda s: None), "bootloader")
 
 
+# ------------------------------------------------------------------ stock -> grblHAL
+
+GRBL = None
+
+
+def fake_grbl_image(size=0x20000):
+    img = bytearray(b"\x00" * size)                     # PlatformIO pads sector 1 with zeros
+    struct.pack_into("<II", img, 0, 0x20010000, 0x08008001)
+    img[0x9000:0x9000 + 18] = b"[FIRMWARE:grblHAL]"
+    return bytes(img)
+
+
+class FakeBootloader:
+    """RealTime's bootloader: text commands over
+    CDC, 2-byte answers, writes only 0x0800C000..0x0803FFFF in 16 KB blocks, boot check on *J."""
+
+    def __init__(self):
+        self.flash = bytearray(b"\xff" * 0x34000)
+        self.rx = b""
+        self.out = b""
+        self.addr = None
+        self.started = None
+
+    def read(self):
+        o, self.out = self.out, b""
+        return o
+
+    def close(self):
+        pass
+
+    def write(self, data):
+        self.rx += data
+        while self.rx:
+            if self.rx[:1] == b"$":
+                if b"\n" not in self.rx:
+                    return
+                line, _, self.rx = self.rx.partition(b"\n")
+                if line.startswith(b"$I"):
+                    self.out += b"RTS1BOOT\n"
+            elif self.rx[:1] == b"*":
+                if len(self.rx) < 2:
+                    return
+                c = self.rx[1:2]
+                need = {b"A": 6, b"P": 2 + 0x4000, b"V": 2 + 0x4000}.get(c, 2)
+                if len(self.rx) < need:
+                    return
+                body, self.rx = self.rx[2:need], self.rx[need:]
+                self.command(c, body)
+            else:
+                self.rx = self.rx[1:]
+
+    def command(self, c, body):
+        off = (self.addr or 0) - 0x0800C000
+        if c == b"e":
+            self.flash[:] = b"\xff" * len(self.flash)
+            self.out += b"*E"
+        elif c == b"b":
+            self.out += b"*b" if set(self.flash) == {0xFF} else b"*B"
+        elif c == b"A":
+            self.addr = struct.unpack(">I", body)[0]
+            self.out += b"*A" if 0x0800C000 <= self.addr <= 0x0803FFFF else b"*a"
+        elif c == b"P":
+            assert set(self.flash[off:off + 0x4000]) == {0xFF}, "write to unerased flash"
+            self.flash[off:off + 0x4000] = body
+            self.out += b"*P"
+        elif c == b"V":
+            self.out += b"*V" if bytes(self.flash[off:off + 0x4000]) == body else b"*v"
+        elif c == b"J":
+            if self.valid():
+                self.started = bytes(self.flash)
+
+    def valid(self):
+        magic, length, crc = struct.unpack_from("<H2xII", self.flash, 0)
+        return magic == F.MAGIC and zlib.crc32(bytes(self.flash[0x12:0x12 + length])) == crc
+
+
+class Install(unittest.TestCase):
+    def test_jump_image_is_what_the_bootloader_accepts(self):
+        j = F.jump_image()
+        self.assertEqual(len(j), 0x4000)
+        F.check_app(j)                                    # magic, length, CRC-32 from 0x12
+        sp, reset = struct.unpack_from("<II", j, 0x400)   # vector table at 0x0800C400
+        self.assertEqual(sp, 0x20010000)
+        self.assertTrue(reset & 1 and 0x0800C400 <= reset < 0x0800C400 + len(F.dfu_jump.CODE))
+
+    def test_grblhal_image_checks_and_clears_the_settings_sector(self):
+        img = F.check_grblhal(fake_grbl_image())
+        self.assertEqual(set(img[0x4000:0x8000]), {0xFF})
+        for bad in (b"\x00" * 100, fake_grbl_image().replace(b"[FIRMWARE:grblHAL]", b"[FIRMWARE:other ]"),
+                    fake_boot() + fake_app()):
+            with self.assertRaises(F.FirmwareError):
+                F.check_grblhal(bad)
+
+    def test_flash_through_bootloader(self):
+        boot = FakeBootloader()
+        F.flash_through_bootloader(boot, F.jump_image(), sleep=lambda s: None)
+        self.assertEqual(bytes(boot.flash[:0x4000]), F.jump_image())
+        self.assertEqual(boot.started, bytes(boot.flash))
+
+    def test_flash_failure_is_reported_and_nothing_is_started(self):
+        boot = FakeBootloader()
+        orig = boot.command
+
+        def bad_verify(c, body):
+            orig(c, body)
+            if c == b"V":
+                boot.out = b"*v"
+        boot.command = bad_verify
+        with self.assertRaises(F.FirmwareError):
+            F.flash_through_bootloader(boot, F.jump_image(), sleep=lambda s: None)
+        self.assertIsNone(boot.started)
+
+    def test_stock_to_grblhal_end_to_end(self):
+        from comm import link as L
+        stock = FakeController()
+        boot = FakeBootloader()
+        rom = FakeRomDfu()
+        grbl = FakeGrbl()
+        hw = {"state": "stock"}
+        for o in (stock, grbl, rom):
+            o.close = lambda: None
+
+        class Stock:
+            def read(self_):
+                return stock.read()
+
+            def write(self_, d):
+                if b"BOOTLO@DER!" in d:
+                    hw["state"] = "boot"
+                else:
+                    stock.write(d)
+
+            def close(self_):
+                pass
+
+        def link(port):
+            return {"stock": Stock(), "boot": boot, "grbl": grbl}[hw["state"]]
+
+        def present():
+            if hw["state"] == "boot" and boot.started:      # the jump image ran
+                assert F.dfu_jump.CODE in boot.started
+                hw["state"] = "rom"
+            if hw["state"] == "rom" and rom.left is not None:
+                hw["state"] = "grbl"
+            return hw["state"] == "rom"
+
+        saved = (L.find_port, L.SerialLink, dfu.present, dfu.LibusbTransport)
+        try:
+            L.find_port = lambda: None if present() else "/dev/ttyACM0"
+            L.SerialLink = link
+            dfu.present = present
+            dfu.LibusbTransport = lambda: rom
+            steps = []
+            msg = F.install_grblhal(F.check_grblhal(fake_grbl_image()), fake_boot() + b"\xff" * 0x34000,
+                                    progress=lambda s, d, t: steps.append(s), timeout=2.0,
+                                    sleep=lambda s: None)
+        finally:
+            L.find_port, L.SerialLink, dfu.present, dfu.LibusbTransport = saved
+        self.assertEqual(msg, "grblHAL installed")
+        img = F.check_grblhal(fake_grbl_image())
+        self.assertEqual(bytes(rom.mem[:len(img)]), img)
+        self.assertEqual(rom.left, dfu.FLASH_BASE)
+        for s in ("enter", "stub", "write", "check", "erase", "read", "start"):
+            self.assertIn(s, steps)
+
+    def test_refused_without_a_way_back(self):
+        with self.assertRaises(F.FirmwareError):
+            F.install_grblhal(F.check_grblhal(fake_grbl_image()), b"\x00" * 100, sleep=lambda s: None)
+
+    def test_already_grblhal_is_left_alone(self):
+        from comm import link as L
+        grbl = FakeGrbl()
+        grbl.close = lambda: None
+        saved = (L.find_port, L.SerialLink, dfu.present)
+        try:
+            L.find_port = lambda: "/dev/ttyACM0"
+            L.SerialLink = lambda port: grbl
+            dfu.present = lambda: False
+            msg = F.install_grblhal(F.check_grblhal(fake_grbl_image()), fake_boot() + b"\xff" * 0x34000,
+                                    sleep=lambda s: None)
+        finally:
+            L.find_port, L.SerialLink, dfu.present = saved
+        self.assertEqual(msg, "controller already runs grblHAL")
+
+
 if __name__ == "__main__":
     unittest.main()

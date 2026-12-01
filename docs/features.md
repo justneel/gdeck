@@ -104,6 +104,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Setting to choose the controller firmware: stock or grblHAL (Setup → Preferences → Controller); takes effect at the next connect | ⬜ |
 | gDeck on grblHAL: everything gDeck does on stock (jog, MDI, jobs, homing, probing incl. hole center, tool setter, M6 tool changes, load retract via parking, outputs, spindle, E-stop and servo alarms, settings), plus `#` variables, expressions and O-codes in files | ⬜ |
 | Starting stock RTS-X with grblHAL on the controller puts RealTime's bootloader and firmware back first (over USB, no button; needs the stock flash backup on the Pi) | ⬜ |
+| Installing grblHAL on the controller without the button: a tiny image flashed through RealTime's bootloader jumps to the chip's USB bootloader, grblHAL is written there (asked for with a flag file; needs the stock backup on the Pi) | ⬜ |
 
 ## Same as stock (rebuilt in gDeck)
 

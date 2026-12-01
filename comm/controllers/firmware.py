@@ -20,7 +20,7 @@ import time
 import zlib
 
 from .. import link as L
-from . import dfu
+from . import dfu, dfu_jump
 from .rts import protocol as P
 
 CONF = os.path.join(os.path.expanduser("~"), ".config", "gdeck")
@@ -147,3 +147,170 @@ def restore_stock(image, port=None, progress=None, timeout=15.0, sleep=time.slee
     finally:
         t.close()
     return "stock firmware %d.%d.%d restored" % app_version(image[BOOT_SIZE:])
+
+
+# ------------------------------------------------------------------ stock -> grblHAL
+#
+# RealTime's bootloader only writes 0x0800C000 and up, and grblHAL has to replace the bootloader
+# (docs/install.md). So the way in without SW1 is a tiny image (dfu_jump.py) that RealTime's
+# own bootloader accepts and starts, and that jumps to the chip's ROM DFU; grblHAL is then written
+# over everything over DFU. A failed or interrupted write leaves the ROM DFU reachable the same
+# way as ever (SW1 + USB); installing is refused unless the way back (stock backup) is in order.
+
+JUMP_BLOCK = 0x4000                          # the bootloader writes 16 KB blocks
+SECTOR1 = (0x4000, 0x8000)                   # grblHAL's settings sector (old bootloader code on stock)
+
+
+def jump_image():
+    """RealTime header + the jump code + 0xFF up to one 16 KB block, flashed at 0x0800C000.
+    Header as RealTime's bootloader checks it: magic, version 1, length from 0x12, CRC-32 of that,
+    firmware version 0.0.1."""
+    if len(dfu_jump.CODE) > JUMP_BLOCK - 0x400:
+        raise FirmwareError("jump image too large")
+    img = bytearray(b"\xFF" * JUMP_BLOCK)
+    img[0x400:0x400 + len(dfu_jump.CODE)] = dfu_jump.CODE
+    length = JUMP_BLOCK - 0x12
+    struct.pack_into("<HHII3H", img, 0, MAGIC, 1, length, zlib.crc32(bytes(img[0x12:])), 0, 0, 1)
+    return bytes(img)
+
+
+def check_grblhal(image):
+    """A grblHAL build as written at 0x08000000.
+    Sector 1 (its settings) is set to 0xFF: on stock it holds the old bootloader's code, and the
+    PlatformIO build pads it with zeros."""
+    if not 0x8000 < len(image) <= dfu.FLASH_SIZE:
+        raise FirmwareError("the grblHAL image has an odd size (%d bytes)" % len(image))
+    sp, reset = struct.unpack_from("<II", image, 0)
+    if not (0x20000000 < sp <= 0x20010000) or not (0x08000000 <= (reset & ~1) < 0x08000000 + len(image)):
+        raise FirmwareError("the grblHAL image has no valid vector table")
+    if struct.unpack_from("<H", image, BOOT_SIZE)[0] == MAGIC and image[:BOOT_SIZE].count(b"RTS1BOOT"):
+        raise FirmwareError("that is RealTime's flash, not a grblHAL image")
+    if b"[FIRMWARE:grblHAL]" not in image:
+        raise FirmwareError("the image isn't a grblHAL build")
+    a, b = SECTOR1
+    return image[:a] + b"\xFF" * (b - a) + image[b:]
+
+
+def _reply(link, good, bad, timeout, sleep):
+    """Wait for the bootloader's two-byte answer ('*' + letter)."""
+    got = b""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        got += link.read()
+        for token, ok in ((good, True), (bad, False)):
+            if token in got:
+                return ok
+        sleep(0.01)
+    raise FirmwareError("the bootloader didn't answer (%r)" % got[-20:])
+
+
+def _drain(link):
+    while link.read():
+        pass
+
+
+def flash_through_bootloader(link, image, progress=None, sleep=time.sleep):
+    """RTS-X's own flashing sequence: erase the app area, blank check,
+    then 16 KB blocks with *A <addr> / *P <data>, the same with *V to verify; *J then starts the
+    image. `image` goes to 0x0800C000 and is a multiple of 16 KB. Answers are '*' + a letter,
+    upper case for success (blank check: lower case), 2 s timeouts like RTS-X (erase longer)."""
+    progress = progress or (lambda *a: None)
+    if len(image) % JUMP_BLOCK:
+        raise FirmwareError("image is not a multiple of 16 KB")
+    _drain(link)
+    link.write(b"*e")
+    if not _reply(link, b"*E", b"\x00never", 15, sleep):
+        raise FirmwareError("erase failed")
+    link.write(b"*b")
+    if not _reply(link, b"*b", b"*B", 5, sleep):
+        raise FirmwareError("the app area isn't blank after erase")
+    blocks = len(image) // JUMP_BLOCK
+    for step, cmd, good, bad in (("write", b"*P", b"*P", b"*p"), ("check", b"*V", b"*V", b"*v")):
+        for i in range(blocks):
+            addr = APP_ADDR + i * JUMP_BLOCK
+            link.write(b"*A" + struct.pack(">I", addr))
+            if not _reply(link, b"*A", b"*a", 3, sleep):
+                raise FirmwareError("the bootloader refused address 0x%08X" % addr)
+            link.write(cmd + image[i * JUMP_BLOCK:(i + 1) * JUMP_BLOCK])
+            if not _reply(link, good, bad, 5, sleep):
+                raise FirmwareError("%s failed at 0x%08X" % (step, addr))
+            progress(step, i + 1, blocks)
+    link.write(b"*J")
+
+
+def install_grblhal(grbl_image, backup, port=None, progress=None, timeout=20.0, sleep=time.sleep):
+    """Stock (or RealTime's bootloader, or a controller already in ROM DFU) -> grblHAL.
+    `grbl_image` from check_grblhal(), `backup` = the stock flash backup (way back, checked here).
+    Returns a short description. Raises FirmwareError."""
+    progress = progress or (lambda *a: None)
+    check_bootloader(backup)
+    if not dfu.present():
+        port = port or L.find_port()
+        if not port:
+            raise FirmwareError("no controller on USB")
+        link = L.SerialLink(port)
+        try:
+            kind = detect(link, sleep=sleep)
+            if kind == "grblhal":
+                return "controller already runs grblHAL"
+            if kind == "stock":
+                progress("enter", 0, 1)
+                # What RTS-X sends for a firmware update: the text form and the 0xF0 frame.
+                link.write(b"$B00TL0@DER!\n")
+                link.write(P.frame(0xF0, b"BOOTLO@DER!"))
+            elif kind != "bootloader":
+                raise FirmwareError("the controller didn't answer as stock RTS-X firmware")
+        finally:
+            link.close()
+        if kind == "stock":
+            link = _wait_bootloader(timeout, sleep)
+        else:
+            link = L.SerialLink(port)
+        try:
+            progress("stub", 0, 1)
+            flash_through_bootloader(link, jump_image(), progress, sleep)
+        finally:
+            link.close()
+        end = time.monotonic() + timeout
+        while not dfu.present():
+            if time.monotonic() > end:
+                raise FirmwareError("the controller didn't enter its USB bootloader (it may need "
+                                    "SW1 + USB: docs/install.md)")
+            sleep(0.2)
+    t = dfu.LibusbTransport()
+    try:
+        dev = dfu.Device(t, sleep=sleep)
+        dev.program(dfu.FLASH_BASE, grbl_image, progress)
+        progress("start", 1, 1)
+        dev.leave(dfu.FLASH_BASE)
+    except dfu.DfuError as e:
+        raise FirmwareError(str(e)) from None
+    finally:
+        t.close()
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        sleep(0.5)
+        p = L.find_port()
+        if p:
+            link = L.SerialLink(p)
+            try:
+                if detect(link, sleep=sleep) == "grblhal":
+                    return "grblHAL installed"
+            finally:
+                link.close()
+    raise FirmwareError("grblHAL was written but the controller didn't answer as grblHAL")
+
+
+def _wait_bootloader(timeout, sleep):
+    """Open the port once RealTime's bootloader shows up (the app resets into it)."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        sleep(0.3)
+        p = L.find_port()
+        if not p:
+            continue
+        link = L.SerialLink(p)
+        if detect(link, sleep=sleep) == "bootloader":
+            return link
+        link.close()
+    raise FirmwareError("the controller didn't restart into RealTime's bootloader")
