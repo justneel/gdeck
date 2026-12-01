@@ -65,7 +65,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 
 | Feature | Status |
 | --- | --- |
-| Network drive for job files: Finder → Connect to Server `http://<pi>/cnc/` (WebDAV, nothing to install on the Pi; off by default; the Files screen shows the address while it is on) | ⬜ |
+| Network drive for job files: Finder → Connect to Server `http://<pi>/cnc/` (WebDAV, nothing to install on the Pi; off by default; the Files screen shows the address while it is on; mounts and lists from a Mac on the real Pi, 2026-12-01; copying files not yet tried; free space isn't shown in Finder because macOS hangs 90 s on that property) | 🔶 |
 | Web page `http://<pi>/`: live job status (progress, time left, feed, spindle speed and load, positions) with a top-view toolpath that greys out as it cuts | ⬜ |
 | Web page: Hold and Abort a running job (nothing on the page starts motion; not an E-stop) | ⬜ |
 | Web page: "needs you" banner and beep for a tool change (again after a minute), M0 pause, error, E-stop, job finished | ⬜ |
