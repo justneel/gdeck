@@ -189,7 +189,7 @@ the UI switches to Run and shows a full-screen card.
   Z), the same box the preview draws (`RunPanel.travel_problem`, `Toolpath.outside`). Axes the program
   never sets, and axes after a G53 / G28 move, aren't checked (their position isn't known).
 - **Preview:** cairo, no OpenGL needed (RTS-X uses vispy/OpenGL with mouse-only camera modes). Top /
-  Front / 3D / Fit buttons; rapids dashed, cuts blue, the part already run green, the tool orange.
+  Top / Isometric / Fit buttons; rapids dashed, cuts blue, the part already run green, the tool orange.
   Big files are thinned while a finger is down and redrawn in full after.
 - Progress (line from 0xD7, percent, elapsed, about how long is left: the estimate is scaled by how
   the job is really going), live feed and spindle, feed and spindle overrides (large + / − buttons, Reset).

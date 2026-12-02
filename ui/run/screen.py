@@ -29,10 +29,7 @@ START_HELP = {
 }
 VIEW_HELP = {
     "top": "Look straight down on the toolpath.",
-    "front": "Look at the toolpath from the front.",
-    "iso": "Angled 3D view of the toolpath.",
-    "machine": "Zooms out to the whole machine's travel, with the job where it will really run "
-               "(from the work zero).",
+    "iso": "Isometric view: the toolpath seen at an angle, in 3D.",
     "fit": "Zooms to fit the job.",
 }
 
@@ -99,8 +96,7 @@ class RunScreen(Gtk.Overlay):
         bar.set_valign(Gtk.Align.START)
         bar.set_margin_top(10)
         bar.set_margin_end(10)
-        for name, text in (("top", "Top"), ("front", "Front"), ("iso", "3D"), ("machine", "Machine"),
-                           ("fit", "Fit")):
+        for name, text in (("top", "Top"), ("iso", "Isometric"), ("fit", "Fit")):
             bar.pack_start(W.button(text, lambda n=name: self.view.set_view(n), "seg",
                                     help=VIEW_HELP[name]), False, False, 0)
         # Spindle load history: the cuts already run take the colour of the load (grey to red)
