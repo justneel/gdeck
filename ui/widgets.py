@@ -60,6 +60,9 @@ combobox cellview, combobox label, menuitem label, menu menuitem { font-size: 32
 .pill.busy { background-color: #305578; color: #ffffff; }
 .pill.warn { background-color: #c98a1b; color: #2b1d03; }
 .pill.bad { background-color: #b3362c; color: #ffffff; }
+@keyframes pill-blink { 0% { background-color: #e0382b; } 49% { background-color: #e0382b; }
+                        50% { background-color: #4a1612; } 100% { background-color: #4a1612; } }
+.pill.bad.blink { animation: pill-blink 1s linear infinite; }
 .topbar { background-color: #1d2227; padding: 10px 16px; }
 .section { border: 2px solid #2f3840; border-radius: 8px; padding: 12px; }
 .section.attention { border-color: #c98a1b; background-color: #221d14; }

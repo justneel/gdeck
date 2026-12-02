@@ -78,6 +78,7 @@ class View:
     connection: str
     checks: list = field(default_factory=list)
     ready: bool = False
+    blink: bool = False      # the state pill blinks (E-stop pressed)
     rows: list = field(default_factory=list)
     can_move: bool = False   # zero / go-to / park / step jog
     move_reason: str = ""
@@ -205,6 +206,9 @@ class MachinePanel:
             conn = "USB"
             if st is None:
                 state, tone = "Connecting", "warn"
+            elif st == P.MachState.ESTOP:
+                # Says what's wrong and blinks, instead of a plain "Not ready" (owner, 2026-12-02).
+                state, tone = "E-stop", "bad"
             elif m.routine is not None:
                 state, tone = m.routine.NAME.capitalize().replace("Toolchange", "Tool change"), "busy"
             elif not ready:
@@ -217,7 +221,7 @@ class MachinePanel:
                     else str(st), "busy"
             if st in (P.MachState.ESTOP, P.MachState.MOTOR_ERROR, P.MachState.SPINDLE_ERROR):
                 tone = "bad"
-        v = View(state=state, tone=tone, wcs="G%d" % (54 + (m.modal.wcs if m else 0)),
+        v = View(state=state, tone=tone, blink=state == "E-stop", wcs="G%d" % (54 + (m.modal.wcs if m else 0)),
                  units=units, connection=conn, checks=checks, ready=ready,
                  speed_level=self.speed_level)
         v.rows = [self._row(a, units) for a in self.axes()]

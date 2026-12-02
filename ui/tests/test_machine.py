@@ -136,10 +136,13 @@ class Readiness(unittest.TestCase):
         v = rig.panel.view()
         self.assertFalse(v.ready)
         self.assertEqual(v.tone, "bad")
+        self.assertEqual(v.state, "E-stop")
+        self.assertTrue(v.blink)
         self.assertEqual([c.title for c in v.checks if not c.ok], ["E-stop released"])
         self.assertFalse(v.can_jog)
         rig.fake.state = P.MachState.SPINDLE_ERROR
         rig.run(2)
+        self.assertFalse(rig.panel.view().blink)
         bad = [c for c in rig.panel.view().checks if not c.ok]
         self.assertEqual(bad[0].title, "Spindle answering")
         self.assertIn("VFD", bad[0].fix)

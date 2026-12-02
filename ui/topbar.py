@@ -34,5 +34,6 @@ class TopBar(Gtk.Box):
         self.pill.set_text(v.state)
         for t in ("ready", "busy", "warn", "bad"):
             W.set_class(self.pill, t, t == v.tone)
+        W.set_class(self.pill, "blink", getattr(v, "blink", False))
         # Only the tool: "G54 · mm" left out (owner, 2026-11-24).
         self.info.set_text(tool or "")

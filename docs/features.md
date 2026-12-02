@@ -142,6 +142,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Spindle on/off, outputs 0–3 with labels | ⬜ |
 | Every RTS-X 1.6.3 setting, machine presets, Wi-Fi scan / connect / forget | ⬜ |
 | E-stop handling like stock | ⬜ |
+| E-stop pressed: the state pill (top left) reads "E-stop" and blinks red | ⬜ |
 
 ## Not supported (use stock RTS-X for these)
 
