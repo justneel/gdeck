@@ -517,6 +517,14 @@ class MachineTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "not ready"):
             m.mdi("G0 X2")
 
+    def test_abort_sends_cycle_stop_then_abort(self):
+        # RTS-X cancels with 0x05 + 0x03; a bare 0x03 did nothing during the spindle spin-up.
+        m, fc, clock, _ = make()
+        m.run(["G0 X1"])
+        before = len(fc.rx)
+        m.abort()
+        self.assertEqual([op for op, _ in fc.rx[before:]][:2], [0x05, 0x03])
+
     def test_controller_error_stops_job(self):
         m, fc, clock, ev = make()
         m.run(["G0 X1", "G0 X2"])

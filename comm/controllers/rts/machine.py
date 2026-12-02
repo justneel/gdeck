@@ -305,6 +305,10 @@ class Machine:
         self.held = False
         self.m0_pause = None
         self._steps.clear()
+        # Cycle stop first, then abort, as RTS-X does: its capture of a cancel during the spindle
+        # spin-up (SPINDLE_SPINWAIT) shows 0x05 + 0x03, and a bare abort didn't stop the job there
+        # (owner, 2026-12-01: Abort did nothing while the spindle was spinning up).
+        self.link.write(P.cycle_stop())
         self.link.write(P.abort())
         if self.routine is not None:
             r, self.routine = self.routine, None

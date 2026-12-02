@@ -15,6 +15,7 @@ What it does:
     per upload).
 """
 import os
+import re
 import time
 from dataclasses import dataclass
 
@@ -22,6 +23,7 @@ from comm import state as P
 from comm.state import MANUAL_OK
 from comm.gcode import GcodeError
 from ui.controller import gcode_layer
+from comm.gcode.final_pass import FinalPassError, final_pass, lowest_z
 from comm.gcode.operations import operation_at, operations
 from comm.gcode.toolpath import build, fmt_duration
 from comm.routines import LoadRetract, ManualToolChange
@@ -193,6 +195,41 @@ class RunPanel:
             out.append("Tools: " + ", ".join(names(t) for t in f.tools))
         return out
 
+    # ------------------------------------------------------------ deeper final pass
+
+    def can_final_pass(self):
+        return self.file is not None and not self.running()
+
+    def final_pass_plan(self, depth_mm):
+        """(FinalPass, None) for the loaded file, or (None, message). Writes nothing."""
+        if not self.can_final_pass():
+            return None, "Load a file first (and stop the running job)."
+        try:
+            return final_pass(self.file.lines, depth_mm, self.file.name), None
+        except FinalPassError as e:
+            return None, str(e)
+
+    def make_final_pass(self, depth_mm):
+        """Write the deeper final pass next to the loaded file ("<name>-deeper.ngc", never over an
+        existing file) and load it. Returns (path, None) or (None, message)."""
+        plan, why = self.final_pass_plan(depth_mm)
+        if plan is None:
+            return None, why
+        folder, name = os.path.split(self.file.path)
+        stem, ext = os.path.splitext(name)
+        stem = re.sub(r"-deeper\d*$", "", stem)
+        path, n = os.path.join(folder, stem + "-deeper" + ext), 1
+        while os.path.exists(path):
+            n += 1
+            path = os.path.join(folder, "%s-deeper%d%s" % (stem, n, ext))
+        try:
+            with open(path, "w") as f:
+                f.write("\n".join(plan.lines) + "\n")
+        except OSError as e:
+            return None, "Can't write %s: %s" % (os.path.basename(path), e)
+        why = self.load(path)
+        return (None, why) if why else (path, None)
+
     # ------------------------------------------------------------ state
 
     def _units(self):
@@ -300,6 +337,16 @@ class RunPanel:
         hi = [max(lo_t[i], hi_t[i]) - off[i] - (tlo if i == 2 else 0.0) for i in range(3)]
         return lo, hi
 
+    def work_z(self):
+        """Work Z of the bit tip in mm, as the Machine screen reads it, or None if not known."""
+        m = self.machine
+        off = getattr(m, "work_offset", None) if m is not None else None
+        mpos = m.status.get("mpos") if m is not None else None
+        if off is None or not mpos:
+            return None
+        z = m.modal.to_mm("Z", mpos[2])
+        return z - off[2] - (getattr(m, "tool_offset", None) or 0.0)
+
     def _outside_text(self, out, lo, hi):
         imperial = self._units() == "in"
         k, u, d = (MM_PER_IN, "in", 3) if imperial else (1.0, "mm", 1)
@@ -340,6 +387,12 @@ class RunPanel:
         if m is not None and m.status["state"] == P.MachState.SPINDLE_ERROR:
             out.append("The spindle (VFD) isn't answering. The job will run but the spindle may "
                        "not turn.")
+        z = self.work_z()
+        if z is not None and z < -0.01:
+            imperial = self._units() == "in"
+            out.append("The bit is below Z zero (Z %.*f %s). Check it is clear of the workpiece "
+                       "before the job moves." % ((3, z / MM_PER_IN, "in") if imperial
+                                                  else (1, z, "mm")))
         f = self.file
         mode = self.store.get("toolchange_mode")
         if self.tooling.tracks_number():

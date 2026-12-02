@@ -319,10 +319,60 @@ class RunTests(unittest.TestCase):
         self.assertTrue(rig.run_panel.can_start()[0])
         self.assertIn("spindle", rig.run_panel.start_warnings()[0].lower())
 
+    def test_start_warns_when_z_is_below_zero(self):
+        rig = Rig()
+        rig.run_panel.load(rig.write("job.nc", JOB))
+        rig.run(2)
+        self.assertFalse(any("below Z zero" in w for w in rig.run_panel.start_warnings()))
+        rig.fake.mpos[2] = rig.fake.offset[2] - 5.0
+        rig.run(4)
+        self.assertTrue(any("below Z zero" in w for w in rig.run_panel.start_warnings()))
+
     def test_rapidchange_jobs_are_refused(self):
         rig = Rig(toolchange_mode=2)
         rig.run_panel.load(rig.write("tc.nc", ["T2 M6", "G0 X1"]))
         self.assertIn("RapidChange", rig.run_panel.start())
+
+
+class DeeperFinalPassTests(unittest.TestCase):
+    CUT = ["%", "(PART)", "G90G17", "G21", "(2D CONTOUR1)", "(T1)", "S24000M3", "G54", "M8",
+           "G0X1Y1", "Z15", "G0Z5",
+           "G1Z-0.4F800", "Z-1", "X2Y1Z-1.5", "X3Y2", "X2Y3Z-1", "X1Y2Z-0.4",
+           "G0Z5", "X1Y1",
+           "G1Z-0.9F800", "Z-1.5", "X2Y1Z-2", "X3Y2", "X2Y3Z-1.5", "X1Y2Z-0.9",
+           "G0Z15", "M9", "M5", "M30", "%"]
+
+    def test_makes_and_loads_a_new_file_next_to_the_old_one(self):
+        rig = Rig()
+        rp = rig.run_panel
+        rp.load(rig.write("cut.ngc", self.CUT))
+        old = rp.file.path
+        plan, why = rp.final_pass_plan(0.3)
+        self.assertIsNone(why)
+        self.assertAlmostEqual(plan.new_z, -2.3)
+        path, why = rp.make_final_pass(0.3)
+        self.assertIsNone(why)
+        self.assertEqual(os.path.basename(path), "cut-deeper.ngc")
+        self.assertEqual(rp.file.path, path)               # loaded
+        self.assertEqual(rp.file.errors, [])               # passes the controller layer's checks
+        self.assertAlmostEqual(rp.file.toolpath.lo[2], -2.3)
+        with open(old) as f:
+            self.assertEqual(f.read().splitlines(), self.CUT)    # the original is untouched
+        # again from the new file: -deeper2, not -deeper-deeper; never over an existing file
+        path2, _ = rp.make_final_pass(0.2)
+        self.assertEqual(os.path.basename(path2), "cut-deeper2.ngc")
+        self.assertAlmostEqual(rp.file.toolpath.lo[2], -2.5)
+
+    def test_refused_while_running_or_without_a_file_or_a_program_it_cant_read(self):
+        rig = Rig()
+        rp = rig.run_panel
+        self.assertFalse(rp.can_final_pass())
+        self.assertIsNotNone(rp.make_final_pass(0.3)[1])
+        rp.load(rig.write("flat.ngc", ["G21", "G0X1", "M30"]))
+        path, why = rp.make_final_pass(0.3)
+        self.assertIsNone(path)
+        self.assertIn("No cutting moves", why)
+        self.assertEqual(sorted(os.listdir(rig.jobs)), ["flat.ngc"])   # nothing written
 
 
 class ForumFeatureTests(unittest.TestCase):

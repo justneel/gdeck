@@ -34,6 +34,8 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Travel check: from the moment a file loads, the Run screen says which axis would leave the machine's travel from the current work zero and tool offset (and by how much), and Start refuses the job | ⬜ |
 | "Delete file after it runs" (only after a normal finish; goes to the trash) | ⬜ |
 | Setting to turn off the "Program complete" popup | ⬜ |
+| Starting a job with the bit below Z zero asks first (warning in the Start job question, even if the question is turned off) | ⬜ |
+| Abort sends cycle stop + abort like RTS-X, so it works while the spindle is spinning up (a bare abort did nothing there, 2026-12-01) | ⬜ |
 | Setting (Setup → Preferences → "Before starting a job", on by default) to start a job without the "Start job?" question; a job with warnings (e.g. tool changes without a tool setter) still asks | ⬜ |
 | Debug switches for air cuts: run a job without M3/M4 (spindle) and/or M8/M9 (coolant/outputs); log controller traffic | ⬜ |
 | G-code added to every job: at the start, before and after every tool change (e.g. dust boot up / down), at the end; modes it changes are put back. Typed with the MDI keys (Enter per line) or loaded from a file, once or always re-read | ⬜ |
@@ -41,6 +43,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Spindle load history in the 3D preview (Load button): the cuts already run take the colour of the highest load on their line, green (10 % or less) through yellow to red (90 % or more), with a scale; grey where there was no reading; the data is kept in memory after the run until another file is loaded or the next run starts | ⬜ |
 | Pause the job when the spindle load stays above a limit (off by default); optionally raise the bit and stop the spindle while paused, then Resume spins up and goes back into the cut | ⬜ |
 | The job's run time stays on the Run screen after it finishes ("finished in …") | ⬜ |
+| **Deeper final pass** (Run screen button): when a cutout didn't quite go through, makes a new file `<name>-deeper.ngc` that repeats only the lowest pass, the number of mm you type deeper, with the program's own tool, spindle, feeds, lead-in / lead-out, coolant and retracts; loads it so you can check it in the preview. Reads Fusion-style passes (ramped lead-in, one pass per stepdown); refuses incremental (G91) programs and passes it can't lower safely; warns if the pass has tabs (they get cut deeper too). Checked on a Fusion 360 cutout file against the fake controller only | ⬜ |
 
 ### Probing
 

@@ -11,6 +11,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
 from comm.gcode import m0_message  # noqa: E402
+from comm.gcode.final_pass import FinalPassError, lowest_z  # noqa: E402
 from comm.gcode.toolpath import fmt_duration  # noqa: E402
 
 from .. import widgets as W  # noqa: E402
@@ -81,6 +82,11 @@ class RunScreen(Gtk.Overlay):
         self.delete_box.set_active(self.run.delete_after_run)
         self.delete_box.connect("toggled", lambda b: self.run.set_delete_after_run(b.get_active()))
         row.pack_start(self.delete_box, False, False, 0)
+        self.deeper_btn = W.button("Deeper final pass…", self._deeper, "seg", help=(
+            "Makes a new file that cuts only the lowest pass of this one again, a little deeper: "
+            "same tool, spindle, speeds, lead-in and retracts. Use it when a cutout didn't quite "
+            "go through. You see it in the preview before you start it."))
+        row.pack_end(self.deeper_btn, False, False, 0)
         # "Start from line…" removed for now (owner, 2026-11-24); _start_from stays for later.
         self.from_line_btn = W.button("Start from line…", self._start_from, "seg",
                                        help="Starts the job from a line you choose.")
@@ -212,6 +218,46 @@ class RunScreen(Gtk.Overlay):
                            lambda v: self._start(max(1, min(int(v), n))), integer=True,
                            negative=False)
 
+    def _deeper(self):
+        """Deeper final pass: ask how much, show what it will make, write the file and load it."""
+        run = self.run
+        if not run.can_final_pass():
+            return
+        imperial = run._units() == "in"
+        k, u = (MM_PER_IN, "in") if imperial else (1.0, "mm")
+        try:
+            low = lowest_z(run.file.lines)
+        except FinalPassError as e:
+            self.popups.message("Deeper final pass", str(e))
+            return
+        if low is None:
+            self.popups.message("Deeper final pass", "No cutting moves found in this file.")
+            return
+        d = 3 if imperial else 2
+
+        def asked(v):
+            mm = v * k
+            plan, why = run.final_pass_plan(mm)
+            if plan is None:
+                self.popups.message("Can't make a deeper pass", why)
+                return
+            text = ("Repeats the lowest pass%s %.*f %s deeper: Z %.*f to %.*f %s.\n\nSame tool, "
+                    "spindle, speeds, lead-in and retracts; the earlier passes are left out. "
+                    "A new file is made next to this one and loaded; this file stays as it is."
+                    % (" of " + plan.op if plan.op else "", d, v, u, d, plan.old_z / k, d,
+                       plan.new_z / k, u))
+            self.popups.confirm("Deeper final pass", "\n\n".join([text] + plan.warnings),
+                                lambda: self._deeper_make(mm), yes="Make file")
+
+        self.popups.number("Deeper final pass", "Lowest cut in this file: Z %.*f %s. How much "
+                           "deeper (%s) should the extra pass go?" % (d, low / k, u, u), asked,
+                           negative=False, positive=True)
+
+    def _deeper_make(self, mm):
+        path, why = self.run.make_final_pass(mm)
+        if why:
+            self.popups.message("Can't make a deeper pass", why)
+
     def _abort(self):
         if not self.run.running():
             return
@@ -316,6 +362,7 @@ class RunScreen(Gtk.Overlay):
         self.hold_btn.set_sensitive(running and not paused)
         self.abort_btn.set_sensitive(running)
         self.from_line_btn.set_sensitive(ok)
+        self.deeper_btn.set_sensitive(run.can_final_pass())
         self.delete_box.set_sensitive(not running)
         if not ok and why == run.travel_problem():
             why = "Can't start: the job leaves the machine's travel (see above)."
