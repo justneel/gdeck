@@ -222,6 +222,17 @@ class RunTests(unittest.TestCase):
         self.assertEqual(rig.run_panel.last_result, "aborted")
         self.assertTrue(os.path.exists(path))
 
+    def test_abort_switches_off_the_dust_collector(self):
+        rig = Rig()
+        rig.run_panel.load(rig.write("long.nc", ["G1 X%.1f F100" % (i * 0.2) for i in range(300)]))
+        rig.machine.set_output(1, True)                       # M8 = output 1 (the fake ignores M8)
+        rig.until(lambda: rig.machine.outputs and rig.machine.outputs[1])
+        rig.run_panel.start()
+        rig.run(3)
+        rig.run_panel.abort()
+        rig.until(lambda: not rig.machine.outputs[1])
+        self.assertFalse(rig.machine.outputs[1])
+
     def test_hold_and_resume(self):
         rig = Rig()
         rig.run_panel.load(rig.write("long.nc", ["G1 X%.1f F100" % (i * 0.2) for i in range(300)]))

@@ -37,6 +37,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Starting a job with the bit below Z zero asks first (warning in the Start job question, even if the question is turned off) | ⬜ |
 | Hold while the spindle is spinning up cancels the job (the controller ignores a hold there and would run the buffered moves) | ⬜ |
 | Abort sends cycle stop + abort like RTS-X, so it works while the spindle is spinning up (a bare abort did nothing there, 2026-12-01) | ⬜ |
+| Aborting a job also switches off output 1 (M8 / M9, the dust collector), since an abort skips the program's own M9 / end G-code; not with "Ignore M8 / M9" | ⬜ |
 | Setting (Setup → Preferences → "Before starting a job", on by default) to start a job without the "Start job?" question; a job with warnings (e.g. tool changes without a tool setter) still asks | ⬜ |
 | Debug switches for air cuts: run a job without M3/M4 (spindle) and/or M8/M9 (coolant/outputs); log controller traffic | ⬜ |
 | G-code added to every job: at the start, before and after every tool change (e.g. dust boot up / down), at the end; modes it changes are put back. Typed with the MDI keys (Enter per line) or loaded from a file, once or always re-read | ⬜ |

@@ -461,6 +461,15 @@ class RunPanel:
         self.toolchange = None
         self.prompt = None
 
+    def _coolant_off(self):
+        """An abort skips the program's own M9 / end G-code, so switch off output 1 (M8 / M9,
+        the dust collector) ourselves (owner, 2026-12-02). Left alone with "Ignore M8 / M9"."""
+        m = self.machine
+        if m is None or self.store.get("debug_no_coolant"):
+            return
+        if m.outputs and m.outputs[1]:
+            m.set_output(1, False)
+
     def feed(self, d):
         m = self.machine
         if m is not None:
@@ -550,6 +559,7 @@ class RunPanel:
             self._flush_run_time()
             self.ended_at = self.clock()
             self.last_result = "aborted"
+            self._coolant_off()
         elif kind == "error" and (self.running() or self.started_at and self.ended_at is None):
             self._flush_run_time()
             self.ended_at = self.clock()
