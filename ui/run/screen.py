@@ -353,8 +353,6 @@ class RunScreen(Gtk.Overlay):
         imperial = v.units == "in"
         if m is not None:
             k = MM_PER_IN if imperial else 1.0
-            self.feed_lbl.set_text("%.0f / %.0f" % (m.status.get("feed", 0) / k,
-                                                    m.status.get("target_feed", 0) / k))
             rpm = m.spindle.get("rpm") or 0
             on = m.status.get("spindle_on") or rpm
             load = m.spindle.get("load")
