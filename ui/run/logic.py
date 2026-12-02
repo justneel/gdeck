@@ -430,9 +430,17 @@ class RunPanel:
         self.prompt = None
         return None
 
+    SPIN_UP = (P.MachState.SPINDLE_SPINWAIT, P.MachState.SPINDLE_DELAY)
+
     def hold(self):
-        if self.running():
-            self.machine.feed_hold()
+        """Feed hold. While the spindle is spinning up the controller ignores a hold and would then
+        run the buffered moves, so Hold cancels the job instead (owner, 2026-12-01)."""
+        if not self.running():
+            return
+        if self.machine.status["state"] in self.SPIN_UP:
+            self.abort()
+            return
+        self.machine.feed_hold()
 
     def resume(self):
         if self.overload is not None:

@@ -328,6 +328,17 @@ class RunTests(unittest.TestCase):
         rig.run(4)
         self.assertTrue(any("below Z zero" in w for w in rig.run_panel.start_warnings()))
 
+    def test_hold_during_spindle_spinup_cancels_the_job(self):
+        rig = Rig()
+        rig.run_panel.load(rig.write("job.nc", JOB))
+        rig.run(2)
+        self.assertIsNone(rig.run_panel.start())
+        rig.fake.state = P.MachState.SPINDLE_SPINWAIT
+        rig.run(4)
+        rig.run_panel.hold()
+        rig.run(2)
+        self.assertFalse(rig.run_panel.running())
+
     def test_rapidchange_jobs_are_refused(self):
         rig = Rig(toolchange_mode=2)
         rig.run_panel.load(rig.write("tc.nc", ["T2 M6", "G0 X1"]))

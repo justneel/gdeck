@@ -35,6 +35,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | "Delete file after it runs" (only after a normal finish; goes to the trash) | ⬜ |
 | Setting to turn off the "Program complete" popup | ⬜ |
 | Starting a job with the bit below Z zero asks first (warning in the Start job question, even if the question is turned off) | ⬜ |
+| Hold while the spindle is spinning up cancels the job (the controller ignores a hold there and would run the buffered moves) | ⬜ |
 | Abort sends cycle stop + abort like RTS-X, so it works while the spindle is spinning up (a bare abort did nothing there, 2026-12-01) | ⬜ |
 | Setting (Setup → Preferences → "Before starting a job", on by default) to start a job without the "Start job?" question; a job with warnings (e.g. tool changes without a tool setter) still asks | ⬜ |
 | Debug switches for air cuts: run a job without M3/M4 (spindle) and/or M8/M9 (coolant/outputs); log controller traffic | ⬜ |
