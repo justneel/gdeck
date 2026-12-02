@@ -983,7 +983,8 @@ class SettingsScreen(Gtk.Box):
                 ("start", "At the start", "Before the file's first line"),
                 ("tool_before", "Before each tool change", "Right before every M6 (e.g. dust boot up)"),
                 ("tool_after", "After each tool change", "Right after every M6 (e.g. dust boot down)"),
-                ("end", "At the end", "Before M2 / M30, or after the last line")):
+                ("end", "At the end", "Before M2 / M30, or after the last line"),
+                ("abort", "After an abort", "Runs once the machine has stopped (default M9: dust off)")):
             jobs.append(self.row(title, self._job_gcode_button(key, title), hint))
         job_hint = self.hint(
             "Runs in every job, whatever made the file (like Buildbotics' program start / tool "

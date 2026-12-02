@@ -23,6 +23,9 @@ from .state import WCS_CODES
 
 MOTION = ("G0", "G1", "G2", "G3")
 MACRO_KEYS = ("start", "tool_before", "tool_after", "end")
+ABORT_KEY = "abort"                       # not spliced into a program: run after an abort (ui/run/logic.py)
+JOB_KEYS = MACRO_KEYS + (ABORT_KEY,)
+JOB_DEFAULTS = {ABORT_KEY: ["M9"]}        # used until the owner saves (or clears) the block
 MACRO_NAMES = {"start": "Start G-code", "tool_before": "Before-tool-change G-code",
                "tool_after": "After-tool-change G-code", "end": "End G-code"}
 

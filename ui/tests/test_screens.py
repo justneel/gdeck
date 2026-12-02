@@ -222,16 +222,30 @@ class RunTests(unittest.TestCase):
         self.assertEqual(rig.run_panel.last_result, "aborted")
         self.assertTrue(os.path.exists(path))
 
-    def test_abort_switches_off_the_dust_collector(self):
-        rig = Rig()
+    def _abort_run(self, rig):
+        sent = []
+        real = rig.machine.mdi
+        rig.machine.mdi = lambda line: (sent.append(line), real(line))[1]
         rig.run_panel.load(rig.write("long.nc", ["G1 X%.1f F100" % (i * 0.2) for i in range(300)]))
-        rig.machine.set_output(1, True)                       # M8 = output 1 (the fake ignores M8)
-        rig.until(lambda: rig.machine.outputs and rig.machine.outputs[1])
         rig.run_panel.start()
         rig.run(3)
         rig.run_panel.abort()
-        rig.until(lambda: not rig.machine.outputs[1])
-        self.assertFalse(rig.machine.outputs[1])
+        for _ in range(60):
+            rig.run(2)
+            rig.run_panel.tick()
+        return sent
+
+    def test_abort_runs_the_after_abort_gcode_default_m9(self):
+        rig = Rig()
+        self.assertEqual(self._abort_run(rig), ["M9"])
+
+    def test_abort_gcode_can_be_changed_or_cleared(self):
+        rig = Rig()
+        rig.store.set("job_gcode", {"abort": ["M9", "M65 P0"]})
+        self.assertEqual(self._abort_run(rig), ["M9", "M65 P0"])
+        rig = Rig()
+        rig.store.set("job_gcode", {"abort": []})
+        self.assertEqual(self._abort_run(rig), [])
 
     def test_hold_and_resume(self):
         rig = Rig()

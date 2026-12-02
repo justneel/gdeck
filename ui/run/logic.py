@@ -17,6 +17,7 @@ What it does:
 import os
 import re
 import time
+from collections import deque
 from dataclasses import dataclass
 
 from comm import state as P
@@ -30,6 +31,7 @@ from comm.routines import LoadRetract, ManualToolChange
 from comm.state import ToolChangeMode
 
 from ..card import Prompt
+from comm.gcode.preprocess import ABORT_KEY
 from ..gcode_edit import resolve_job_gcode
 from ..tooling import Tooling
 
@@ -75,6 +77,7 @@ class RunPanel:
         self.clock = clock
         self.panel = panel                 # MachinePanel (homed / units helpers)
         self.file = None                   # Loaded
+        self._abort_lines, self._abort_at = deque(), 0.0     # "After an abort" G-code still to send
         self.prompt = None
         self.started_at = None
         self.ended_at = None
@@ -461,14 +464,33 @@ class RunPanel:
         self.toolchange = None
         self.prompt = None
 
-    def _coolant_off(self):
-        """An abort skips the program's own M9 / end G-code, so switch off output 1 (M8 / M9,
-        the dust collector) ourselves (owner, 2026-12-02). Left alone with "Ignore M8 / M9"."""
+    # ------------------------------------------------------------ G-code after an abort
+
+    ABORT_WAIT_S = 0.5                 # let the controller finish the abort before sending
+    ABORT_GIVE_UP_S = 15.0             # not idle by then (E-stop, alarm): drop it
+
+    def _queue_abort_gcode(self):
+        """An abort skips the program's own M9 / end G-code, so Setup > Preferences > "After an
+        abort" (default M9, dust off; owner, 2026-12-02) runs once the machine is idle. tick() sends it."""
+        lines = self.job_macros().get(ABORT_KEY) or []
+        self._abort_lines = deque(lines)
+        self._abort_at = self.clock()
+
+    def _run_abort_gcode(self, now):
         m = self.machine
-        if m is None or self.store.get("debug_no_coolant"):
+        if not self._abort_lines:
             return
-        if m.outputs and m.outputs[1]:
-            m.set_output(1, False)
+        if m is None or now - self._abort_at > self.ABORT_GIVE_UP_S:
+            self._abort_lines.clear()
+            return
+        if now - self._abort_at < self.ABORT_WAIT_S or m.busy or self.running():
+            return
+        if m.status["state"] != P.MachState.IDLE:
+            return
+        try:
+            m.mdi(self._abort_lines.popleft())
+        except (GcodeError, RuntimeError):
+            self._abort_lines.clear()
 
     def feed(self, d):
         m = self.machine
@@ -559,7 +581,7 @@ class RunPanel:
             self._flush_run_time()
             self.ended_at = self.clock()
             self.last_result = "aborted"
-            self._coolant_off()
+            self._queue_abort_gcode()
         elif kind == "error" and (self.running() or self.started_at and self.ended_at is None):
             self._flush_run_time()
             self.ended_at = self.clock()
@@ -666,6 +688,7 @@ class RunPanel:
         """Called every UI refresh: counts the time the loaded tool cuts (job running, spindle on,
         not paused, not in a tool change) for the Tools screen's run time per tool."""
         now = self.clock()
+        self._run_abort_gcode(now)
         self._watch_file(now)
         last, self._tick_at = self._tick_at, now
         if last is None or not self.running():

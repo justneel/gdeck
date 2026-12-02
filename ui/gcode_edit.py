@@ -128,7 +128,9 @@ def linked_file(value):
 def resolve_job_gcode(vals):
     """job_gcode setting -> ({key: [lines]}, [problems]). Linked files are read now."""
     out, problems = {}, []
-    for key, value in (vals or {}).items():
+    from comm.gcode.preprocess import JOB_DEFAULTS
+    vals = {**JOB_DEFAULTS, **(vals or {})}
+    for key, value in vals.items():
         path = linked_file(value)
         if path is None:
             out[key] = list(value or [])

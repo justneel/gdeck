@@ -108,10 +108,11 @@ class Editor:
     # ------------------------------------------------------------ G-code added to every job
 
     def job_gcode(self, key):
-        """Lines of one job G-code block (comm.gcode.preprocess.MACRO_KEYS); a linked file is
+        """Lines of one job G-code block (comm.gcode.preprocess.JOB_KEYS); a linked file is
         read now ([] if it can't be)."""
+        from comm.gcode.preprocess import JOB_DEFAULTS
         from ..gcode_edit import linked_file, read_gcode_file
-        value = (self.store.get("job_gcode") or {}).get(key)
+        value = {**JOB_DEFAULTS, **(self.store.get("job_gcode") or {})}.get(key)
         path = linked_file(value)
         if path is None:
             return list(value or [])
@@ -126,11 +127,15 @@ class Editor:
         """None, or why these lines can't be job G-code (the selected controller's G-code
         layer)."""
         from comm.gcode import ModalState, _has_m6
-        from comm.gcode.preprocess import MACRO_KEYS
+        from comm.gcode.preprocess import ABORT_KEY, JOB_KEYS
         from ui.controller import gcode_layer
-        assert key in MACRO_KEYS
-        prog = gcode_layer(self.store, self.machine).translate_program(
-            ["M6"] if key.startswith("tool") else ["G4 P0"], ModalState(), macros={key: lines})
+        assert key in JOB_KEYS
+        layer = gcode_layer(self.store, self.machine)
+        if key == ABORT_KEY:               # runs as lines of its own, not inside a program
+            prog = layer.translate_program(list(lines), ModalState())
+        else:
+            prog = layer.translate_program(
+                ["M6"] if key.startswith("tool") else ["G4 P0"], ModalState(), macros={key: lines})
         if prog.errors:
             return "\n".join(e.msg for e in prog.errors[:4])
         flat = [l.upper().replace(" ", "") for l in lines]
@@ -149,7 +154,7 @@ class Editor:
         if why:
             return "Not saved:\n" + why
         vals = dict(self.store.get("job_gcode") or {})
-        if lines:
+        if lines or key == "abort":        # a cleared abort block stays empty (default is M9)
             vals[key] = lines
         else:
             vals.pop(key, None)
