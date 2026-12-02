@@ -112,11 +112,6 @@ class RunScreen(Gtk.Overlay):
             "Tap again (Shrink) to bring them back."))
         bar.pack_start(self.expand_btn, False, False, 0)
         ov.add_overlay(bar)
-        hint = W.label("Drag to turn · pinch to zoom · two fingers to move · double-tap to fit",
-                       "hint", xalign=0.5)
-        hint.set_valign(Gtk.Align.END)
-        hint.set_margin_bottom(8)
-        ov.add_overlay(hint)
         return ov
 
     def _progress(self):
