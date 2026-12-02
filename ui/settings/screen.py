@@ -54,12 +54,13 @@ def pretty(text):
 
 class SettingsScreen(Gtk.Box):
     def __init__(self, editor, popups, network=None, gamepad=None, on_restart=None,
-                 pick_file=None):
+                 pick_file=None, on_setter_setup=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.network, self.gamepad, self.on_restart = network, gamepad, on_restart
         W.style(self, "screen")
         self.ed, self.pop, self.store = editor, popups, editor.store
         self.pick_file = pick_file           # pick_file(title, on_path): job file chooser
+        self.on_setter_setup = on_setter_setup   # fn() -> error string or None: opens the wizard
         self._refreshers = []          # fn() that re-read the store into one widget
         self._busy = False             # set while refreshing: ignore toggled signals
         self.controller_only = []      # widgets needing a connected controller
@@ -499,6 +500,12 @@ class SettingsScreen(Gtk.Box):
 
         setter = [self.check("Tool setter installed", lambda: st.get("toolset_enable"),
                              ed.set_toolset_enable, controller=True)]
+        if self.on_setter_setup:
+            setter.append(self.row("Position", W.button(
+                "Set up…", lambda: self._report(self.on_setter_setup(), "Tool setter"),
+                "cell", help="Jog to the tool setter step by step to set its X, Y and start "
+                             "height. Needs the machine homed."),
+                hint="Or type the numbers below."))
         for i, text in enumerate(("X position", "Y position", "Z start height")):
             setter.append(self.row(text, self.value_button(
                 lambda i=i: ed.fmt_len(st.get("toolset_location")[i]), "Tool setter",
@@ -520,9 +527,7 @@ class SettingsScreen(Gtk.Box):
         children = [self.section("Tool changes (M6)", mode, badge="Sent to controller"),
                     self._tool_tracking(),
                     self.section("Change position", *manual),
-                    self.section("Tool setter", *setter,
-                                 self.hint("RTS-X's tool setter wizard (SET) isn't here yet: it "
-                                           "moves the machine."))]
+                    self.section("Tool setter", *setter)]
         if features.ATC:
             children.append(self._atc())
         return self.page(*children)

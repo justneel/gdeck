@@ -51,6 +51,8 @@ from .settings.store import Store  # noqa: E402
 from .topbar import TopBar  # noqa: E402
 from .tools.logic import ToolsPanel, startup_outputs  # noqa: E402
 from .tools.screen import ToolsScreen  # noqa: E402
+from .tools.setter_screen import SetterSetupScreen  # noqa: E402
+from .tools.setter_setup import SetterSetup  # noqa: E402
 from .web.dav import Share  # noqa: E402
 from .web.server import Bridge, UploadServer  # noqa: E402
 from .web.api import WebApi  # noqa: E402
@@ -196,10 +198,15 @@ class App:
         self.network.web_port = None
         self.settings = SettingsScreen(self.editor, self.popups, network=self.network,
                                        gamepad=self.gamepad, on_restart=lambda: self.quit(0),
-                                       pick_file=lambda title, fn: pick_file(self.popups, title, fn))
+                                       pick_file=lambda title, fn: pick_file(self.popups, title, fn),
+                                       on_setter_setup=self._setter_setup)
+        self.setter_wizard = SetterSetup(self.panel, self.store)
+        self.setter_screen = SetterSetupScreen(self.setter_wizard, self.panel, self.popups,
+                                               on_close=self._setter_closed, tool_text=tool_text)
         self.screens = {"machine": self.machine_screen, "run": self.run_screen,
                         "probe": self.probe_screen, "files": self.files_screen,
-                        "tools": self.tools_screen, "settings": self.settings}
+                        "tools": self.tools_screen, "settings": self.settings,
+                        "setter_setup": self.setter_screen}
         for name, scr in self.screens.items():
             self.stack.add_named(scr, name)
 
@@ -250,6 +257,18 @@ class App:
                      False, False, 0)
         self.popups._show(v)
 
+    def _setter_setup(self):
+        """Setup > Tools > Set up tool setter…: the wizard on its own screen (no nav tab)."""
+        why = self.setter_wizard.start()
+        if why:
+            return why
+        self.show("setter_setup")
+        return None
+
+    def _setter_closed(self):
+        self.show("settings")
+        self.settings.show_page("Tools")
+
     def _files_from_run(self):
         """Run's "Load file": Files with a Cancel back to Run (the loaded file stays)."""
         self.show("files")
@@ -258,6 +277,8 @@ class App:
     def show(self, name):
         if name != "files" and hasattr(self, "files_screen"):
             self.files_screen.set_return(None)
+        if self.stack.get_visible_child_name() == "setter_setup" and name != "setter_setup":
+            self.setter_wizard.cancel()  # left by a nav tab: stop jogging, save nothing
         if self.stack.get_visible_child_name() in ("machine", "probe") and name != \
                 self.stack.get_visible_child_name():
             self.panel.stop()            # never leave a jog running behind another screen

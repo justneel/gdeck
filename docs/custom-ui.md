@@ -337,7 +337,14 @@ Besides the machine's settings:
 
 Controller-held settings are sent with `0x82` as they change (as RTS-X) and read back from the
 controller; Pi-side settings are ours (`~/.config/gdeck/settings.json`, seeded once from RTS-X.conf).
-Not here: RTS-X's tool setter **setup wizard**; RapidChange and the A axis are hidden (see above).
+Setup → Tools → Tool setter → **Set up…** opens the tool setter setup (`ui/tools/setter_setup.py`
+logic, `setter_screen.py` layout). Homed and idle only. Steps: jog
+roughly over the setter → jog Z to a height the longest tool clears (saved as the start height) →
+lower until the bit is just above the setter and center it (saved X/Y) → saved. Only the last
+step saves; Cancel, or leaving by a nav tab, stops the jog and keeps the old position. Ours adds
+Back, waits for a jog to stop before taking a position, and refuses a start height below the
+"just above the setter" height. The wizard itself never moves the machine.
+RapidChange and the A axis are hidden (see above).
 
 ## Web page (`ui/web/server.py`, `api.py`, `page.py`)
 
