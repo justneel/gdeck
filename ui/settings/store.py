@@ -19,6 +19,7 @@ SCHEMA = {
     "origin_prompt": ("bool", True),
     "wcs_zero_prompt": ("bool", True),
     "delete_prompt": ("bool", True),
+    "start_prompt": ("bool", True),               # "Start job?" popup on the Run screen (ours, 2026-12-01)
     "imperial_units": ("bool", False),            # default power-up units
     # General > Probe
     "probe_speed": ("float", 1000.0),             # controller setting #23 (RTS-X MachSettings.probe_speed)

@@ -34,6 +34,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Travel check: from the moment a file loads, the Run screen says which axis would leave the machine's travel from the current work zero and tool offset (and by how much), and Start refuses the job | ⬜ |
 | "Delete file after it runs" (only after a normal finish; goes to the trash) | ⬜ |
 | Setting to turn off the "Program complete" popup | ⬜ |
+| Setting (Setup → Preferences → "Before starting a job", on by default) to start a job without the "Start job?" question; a job with warnings (e.g. tool changes without a tool setter) still asks | ⬜ |
 | Debug switches for air cuts: run a job without M3/M4 (spindle) and/or M8/M9 (coolant/outputs); log controller traffic | ⬜ |
 | G-code added to every job: at the start, before and after every tool change (e.g. dust boot up / down), at the end; modes it changes are put back. Typed with the MDI keys (Enter per line) or loaded from a file, once or always re-read | ⬜ |
 | Spindle load (%) next to the spindle speed while a job runs | ⬜ |

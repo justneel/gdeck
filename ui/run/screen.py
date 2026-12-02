@@ -199,6 +199,9 @@ class RunScreen(Gtk.Overlay):
             self._report(why)
             return
         warn = self.run.start_warnings()
+        if not warn and not self.run.store.get("start_prompt"):
+            self._report(self.run.start(from_line))       # Setup > Preferences: no question
+            return
         text = "\n\n".join(warn + ["Start %s%s? Check the bit is clear and the spindle is ready."
                                    % (self.run.file.name, "" if from_line == 1 else
                                       " from line %d" % from_line)])

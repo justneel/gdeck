@@ -91,7 +91,7 @@ class Editor:
     # ------------------------------------------------------------ General > Preferences
 
     def set_flag(self, key, on):
-        assert key in ("origin_prompt", "wcs_zero_prompt", "delete_prompt")
+        assert key in ("origin_prompt", "wcs_zero_prompt", "delete_prompt", "start_prompt")
         self.store.set(key, bool(on))
 
     def set_powerup_imperial(self, on):

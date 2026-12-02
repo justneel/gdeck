@@ -946,7 +946,9 @@ class SettingsScreen(Gtk.Box):
                    for key, text, hint in (
                        ("origin_prompt", "Before going to work zero", "Go 0, Go to XY 0, Park"),
                        ("wcs_zero_prompt", "Before setting work zero", "Zero, Zero XY, Zero all"),
-                       ("delete_prompt", "Before deleting files", None))]
+                       ("delete_prompt", "Before deleting files", None),
+                       ("start_prompt", "Before starting a job", "Start on the Run screen; "
+                        "a job with warnings still asks"))]
         confirm.append(self.check('"Program complete" popup', lambda: st.get("program_end_popup"),
                                   lambda on: st.set("program_end_popup", bool(on)) and None,
                                   hint="When a job ends"))
