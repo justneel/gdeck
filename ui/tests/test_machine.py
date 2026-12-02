@@ -98,7 +98,9 @@ class Readiness(unittest.TestCase):
     def test_unhomed_shows_question_marks_and_blocks_moves(self):
         rig = Rig()
         v = rig.panel.view()
-        self.assertEqual(v.state, "Not ready")
+        self.assertEqual(v.state, "Not homed")
+        self.assertEqual(v.tone, "warn")
+        self.assertFalse(v.blink)
         self.assertEqual([c.title for c in v.checks if not c.ok], ["Machine homed"])
         self.assertEqual([r.work for r in v.rows], ["?", "?", "?"])
         self.assertEqual(v.rows[0].machine, "0.000")
@@ -146,6 +148,17 @@ class Readiness(unittest.TestCase):
         bad = [c for c in rig.panel.view().checks if not c.ok]
         self.assertEqual(bad[0].title, "Spindle answering")
         self.assertIn("VFD", bad[0].fix)
+
+    def test_not_homed_only_when_homing_is_all_that_is_left(self):
+        rig = Rig()
+        rig.fake.state = P.MachState.ESTOP                # E-stop wins over "Not homed"
+        rig.run(2)
+        self.assertEqual(rig.panel.view().state, "E-stop")
+        rig.fake.state = P.MachState.SPINDLE_ERROR        # two checks left: plain "Not ready"
+        rig.run(2)
+        v = rig.panel.view()
+        self.assertEqual(v.state, "Not ready")
+        self.assertFalse(v.blink)
 
     def test_home_all_runs_the_homing_routine(self):
         rig = Rig()
@@ -490,6 +503,33 @@ class Jogging(unittest.TestCase):
         self.assertIsNotNone(rig.panel.step(dx=1))
         self.assertIsNotNone(rig.panel.stick(x=1))
         self.assertEqual(rig.sent(0x20) + rig.sent(0x21), [])
+
+
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gdk, Gtk
+    from ui.topbar import TopBar
+except (ImportError, ValueError):
+    TopBar = None
+
+
+@unittest.skipUnless(TopBar is not None, "needs PyGObject + GTK 3")
+class PillTap(unittest.TestCase):
+    def tearDown(self):
+        TopBar.on_pill = None
+
+    def test_tapping_the_pill_hands_the_view_to_the_app(self):
+        tapped = []
+        TopBar.on_pill = tapped.append
+        bar = TopBar(on_exit=lambda: None)
+        bar.pill_box.emit("button-release-event", Gdk.Event.new(Gdk.EventType.BUTTON_RELEASE))
+        self.assertEqual(tapped, [])                      # nothing shown yet: nothing to act on
+        v = Rig().panel.view()
+        bar.refresh(v)
+        self.assertEqual(bar.pill.get_text(), "Not homed")
+        bar.pill_box.emit("button-release-event", Gdk.Event.new(Gdk.EventType.BUTTON_RELEASE))
+        self.assertEqual([t.state for t in tapped], ["Not homed"])
 
 
 if __name__ == "__main__":

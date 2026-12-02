@@ -70,7 +70,7 @@ class MachineScreen(Gtk.Box):
         self.check_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         v.pack_start(self.check_box, False, False, 0)
         row = Gtk.Box(spacing=12)
-        self.home_all_big = W.button("⌂  Home all", lambda: self._home("all"), "home-all",
+        self.home_all_big = W.button("⌂  Home all", lambda: self.ask_home("all"), "home-all",
                                    help=HELP["home_all"])
         row.pack_start(self.home_all_big, True, True, 0)
         self.setup_btn = W.button("Spindle settings", self.on_setup, "seg", help=(
@@ -98,7 +98,7 @@ class MachineScreen(Gtk.Box):
             go = W.button("Go 0", lambda a=axis: self._act("go_zero", a), "cell",
                          help="Moves %s to its work zero at rapid speed. Check the bit is clear "
                               "of clamps first." % axis)
-            home = W.button("Home", lambda a=axis: self._home(a), "cell",
+            home = W.button("Home", lambda a=axis: self.ask_home(a), "cell",
                            help="Homes just %s to its switch. The machine moves." % axis)
             for b in (zero, go, home):
                 b.set_size_request(150, -1)
@@ -118,7 +118,7 @@ class MachineScreen(Gtk.Box):
                  "lift). Check the path is clear."),
                 ("Park", lambda: self._act("park"),
                  "Lifts Z to the top, then moves X and Y to the machine origin (out of the way)."),
-                ("Home all", lambda: self._home("all"), HELP["home_all"])):
+                ("Home all", lambda: self.ask_home("all"), HELP["home_all"])):
             b = W.button(text, fn, "cell", help=hlp)
             row.pack_start(b, True, True, 0)
             self.move_buttons.append((text, b))
@@ -341,7 +341,7 @@ class MachineScreen(Gtk.Box):
 
     on_motor_error = None     # set by the app: shows the motor error popup (reset buttons)
 
-    def _home(self, axis):
+    def ask_home(self, axis):
         what = "all axes" if axis == "all" else axis
         m = self.panel.machine
         if m is not None and m.status.get("state") == P.MachState.MOTOR_ERROR and self.on_motor_error:

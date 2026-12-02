@@ -212,7 +212,11 @@ class MachinePanel:
             elif m.routine is not None:
                 state, tone = m.routine.NAME.capitalize().replace("Toolchange", "Tool change"), "busy"
             elif not ready:
-                state, tone = "Not ready", "warn"
+                # Homing the only thing left: say so; tapping the pill offers Home all (owner,
+                # 2026-12-02). Anything else (or more than one) stays "Not ready".
+                left = [c.title for c in checks if not c.ok]
+                state = "Not homed" if left == ["Machine homed"] else "Not ready"
+                tone = "warn"
             elif (st in MANUAL_OK or self.jogging()) and not m.busy:
                 # A manual jog keeps "Ready": relabelling on every jog step was jarring (owner).
                 state, tone = "Ready", "ready"

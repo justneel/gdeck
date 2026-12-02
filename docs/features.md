@@ -143,6 +143,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Every RTS-X 1.6.3 setting, machine presets, Wi-Fi scan / connect / forget | ⬜ |
 | E-stop handling like stock | ⬜ |
 | E-stop pressed: the state pill (top left) reads "E-stop" and blinks red | ⬜ |
+| Not homed (and nothing else wrong): the state pill reads "Not homed"; tapping it on any screen asks to Home all | ⬜ |
 
 ## Not supported (use stock RTS-X for these)
 
