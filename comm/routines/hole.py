@@ -23,7 +23,6 @@ CHANGES MOTION AND OFFSETS: air-cut test with the spindle unplugged before real 
 from . import Routine
 from .. import state as P
 
-MIN_GAP = 3.0          # mm: hole diameter minus tool diameter must leave room to back off
 PASSES = (0, 1, 0)     # X, Y, X again
 
 
@@ -39,9 +38,11 @@ class HoleCenter(Routine):
         gap = self.hole_diameter - self.tool_diameter
         if self.hole_diameter <= 0:
             raise ValueError("Enter the approximate hole diameter.")
-        if gap < MIN_GAP:
-            raise ValueError("The hole must be at least %g mm wider than the bit." % MIN_GAP)
-        self.backoff = 2.0 if gap >= 8 else 1.0
+        min_gap = self.param("hole.min_gap")       # room to back off (Setup > Parameters)
+        if gap < min_gap:
+            raise ValueError("The hole must be at least %g mm wider than the bit." % min_gap)
+        self.backoff = (self.param("hole.backoff") if gap >= self.param("hole.small_gap")
+                        else self.param("hole.small_backoff"))
         self.search = self.hole_diameter
         self.probe_result = None
         self.shifts = {}                      # axis -> new work position minus the old, mm
@@ -144,11 +145,11 @@ class HoleCenter(Routine):
             self.move_to(*self.at(mp, ax, mp[ax] - d * self.backoff))
             self.stale_pos()
             self.state = "FINE"
-            self.set_timeout(5, "Failed to back off the %s wall" % name)
+            self.set_timeout(self.param("probe.move_timeout"), "Failed to back off the %s wall" % name)
         elif st == "FINE":
             if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
-            dist = self.backoff + 0.5
+            dist = self.backoff + self.param("hole.fine_extra")
             self.arm()
             self.probe_to(*self.at(mp, ax, mp[ax] + d * dist)[:3], fine)
             self.set_timeout(dist / (fine / 60.0) + 2, "Failed to touch the %s wall" % name)
@@ -171,7 +172,7 @@ class HoleCenter(Routine):
                 self.move_to(*self.at(self.origin, 2, mp[2]))
                 self.stale_pos()
                 self.state = "COARSE"
-                self.set_timeout(10, "Failed to return to the start point")
+                self.set_timeout(self.param("hole.move_timeout"), "Failed to return to the start point")
                 return
             span = self.touch[+1] - self.touch[-1]
             if span <= 0:
@@ -182,7 +183,7 @@ class HoleCenter(Routine):
             self.origin = self.at(self.origin, ax, mid)
             self.move_to(*self.at(self.origin, 2, mp[2]))
             self.stale_pos()
-            self.set_timeout(10, "Failed to move to the %s center" % name)
+            self.set_timeout(self.param("hole.move_timeout"), "Failed to move to the %s center" % name)
             self.pass_i += 1
             self.direction = +1
             self.touch = {}

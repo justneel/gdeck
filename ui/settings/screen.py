@@ -15,6 +15,7 @@ import time
 
 from gi.repository import Gtk
 
+from comm import params as PARAMS
 from comm.state import SpindleMode, ToolChangeMode
 
 from .. import widgets as W
@@ -27,7 +28,7 @@ from .editor import MICROSTEPS
 AXES = "XYZA"
 RAIL_WIDTH = 230
 CATEGORIES = ("Machine", "Spindle", "Tools", "Probe", "Jogging", "I/O", "Network", "Preferences",
-              "Backup", "Debug")
+              "Parameters", "Backup", "Debug")
 GDECK_DIR = os.path.expanduser("~/rtcnc/gdeck")
 USB_DIR = "/media/usb"
 
@@ -82,6 +83,7 @@ class SettingsScreen(Gtk.Box):
         builders = {"Machine": self._machine, "Spindle": self._spindle, "Tools": self._tool,
                     "Probe": self._probe, "Jogging": self._jogging, "I/O": self._io,
                     "Network": self._network, "Preferences": self._preferences,
+                    "Parameters": self._parameters,
                     "Backup": self._backup, "Debug": self._debug}
         for name in CATEGORIES:
             self.stack.add_named(builders[name](), name)
@@ -135,14 +137,17 @@ class SettingsScreen(Gtk.Box):
 
     def value_button(self, text_fn, title, prompt, apply, integer=False, negative=True,
                      controller=False, initial_fn=None, cell=False):
-        """Value in a grey button (text_fn()); tap -> number pad -> apply(value) -> message or None."""
+        """Value in a grey button (text_fn()); tap -> number pad -> apply(value) -> message or None.
+        prompt: text ({unit} = the length unit), or fn() -> text."""
+        def prompt_text():
+            return (prompt() if callable(prompt) else prompt).replace("{unit}", self.ed.len_unit())
         b = W.button("", None, "setval", *(["cellval"] if cell else []),
                      help="Changes \"%s\": tap, then type the new value. %s" % (
-                         title, prompt.replace("{unit}", self.ed.len_unit()).replace("%AX", "")))
+                         title, prompt_text().replace("%AX", "")))
 
         def tap():
             init = initial_fn() if initial_fn else ""
-            text = prompt.replace("{unit}", self.ed.len_unit())
+            text = prompt_text()
             self.pop.number(title, text, lambda v: self._report(apply(v), title),
                             initial=init, integer=integer, negative=negative)
         b.connect("clicked", lambda _b: tap())
@@ -1002,6 +1007,51 @@ class SettingsScreen(Gtk.Box):
                          self.section("Power", power, power_after),
                          self.section("Controller", firmware),
                          self.section("G-code added to every job", *jobs), job_hint)
+
+    def _parameters(self):
+        """The parameter table (comm/params.py): numbers that were fixed in the code, one row each,
+        grouped. Tap a value to change it; the hint says the default and turns into "changed"
+        when it differs. Reset per group or all."""
+        ed = self.ed
+        sections = [self.hint(
+            "Distances, speeds and time limits gDeck's routines use (probing, homing, tool setter, "
+            "load pause, drill cycles, ...). The defaults are what gDeck has always used; change "
+            "them only if you know why. Lengths are in the machine's units.")]
+        for group in PARAMS.GROUPS:
+            rows = []
+            for p in (q for q in PARAMS.PARAMS if q.group == group):
+                b = self.value_button(
+                    lambda k=p.key: ed.param_text(k), p.label,
+                    lambda k=p.key: "%s. Default %s." % (
+                        (PARAMS.BY_KEY[k].hint or PARAMS.BY_KEY[k].label).rstrip("."),
+                        ed.param_default_text(k)),
+                    lambda v, k=p.key: ed.set_param(k, v), integer=p.integer, negative=False,
+                    initial_fn=lambda k=p.key: ed.param_initial(k))
+                r = self.row(p.label, b, p.hint or " ")
+                self._param_row(r, p.key)
+                rows.append(r)
+            reset = W.button("Reset", lambda g=group: self.pop.confirm(
+                "Reset %s" % g, "Put every %s parameter back to its default?" % g.lower(),
+                lambda: self._report(ed.reset_params(g)), yes="Reset"), "seg",
+                help="Puts this group's parameters back to their defaults.")
+            sections.append(self.section(group, *rows, head=reset))
+        reset_all = W.button("Reset all parameters", lambda: self.pop.confirm(
+            "Reset parameters", "Put every parameter back to its default?",
+            lambda: self._report(ed.reset_params()), yes="Reset"), "seg",
+            help="Puts every parameter on this page back to its default.")
+        sections.append(self.section("All", self.row("Back to the defaults", reset_all)))
+        return self.page(*sections)
+
+    def _param_row(self, r, key):
+        """Keep a parameter row's hint ("default 2 mm", "changed") and number pad prompt current."""
+        ed, p = self.ed, PARAMS.BY_KEY[key]
+
+        def upd():
+            note = ("Changed (default %s)" if ed.param_changed(key) else "Default %s") % \
+                ed.param_default_text(key)
+            r.hint.set_text("%s. %s" % (p.hint.rstrip("."), note) if p.hint else note)
+            W.set_class(r.title, "changed", ed.param_changed(key))
+        self._refreshers.append(upd)
 
     def _job_gcode_button(self, key, title):
         ed = self.ed

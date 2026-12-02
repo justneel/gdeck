@@ -314,7 +314,7 @@ No ATC in this version; the tool setter is supported. Setup > Tool > Manual Tool
 
 Redesigned 2026-11-23 (owner: "looks very similar to the stock UI"; colours must match the rest of
 gDeck). A category rail on the left (Machine, Spindle, Tools, Probe, Jogging, I/O, Network,
-Preferences, Backup), one scrolling page each. Sections with a small grey header and hairline rows
+Preferences, Parameters, Backup, Debug), one scrolling page each. Sections with a small grey header and hairline rows
 (name + hint left, control right); green switches instead of checkboxes; segmented buttons or a list
 of choices instead of radio buttons; values in the Machine screen's grey buttons, trailing zeros
 trimmed. Machine = one axis table (X/Y/Z columns) for motion, travel and homing, with a min / s
@@ -334,6 +334,16 @@ Besides the machine's settings:
 | I/O | Outputs on at start-up (4 checkboxes) |
 | Network | name, addresses, the upload page address; job-files share for the Mac (on/off, address); Wi-Fi scan / connect / forget (`sudo nmcli`, as RTS-X) |
 | Joystick | gamepad detect, live test, use for jogging, stick axes (tap, push the stick) with reverse, dead zone, buttons (tap, press): slower, faster, only X / Y / Z while held |
+
+**Parameters** (2026-12-02, owner: "hard-coded numbers should all be modifiable"): the numbers that
+were constants in the routines and screens, one row each, grouped (Probing, Hole center, Homing,
+Tool setter and tool change, Spindle, Load pause, G-code, Screens and files). Registry:
+`comm/params.py` (key, default = the old value, unit, range, hint); only changed values are stored
+(settings key `params`). Routines read them with `Routine.param(key)`; code without the store (G-code
+layer, web API) reads the process-wide copy `ui/app.py` keeps current (`params.configure`). Left out on
+purpose: unit conversions, USB / poll timings and buffer sizes, protocol numbers, flash addresses,
+colours and drawing sizes, and the A-axis homing values (rotary is out of this version). To add one:
+a `_p(...)` line in `comm/params.py` and `PARAMS.value(key, settings)` where the constant was.
 
 Controller-held settings are sent with `0x82` as they change (as RTS-X) and read back from the
 controller; Pi-side settings are ours (`~/.config/gdeck/settings.json`, seeded once from RTS-X.conf).
@@ -457,4 +467,5 @@ python3 ui/tests/test_settings.py
 ```
 
 Desktop run: `GDECK_JOB_DIR=/tmp/jobs python3.14 -m ui.app --fake --settings-dir /tmp/x` (add
-`--no-web` to skip the upload page; `GDECK_RTS1_DIR=work/1.6.3/unpacked/RTS1` for presets).
+`--no-web` to skip the upload page; `GDECK_RTS1_DIR=work/1.6.3/unpacked/RTS1` for presets;
+`--scale 0.4` shrinks it into a window that fits a laptop screen, `ui/desktop_scale.py`).

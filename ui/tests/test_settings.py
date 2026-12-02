@@ -361,6 +361,49 @@ class Edits(unittest.TestCase):
         self.assertEqual(self.store.atc(1)["load_rpm"], 1800)
 
 
+class Parameters(unittest.TestCase):
+    """Setup > Parameters (comm/params.py) through the editor."""
+
+    def setUp(self):
+        self.store = Store(tmpdir(), rtsx_conf="/nonexistent")
+        self.units = "mm"
+        self.ed = Editor(self.store, None, units=lambda: self.units)
+
+    def test_defaults_shown_and_nothing_stored(self):
+        self.assertEqual(self.ed.param_text("probe.backoff"), "2 mm")
+        self.assertEqual(self.ed.param_text("retract.feed"), "300 mm/min")
+        self.assertEqual(self.ed.param_text("idle.countdown_s"), "30 s")
+        self.assertEqual(self.ed.param_text("mdi.history"), "20")
+        self.assertEqual(self.store.get("params"), {})
+        self.assertFalse(self.ed.param_changed("probe.backoff"))
+
+    def test_set_in_inches_stores_mm_and_survives_restart(self):
+        self.units = "in"
+        self.assertIsNone(self.ed.set_param("probe.safe_z", 0.5))
+        self.assertAlmostEqual(self.store.get("params")["probe.safe_z"], 12.7)
+        self.assertEqual(self.ed.param_text("probe.safe_z"), "0.5 in")
+        self.assertTrue(self.ed.param_changed("probe.safe_z"))
+        again = Store(self.store.dir, rtsx_conf="/nonexistent")
+        self.assertAlmostEqual(again.get("params")["probe.safe_z"], 12.7)
+
+    def test_range_and_cross_checks_refuse(self):
+        self.assertIn("to", self.ed.set_param("probe.backoff", 50))
+        self.assertIn("less than", self.ed.set_param("probe.backoff", 3))
+        self.assertIn("less than", self.ed.set_param("home.fine_xy", 4))
+        self.assertEqual(self.store.get("params"), {})
+
+    def test_setting_the_default_or_reset_clears_it(self):
+        self.ed.set_param("probe.safe_z", 15)
+        self.ed.set_param("home.fine_xy", 20)
+        self.ed.set_param("probe.safe_z", 10)
+        self.assertEqual(self.store.get("params"), {"home.fine_xy": 20.0})
+        self.ed.set_param("probe.safe_z", 15)
+        self.ed.reset_params("Homing")
+        self.assertEqual(self.store.get("params"), {"probe.safe_z": 15.0})
+        self.ed.reset_params()
+        self.assertEqual(self.store.get("params"), {})
+
+
 class Presets(unittest.TestCase):
     def setUp(self):
         self.dir = tmpdir()

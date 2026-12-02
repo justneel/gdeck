@@ -14,9 +14,10 @@ doesn't move with nobody watching, whatever the Exit popup's "Park near home fir
 import math
 import time
 
+from comm import params as PARAMS
 from comm import state as P
 
-COUNTDOWN_S = 30
+COUNTDOWN_S = 30        # default; Setup > Parameters (idle.countdown_s)
 MIN_MINUTES, MAX_MINUTES = 1, 24 * 60
 
 # Machine states where nothing moves (an E-stop or motor error left alone still counts as idle).
@@ -88,6 +89,6 @@ class IdleTimer:
                 return "shutdown"
             return None
         if now - self.last >= self.timeout_s():
-            self.deadline = now + COUNTDOWN_S
+            self.deadline = now + PARAMS.value("idle.countdown_s", self.store)
             return "ask"
         return None

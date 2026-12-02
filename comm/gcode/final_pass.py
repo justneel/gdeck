@@ -32,6 +32,7 @@ import math
 import re
 from dataclasses import dataclass, field
 
+from .. import params as PARAMS
 from .block import GcodeError, parse
 from .operations import operations
 
@@ -155,7 +156,8 @@ def _op_starts(lines):
     return sorted({n - 1 for n, _ in operations(lines)})
 
 
-MIN_FLAT = 0.5             # a deeper pass needs at least this share of the cut's XY travel at its lowest Z
+# A deeper pass needs at least this share of the cut's XY travel at its lowest Z: Setup >
+# Parameters > G-code (gcode.final_pass_min_flat, default 50 %).
 
 
 def _xy_length(pv, li):
@@ -254,7 +256,7 @@ def final_pass(lines, depth_mm, name=""):
 
     for a, b in chosen:
         low_u = min(z for z in _feed_z(info, a, b) if z is not None)
-        if _flat_share(info, a, b, low_u) < MIN_FLAT:
+        if _flat_share(info, a, b, low_u) < PARAMS.value("gcode.final_pass_min_flat") / 100.0:
             raise FinalPassError(
                 "The lowest pass isn't a flat cut: Z keeps changing along most of it (a 3D, "
                 "parallel, spiral or helical toolpath). A deeper final pass only makes sense for "

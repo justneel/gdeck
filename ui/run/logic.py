@@ -20,6 +20,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
+from comm import params as PARAMS
 from comm import state as P
 from comm.state import MANUAL_OK
 from comm.gcode import GcodeError
@@ -36,9 +37,7 @@ from ..gcode_edit import resolve_job_gcode
 from ..tooling import Tooling
 
 MM_PER_IN = 25.4
-LOAD_HOLD_S = 0.5          # load must stay at / over the limit this long (not one spike)
 WATCH_S = 1.0              # how often the loaded file is checked for a new version
-LOAD_SPINUP = 0.9          # ignore the load until the spindle is at 90 % of its speed (spin-up)
 
 
 LOAD_LOW, LOAD_HIGH, LOAD_STEPS = 10.0, 90.0, 16   # colour scale: grey at <= 10 %, red at >= 90 %
@@ -742,14 +741,14 @@ class RunPanel:
             return
         load = m.spindle.get("load")
         rpm, target = m.spindle.get("rpm") or 0, m.spindle.get("target") or 0
-        spun_up = rpm > 0 and (not target or rpm >= LOAD_SPINUP * target * m.overrides[1] / 100.0)
+        spun_up = rpm > 0 and (not target or rpm >= PARAMS.value("load.spinup_pct", self.store) / 100.0 * target * m.overrides[1] / 100.0)
         limit = int(self.store.get("load_pause_pct"))
         if load is None or not spun_up or load < limit:
             self._load_since = None
             return
         if self._load_since is None:
             self._load_since = now
-        if now - self._load_since < LOAD_HOLD_S:
+        if now - self._load_since < PARAMS.value("load.hold_s", self.store):
             return
         self._load_since = None
         self.overload = {"load": load, "limit": limit, "stage": "holding"}

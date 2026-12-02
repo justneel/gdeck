@@ -70,8 +70,10 @@ class ManualToolChange(Routine):
     def location(self):
         return [float(v) for v in self.cfg("manual_toolchange_location")]
 
-    def at_changer(self, tol=0.05):
+    def at_changer(self, tol=None):
         """The gantry is already at the tool change position (X, Y and Z)."""
+        if tol is None:
+            tol = self.param("toolchange.position_tol")
         mp, loc = self.mpos, self.location()
         return mp is not None and all(abs(mp[i] - loc[i]) <= tol for i in range(3))
 

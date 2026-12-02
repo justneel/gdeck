@@ -15,10 +15,13 @@ the card asks which tool from the list was put in; nothing tracked -> just "Done
 
 Units: diameters are stored in mm; display helpers take `imperial`.
 """
+from comm import params as PARAMS
+
 from .card import Prompt
 
+MAX_DIAMETER = PARAMS.BY_KEY["tool.max_diameter"].default     # default of Tooling.max_diameter()
+
 MM_PER_IN = 25.4
-MAX_DIAMETER = 100.0
 
 
 def fmt_dia(mm, imperial):
@@ -66,6 +69,10 @@ def manual_to_mm(value, imperial):
 class Tooling:
     def __init__(self, store):
         self.store = store
+
+    def max_diameter(self):
+        """Largest diameter accepted, mm (Setup > Parameters > tool.max_diameter)."""
+        return PARAMS.value("tool.max_diameter", self.store)
 
     # ------------------------------------------------------------ settings
 
@@ -154,8 +161,9 @@ class Tooling:
         if number < 1 or number > 255:
             return "Tool number must be 1 to 255."
         diameter = float(diameter or 0.0)
-        if diameter < 0 or diameter > MAX_DIAMETER:
-            return "Diameter must be 0 to 100 mm."
+        top = self.max_diameter()
+        if diameter < 0 or diameter > top:
+            return "Diameter must be 0 to %g mm." % top
         old = self.tool(number) or {}
         unit = unit if unit in ("in", "mm") else old.get("unit")
         entry = {"number": int(number), "diameter": diameter, "name": (name or "").strip()}
@@ -229,8 +237,8 @@ class Tooling:
         """Give the loaded tool this diameter. Returns None or a message."""
         if not self.can_save_diameter():
             return "No tool to save the diameter to."
-        if mm <= 0 or mm > MAX_DIAMETER:
-            return "Diameter must be more than 0 and at most 100 mm."
+        if mm <= 0 or mm > self.max_diameter():
+            return "Diameter must be more than 0 and at most %g mm." % self.max_diameter()
         n = self.current_tool()
         t = self.tool(n) or {"name": ""}
         return self.save_tool(n, mm, t.get("name", ""))

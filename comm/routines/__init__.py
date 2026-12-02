@@ -18,10 +18,10 @@ Homing's switch handling (stock only; grblHAL homes with $H) still sends its own
 
 ALL OF THESE MOVE THE MACHINE: air-cut test with the spindle unplugged before real use.
 """
+from .. import params as PARAMS
 from .. import state as P
 
 STEP_S = 0.1          # routines are stepped every 100 ms
-SPIN_TIMEOUT_S = 20   # reverse spin: time allowed to reach speed / to stop
 
 
 class Routine:
@@ -213,11 +213,11 @@ class Routine:
             self._status_before = self.status
             self.status = "Spinning the bit in reverse"
             self.spindle(self.reverse_rpm, reverse=True)
-            self.set_timeout(SPIN_TIMEOUT_S, "Spindle didn't reach %d rpm in reverse" % target)
+            self.set_timeout(self.param("spindle.timeout"), "Spindle didn't reach %d rpm in reverse" % target)
             return False
         self.m.refresh_spindle()
         # >= rather than ~=: a VFD may clamp a low speed up to its minimum
-        if abs(self.m.spindle.get("rpm") or 0) >= 0.9 * target:
+        if abs(self.m.spindle.get("rpm") or 0) >= self.param("spindle.ready_pct") / 100.0 * target:
             self._spin_wait = None
             self.status = getattr(self, "_status_before", self.status)
             return True
@@ -237,7 +237,7 @@ class Routine:
         if self._spin_wait != "down":
             self._spin_wait = "down"
             self.status = "Waiting for the spindle to stop"
-            self.set_timeout(SPIN_TIMEOUT_S, "Spindle didn't stop")
+            self.set_timeout(self.param("spindle.timeout"), "Spindle didn't stop")
         self.m.refresh_spindle()
         if self.m.spindle.get("rpm"):
             return False
@@ -246,6 +246,10 @@ class Routine:
 
     def cfg(self, key):
         return self.settings.get(key)
+
+    def param(self, key):
+        """A Setup > Parameters value (comm.params), stored units."""
+        return PARAMS.value(key, self.settings)
 
 
 def _num(v):

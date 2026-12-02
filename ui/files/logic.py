@@ -17,6 +17,8 @@ import os
 import shutil
 import time
 
+from comm import params as PARAMS
+
 GCODE_EXT = (".nc", ".gcode", ".ngc", ".tap", ".cnc", ".gc", ".txt", ".nc1", ".gco")
 DAY = 86400.0
 
@@ -101,19 +103,18 @@ def list_dir(path, sort="name"):
     return sorted(dirs, key=lambda e: e.name.lower()) + sorted(files, key=key)
 
 
-SETTLE_S = 3.0          # a file changed less than this long ago may still be being written
 
 
 def copying(entry, busy=(), now=None):
     """True while a file is still arriving: the share says so (`busy`: real paths being written or
-    locked by the Mac), or it changed in the last SETTLE_S seconds (any other writer). A file
+    locked by the Mac), or it changed in the last files.settle_s seconds (Setup > Parameters) (any other writer). A file
     dated in the future (Pi clock not set yet) doesn't count as changing."""
     if entry.is_dir:
         return False
     if busy and os.path.realpath(entry.path) in busy:
         return True
     age = (time.time() if now is None else now) - entry.mtime
-    return 0 <= age < SETTLE_S
+    return 0 <= age < PARAMS.value("files.settle_s")
 
 
 class FolderWatch:

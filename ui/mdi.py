@@ -13,13 +13,14 @@ resend. Typing uses either the G-code keypad (KEYBOARDS "gcode") or the full on-
 (ui/gcode_edit.py). Anything that moves the machine gets an air-cut test with the spindle unplugged before
 real use.
 """
+from comm import params as PARAMS
 from comm import state as P
 from comm.gcode import GcodeError
 
 from . import gcode_edit as GE
 from .gcode_edit import DIGITS, KEYBOARDS, LETTERS, MAX_LEN  # noqa: F401  (re-exported)
 
-HISTORY_MAX = 20
+HISTORY_MAX = 20        # default; Setup > Parameters (mdi.history)
 
 
 class MdiModel:
@@ -60,7 +61,7 @@ class MdiModel:
 
     def _remember(self, line):
         hist = [h for h in self.history() if h != line]
-        self.store.set("mdi_history", ([line] + hist)[:HISTORY_MAX])
+        self.store.set("mdi_history", ([line] + hist)[:PARAMS.value("mdi.history", self.store)])
 
     # ------------------------------------------------------------ sending
 

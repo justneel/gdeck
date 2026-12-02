@@ -9,6 +9,8 @@ no pyserial, so the link uses termios). Status 2026-11-14: built and tested agai
 ```
 comm/
   state.py          gDeck's machine states / modes / axis names (all controllers map onto these)
+  params.py         Setup > Parameters: the routines' distances / speeds / time limits (defaults =
+                    the old constants); value(key, settings), or the process-wide copy
   link.py           USB serial transport
   gcode/            controller-neutral G-code: parse, modal state, preprocess, toolpath,
                     G-code -> G-code rewrites (drill cycles, G52) in extensions/
@@ -207,6 +209,10 @@ python3 comm/tests/test_comm.py
 
 ```bash
 python3 comm/tests/test_grbl.py
+```
+
+```bash
+python3 comm/tests/test_params.py
 ```
 
 ```bash

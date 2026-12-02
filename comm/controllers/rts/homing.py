@@ -15,7 +15,7 @@ The controller sets the axis position when it sees the switch / stall (it marks 
 Ours (forum request, 2026-11-25): "X and Y travel home together". In Home all, when X and Y are
 still homed from before (so their machine position is known) and setting `home_xy_together` is
 on, after Z is done X and Y move together (0x20, one diagonal move at half the slower axis's top
-speed) to XY_CLEARANCE_MM from the home end of their travel (axis_min_travel), then each homes as
+speed) to home.xy_clearance (20 mm) from the home end of their travel (axis_min_travel), then each homes as
 usual over the short distance left. RTS-X homes them one after the other over the full travel.
 Skipped (normal homing) when either axis isn't homed, the position moved since homing began, or
 both are already that close. The controller can only home one axis at a time (0x10 takes one),
@@ -34,11 +34,14 @@ hang the screen. Back-offs go at speed 0 (the controller's default).
 TODO(hw): which IDENT hardware type the owner's Redline reports, and that 0x20 distances are mm.
 MOVES THE MACHINE: air-cut test with the spindle unplugged first.
 """
+from ... import params as PARAMS
 from ...routines import Routine
 from . import protocol as P
 from .settings import Hardware
 
-# axis -> (index, switch bits, sensor backoff, coarse backoff, fine move, sign toward the switch)
+# axis -> (index, switch bits, sensor backoff, coarse backoff, fine move); the move's sign is toward
+# the switch for the fine move. X / Y / Z distances are Setup > Parameters > Homing (moves());
+# these are their defaults. A (rotary, not in this version) keeps fixed values.
 AXES = {
     "X": (0, (0,), 10.0, 5.0, -15.0),
     "Y": (1, (1, 2), 10.0, 5.0, -15.0),
@@ -46,7 +49,18 @@ AXES = {
     "A": (3, (4,), -30.0, -5.0, 20.0),
 }
 NEXT_AXIS = {"Z": "X", "X": "Y", "Y": "A"}
-XY_CLEARANCE_MM = 20.0
+
+
+def moves(axis, settings=None):
+    """(sensor back-off, coarse back-off, fine move), signed, for one axis."""
+    _i, _bits, sensor, coarse, fine = AXES[axis]
+    if axis == "A":
+        return sensor, coarse, fine
+    g = "z" if axis == "Z" else "xy"
+
+    def P(name, sign):
+        return (1 if sign > 0 else -1) * PARAMS.value("home.%s_%s" % (name, g), settings)
+    return P("switch_backoff", sensor), P("backoff", coarse), P("fine", fine)
 
 
 def _vec(index, value):
@@ -133,7 +147,7 @@ class Homing(Routine):
 
     def travel_timeout(self, distance, speed):
         speed = abs(speed) or 1000.0
-        return abs(distance) / (speed / 60.0) + 10.0
+        return abs(distance) / (speed / 60.0) + self.param("home.timeout_margin")
 
     # ------------------------------------------------------------ state machine
 
@@ -142,7 +156,8 @@ class Homing(Routine):
         if st in ("XY_TOGETHER", "XY_TRAVEL"):
             self.service_xy_together()
             return
-        i, bits, sensor_back, coarse_back, fine_move = AXES[self.axis]
+        i, bits = AXES[self.axis][:2]
+        sensor_back, coarse_back, fine_move = moves(self.axis, self.settings)
         sw_hw = self.hw() == Hardware.EXTERNAL
         if st == "START":
             if not self.in_system_mode():
@@ -176,9 +191,9 @@ class Homing(Routine):
             travel = self.cfg("axis_max_travel")
             speed = abs(self.cfg("axis_home_coarse")[i])
             if self.axis in "XY":
-                dist = -1 * travel[i] - 25
+                dist = -1 * travel[i] - self.param("home.overtravel_xy")
             elif self.axis == "Z":
-                dist = -1 * travel[i] + 5
+                dist = -1 * travel[i] + self.param("home.overtravel_z")
             else:
                 dist = 360.0
             self.move_by(*_vec(i, dist), speed)
@@ -251,7 +266,7 @@ class Homing(Routine):
         lo_t, hi_t = self.cfg("axis_min_travel"), self.cfg("axis_max_travel")
         d = []
         for i, p in ((0, x), (1, y)):
-            target = min(lo_t[i], hi_t[i]) + XY_CLEARANCE_MM
+            target = min(lo_t[i], hi_t[i]) + self.param("home.xy_clearance")
             d.append(target - p if p > target + 1.0 else 0.0)
         return tuple(d) if any(d) else None
 
@@ -262,7 +277,7 @@ class Homing(Routine):
                 self.state = "START"
                 return
             vel = self.cfg("axis_velocity")
-            speed = min(abs(vel[0]), abs(vel[1])) / 2.0 or 1000.0
+            speed = min(abs(vel[0]), abs(vel[1])) * self.param("home.xy_speed_pct") / 100.0 or 1000.0
             self.status = "Homing: X and Y travel home together"
             self.xy_moved = True
             self.move_by(d[0], d[1], 0.0, 0.0, speed)

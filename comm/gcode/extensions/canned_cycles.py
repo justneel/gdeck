@@ -21,10 +21,12 @@ began, so a move setting Z must come before the cycle (CAM posts always write on
 steps from hole to hole (L repeats them), R is from the start height and Z from R, as in LinuxCNC.
 Lines are written in absolute (G90 then back to G91 if that was the mode) in the program's units.
 
-Differences from LinuxCNC: G73 / G83's back-off is fixed at 0.254 mm. Only in programs and
+Differences from LinuxCNC: G73 / G83's back-off is Setup > Parameters > G-code > peck clearance
+(gcode.peck_clearance, default 0.254 mm), not a controller setting. Only in programs and
 macros (MDI refuses a cycle; G80 / G98 / G99 alone are accepted and do nothing).
 Unverified on hardware: it's plain G0 / G1 / G4, but air-cut test a drill file first.
 """
+from ... import params as PARAMS
 from ..block import GcodeError, parse
 from ..preprocess import fmt
 
@@ -33,7 +35,6 @@ REWRITE = True
 CYCLES = ("G73", "G81", "G82", "G83", "G85", "G89")
 WORDS = set("XYZRQPLF")
 MODAL_OK = {"G17", "G20", "G21", "G90", "G91", "G94", "G54", "G55", "G56", "G57", "G58", "G59"}
-CLEAR_MM = 0.254
 EPS = 1e-6
 
 
@@ -145,14 +146,15 @@ def rewrite(b, tr, dialect):
                 lines.append("G1Z%s%s" % (u(r), f))
         else:
             q = cyc["Q"] * k
+            clear_mm = PARAMS.value("gcode.peck_clearance")
             depth = r
             while depth > bottom + EPS:
                 nxt = max(depth - q, bottom)
                 if code == "G83" and depth < r - EPS:      # rapid back down, just above the hole's bottom so far
-                    lines.append("G0Z" + u(depth + CLEAR_MM))
+                    lines.append("G0Z" + u(depth + clear_mm))
                 lines.append("G1Z%s%s" % (u(nxt), f))
                 if nxt > bottom + EPS:
-                    lines.append("G0Z" + u(r if code == "G83" else nxt + CLEAR_MM))
+                    lines.append("G0Z" + u(r if code == "G83" else nxt + clear_mm))
                 depth = nxt
         if clear > r + EPS or code not in ("G85", "G89"):
             lines.append("G0Z" + u(clear))

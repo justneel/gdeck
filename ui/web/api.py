@@ -16,6 +16,7 @@ import threading
 import time
 from array import array
 
+from comm import params as PARAMS
 from comm.gcode import ModalState, m0_message
 from comm.gcode.toolpath import build, fmt_duration
 
@@ -23,7 +24,6 @@ from ..files import logic as F
 
 MM_PER_IN = 25.4
 MAX_INFO_LINES = 400000       # bigger files: size only (as the Files screen)
-WAIT_ALERT_S = 60.0           # "tool change waiting" again after this long (forum: phone alert)
 
 
 class WebError(Exception):
@@ -224,7 +224,7 @@ class WebApi:
                 self.events.push("toolchange_waiting", title=p.title, text=p.text, again=False)
             return
         if self._waiting and not self._waiting[2] and kind in ("toolchange", "m0") and \
-                self.clock() - self._waiting[1] >= WAIT_ALERT_S:
+                self.clock() - self._waiting[1] >= PARAMS.value("web.wait_alert_s"):
             self._waiting = (kind, self._waiting[1], True)
             self.events.push("toolchange_waiting" if kind == "toolchange" else "m0_pause",
                              title=p.title, text=p.text, again=True)

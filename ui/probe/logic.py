@@ -160,7 +160,8 @@ class ProbePanel:
         to ask_diameter(), if any)."""
         dia = float(diameter) if diameter and diameter > 0 else self.tool_diameter()[0]
         return seqmod.build(self.mode, self.source, self.corner, dia,
-                            self.store.get("probe_dimensions"), self.hole_diameter() or 0.0)
+                            self.store.get("probe_dimensions"), self.hole_diameter() or 0.0,
+                            settings=self.store)
 
     def zero_text(self):
         """Where zero ends up, short: 'X0 Y0 Z0 = front left corner'."""

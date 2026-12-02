@@ -1,0 +1,212 @@
+"""gDeck's parameter table: the numbers that used to be fixed in the code (probe back-offs, homing
+overtravel, retract heights, timeouts, ...), now changeable in Setup > Parameters.
+
+Each Param has a default (the old hard-coded value, so nothing changes until someone edits it),
+a unit, an allowed range and a group. Only values that differ from the default are stored
+(settings key "params": {key: value}), so a later default change reaches every machine that
+never touched it.
+
+Units: "mm" and "mm/min" are stored in mm and shown in the display units; "s", "min", "%",
+"rpm", "x" (a count) are shown as they are.
+
+Reading a value:
+  value(key, settings)   settings: anything with .get("params") (ui Store, a dict); routines and
+                         UI code that hold the store use this.
+  value(key)             the process-wide copy set by configure() (the G-code layer and other code
+                         that has no store). ui/app.py calls configure() at start and on change.
+
+Left out on purpose (not machine behaviour, or fixed by the hardware / protocol): unit
+conversions, USB timings and buffer sizes, flash addresses, colours and animation sizes, Grbl /
+RTS protocol numbers.
+
+stdlib only (comm/ runs on the Pi's Python 3.11 with no extra packages).
+"""
+from collections import namedtuple
+
+STORE_KEY = "params"
+
+Param = namedtuple("Param", "key default unit lo hi group label hint integer")
+
+
+def _p(key, default, unit, lo, hi, group, label, hint, integer=False):
+    return Param(key, default, unit, lo, hi, group, label, hint, integer)
+
+
+GROUPS = ("Probing", "Hole center", "Homing", "Tool setter and tool change", "Spindle",
+          "Load pause", "G-code", "Screens and files")
+
+PARAMS = (
+    # ---------------------------------------------------------------- comm/routines/probing.py
+    _p("probe.backoff", 2.0, "mm", 0.2, 20.0, "Probing", "Back-off before the slow touch",
+       "After the fast touch the bit backs off this far, then touches again slowly (X, Y and Z)."),
+    _p("probe.fine_distance", 2.5, "mm", 0.3, 25.0, "Probing", "Slow touch search distance",
+       "How far the slow touch searches. Must be more than the back-off."),
+    _p("probe.xy_raise", 5.0, "mm", 0.0, 50.0, "Probing", "Lift before moving out",
+       "After touching Z, the bit lifts this far before moving out past the edge for X / Y."),
+    _p("probe.xy_clearance", 20.0, "mm", 2.0, 100.0, "Probing", "Move out past the edge",
+       "How far past the edge (plus the tool radius) the bit goes before lowering for X / Y."),
+    _p("probe.block_depth", 10.0, "mm", 1.0, 50.0, "Probing", "Touch depth on the block",
+       "How far below the block's top the bit goes for the X / Y touches."),
+    _p("probe.workpiece_depth", 8.0, "mm", 1.0, 50.0, "Probing", "Touch depth on the workpiece",
+       "How far below the workpiece's top the bit goes for the X / Y touches (no block)."),
+    _p("probe.y_inset", 15.0, "mm", 0.0, 100.0, "Probing", "Move along X before the Y touch",
+       "After X, the bit moves this far (plus the tool diameter) along X so it touches the Y face."),
+    _p("probe.side_backoff", 5.0, "mm", 0.5, 50.0, "Probing", "Back-off after setting X / Y",
+       "After X or Y is set, the bit moves this far away from the face."),
+    _p("probe.safe_z", 10.0, "mm", 0.0, 100.0, "Probing", "Height above Z zero at the end",
+       "Every probe run ends with the bit at least this far above Z zero (never lowered)."),
+    _p("probe.default_tool_diameter", 6.35, "mm", 0.1, 50.0, "Probing", "Tool diameter if unknown",
+       "Z-only probing with no diameter set sends this (RTS-X: 1/4\")."),
+    _p("probe.move_timeout", 5.0, "s", 1.0, 120.0, "Probing", "Short move time limit",
+       "Time allowed for each short positioning move of a probe run before it fails."),
+    # ---------------------------------------------------------------- comm/routines/hole.py
+    _p("hole.min_gap", 3.0, "mm", 0.5, 50.0, "Hole center", "Smallest gap around the bit",
+       "Hole diameter minus tool diameter must be at least this."),
+    _p("hole.backoff", 2.0, "mm", 0.2, 20.0, "Hole center", "Back-off from the wall",
+       "Back-off before the slow touch in holes wider than the small-hole gap."),
+    _p("hole.small_gap", 8.0, "mm", 0.5, 100.0, "Hole center", "Small-hole gap",
+       "Holes with less gap than this around the bit use the small back-off."),
+    _p("hole.small_backoff", 1.0, "mm", 0.1, 20.0, "Hole center", "Back-off in small holes", ""),
+    _p("hole.fine_extra", 0.5, "mm", 0.1, 10.0, "Hole center", "Slow touch extra distance",
+       "The slow touch searches the back-off plus this."),
+    _p("hole.move_timeout", 10.0, "s", 1.0, 120.0, "Hole center", "Return move time limit",
+       "Time allowed to return to the start point / move to the center."),
+    # ---------------------------------------------------------------- comm/controllers/rts/homing.py
+    _p("home.overtravel_xy", 25.0, "mm", 0.0, 200.0, "Homing", "X / Y search past the travel",
+       "The fast pass searches the whole travel plus this for the switch or stall."),
+    _p("home.overtravel_z", 5.0, "mm", 0.0, 200.0, "Homing", "Z search past the travel", ""),
+    _p("home.backoff_xy", 5.0, "mm", 0.5, 50.0, "Homing", "X / Y back-off after the fast pass",
+       "Also where parking near home stops, and grblHAL's pull-off ($27)."),
+    _p("home.backoff_z", 5.0, "mm", 0.5, 50.0, "Homing", "Z back-off after the fast pass", ""),
+    _p("home.fine_xy", 15.0, "mm", 1.0, 100.0, "Homing", "X / Y slow pass distance",
+       "How far the slow pass searches. Must be more than the back-off."),
+    _p("home.fine_z", 15.0, "mm", 1.0, 100.0, "Homing", "Z slow pass distance", ""),
+    _p("home.switch_backoff_xy", 10.0, "mm", 0.5, 100.0, "Homing", "X / Y off a pressed switch",
+       "Homing that starts with a switch pressed first moves this far off it (switch machines)."),
+    _p("home.switch_backoff_z", 10.0, "mm", 0.5, 100.0, "Homing", "Z off a pressed switch", ""),
+    _p("home.xy_clearance", 20.0, "mm", 1.0, 200.0, "Homing", "X and Y together: stop short by",
+       "Re-homing with X and Y together moves both to this far from the home end first."),
+    _p("home.xy_speed_pct", 50.0, "%", 5.0, 100.0, "Homing", "X and Y together: speed",
+       "Share of the slower axis's maximum speed for that move."),
+    _p("home.timeout_margin", 10.0, "s", 1.0, 120.0, "Homing", "Extra time per move",
+       "Each homing move may take its travel time at the set speed plus this."),
+    # ---------------------------------------------------------------- toolset.py / toolchange.py
+    _p("toolset.backoff", 2.0, "mm", 0.2, 20.0, "Tool setter and tool change",
+       "Tool setter back-off", "After the fast touch the bit goes back up to this far above the "
+       "trip point, then touches again slowly."),
+    _p("toolchange.position_tol", 0.05, "mm", 0.001, 5.0, "Tool setter and tool change",
+       "Already at the change position within",
+       "Closer than this to the tool change position: no move and no warning."),
+    _p("tool.max_diameter", 100.0, "mm", 1.0, 500.0, "Tool setter and tool change",
+       "Largest tool diameter", "Tool diameters above this are refused as typing mistakes."),
+    # ---------------------------------------------------------------- comm/routines/__init__.py
+    _p("spindle.ready_pct", 90.0, "%", 10.0, 100.0, "Spindle", "Reverse spin: at speed from",
+       "Probing with reverse spin waits until the spindle reports this share of the set speed."),
+    _p("spindle.timeout", 20.0, "s", 2.0, 120.0, "Spindle", "Spin up / down time limit",
+       "Time allowed for the spindle to reach speed or to stop during a routine."),
+    # ---------------------------------------------------------------- retract.py, ui/run/logic.py
+    _p("retract.clearance", 5.0, "mm", 0.5, 50.0, "Load pause", "Slow approach height",
+       "Going back into the cut: rapid to this far above the spot, the rest at the approach feed."),
+    _p("retract.feed", 300.0, "mm/min", 10.0, 5000.0, "Load pause", "Approach feed", ""),
+    _p("retract.speed_tol_pct", 5.0, "%", 1.0, 50.0, "Load pause", "Spindle back up to speed within",
+       "The bit goes back down once the spindle is this close to its old speed."),
+    _p("load.hold_s", 0.5, "s", 0.0, 30.0, "Load pause", "Load must stay high for",
+       "The job pauses only when the load stays at / over the limit this long (not one spike)."),
+    _p("load.spinup_pct", 90.0, "%", 10.0, 100.0, "Load pause", "Ignore load until spindle at",
+       "The load isn't checked while the spindle is below this share of its speed (spin-up)."),
+    # ---------------------------------------------------------------- comm/gcode
+    _p("gcode.peck_clearance", 0.254, "mm", 0.01, 10.0, "G-code", "G73 / G83 peck clearance",
+       "G83 rapids back down to this far above the last depth; G73 backs off this much."),
+    _p("gcode.final_pass_min_flat", 50.0, "%", 1.0, 100.0, "G-code", "Deeper final pass: flat share",
+       "A cut gets the deeper final pass only if this share of its XY travel is at its lowest Z."),
+    # ---------------------------------------------------------------- ui
+    _p("idle.countdown_s", 30.0, "s", 5.0, 600.0, "Screens and files", "Power-off countdown",
+       "Auto power-off counts down this long before shutting down.", integer=True),
+    _p("files.settle_s", 3.0, "s", 0.0, 60.0, "Screens and files", "File still being copied for",
+       "A file changed less than this long ago isn't loaded yet (it may still be copying)."),
+    _p("web.wait_alert_s", 60.0, "s", 5.0, 3600.0, "Screens and files", "Repeat waiting alert after",
+       "The web page alerts again about a tool change still waiting after this long."),
+    _p("mdi.history", 20, "x", 1, 200, "Screens and files", "MDI lines remembered", "",
+       integer=True),
+)
+
+BY_KEY = {p.key: p for p in PARAMS}
+
+# (a, b): a must be less than b (same unit), checked when either changes.
+LESS_THAN = (("probe.backoff", "probe.fine_distance"),
+             ("home.backoff_xy", "home.fine_xy"),
+             ("home.backoff_z", "home.fine_z"),
+             ("hole.small_backoff", "hole.backoff"))
+
+_current = {}
+
+
+def configure(overrides):
+    """Set the process-wide overrides (the store's "params" value)."""
+    global _current
+    _current = clean(overrides)
+
+
+def overrides(settings=None):
+    if settings is None:
+        return _current
+    try:
+        got = settings.get(STORE_KEY)
+    except (KeyError, AttributeError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def value(key, settings=None):
+    """The parameter's value: the override if there is a valid one, else the default."""
+    p = BY_KEY[key]
+    v = overrides(settings).get(key)
+    if v is None:
+        return p.default
+    try:
+        v = int(round(float(v))) if p.integer else float(v)
+    except (TypeError, ValueError):
+        return p.default
+    return v if p.lo <= v <= p.hi else p.default
+
+
+def values(settings=None):
+    return {p.key: value(p.key, settings) for p in PARAMS}
+
+
+def check(key, v, current=None):
+    """None if `v` (stored units) is allowed for `key`, else why not. current: the other values
+    (values()) for the cross checks."""
+    p = BY_KEY[key]
+    if not p.lo <= v <= p.hi:
+        return "%s must be %s to %s." % (p.label, _g(p.lo), _g(p.hi))
+    cur = dict(current or {p.key: p.default for p in PARAMS})
+    cur[key] = v
+    for a, b in LESS_THAN:
+        if key in (a, b) and not cur[a] < cur[b]:
+            return "%s must be less than %s." % (BY_KEY[a].label, BY_KEY[b].label.lower())
+    return None
+
+
+def with_value(over, key, v):
+    """New overrides dict with key set to v (a default value removes the entry)."""
+    out = dict(over or {})
+    p = BY_KEY[key]
+    if abs(float(v) - float(p.default)) < 1e-9:
+        out.pop(key, None)
+    else:
+        out[key] = int(v) if p.integer else float(v)
+    return out
+
+
+def clean(over):
+    """Only known keys with numbers: unknown / broken entries are dropped."""
+    out = {}
+    for k, v in (over or {}).items():
+        if k in BY_KEY and isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[k] = v
+    return out
+
+
+def _g(v):
+    return ("%.4f" % v).rstrip("0").rstrip(".")

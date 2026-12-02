@@ -4,8 +4,8 @@
 Runs after the job is in feed hold (the UI holds it when the load stays above the limit):
   system mode -> note the machine position -> Z straight up to the top of its travel (X/Y stay)
   -> spindle off (wait until it stops) -> **wait for the user** (confirm()) -> spindle back on at
-  its old speed (wait until within 5 %) -> Z down rapid to LOWER_CLEAR_MM above the spot, then the
-  last LOWER_CLEAR_MM at LOWER_FEED -> leave system mode. The UI then resumes the job (Cycle Start).
+  its old speed (wait until within 5 %) -> Z down rapid to retract.clearance (5 mm) above the spot, then the
+  last retract.clearance at retract.feed (300 mm/min; Setup > Parameters > Load pause) -> leave system mode. The UI then resumes the job (Cycle Start).
 Same moves as the return half of the manual tool change (toolchange.py), without the XY trip.
 
 TODO(hw): that the controller accepts system mode (0x0A) and 0x25 moves while a program is in feed
@@ -16,8 +16,6 @@ unplugged (set the load limit low and push on the spindle / use a light cut in f
 from . import Routine
 from .. import state as P
 
-LOWER_CLEAR_MM = 5.0
-LOWER_FEED = 300.0          # mm/min for the last few mm back into the cut
 
 
 class LoadRetract(Routine):
@@ -93,20 +91,21 @@ class LoadRetract(Routine):
             target = float(self.spindle_target or self.spindle_rpm) * self.m.overrides[1] / 100.0
             if self.spindle_rpm > 0 and target > 0:
                 self.m.refresh_spindle()
-                if abs(self.m.spindle.get("rpm", 0) - target) / target > 0.05:
+                if abs(self.m.spindle.get("rpm", 0) - target) / target > self.param("retract.speed_tol_pct") / 100.0:
                     return
             r = self.return_to
             self.status = "Lowering the bit back into the cut."
-            self.move_to(r[0], r[1], min(r[2] + LOWER_CLEAR_MM, self.top()), r[3])
+            self.move_to(r[0], r[1], min(r[2] + self.param("retract.clearance"), self.top()), r[3])
             self.state = "LOWER_FAST"
             self.set_timeout(15, "Failed to lower the bit")
         elif st == "LOWER_FAST":
             if self.steppers_running:
                 return
             r = self.return_to
-            self.move_to(r[0], r[1], r[2], r[3], LOWER_FEED)
+            feed = self.param("retract.feed")
+            self.move_to(r[0], r[1], r[2], r[3], feed)
             self.state = "LOWER"
-            self.set_timeout(LOWER_CLEAR_MM / LOWER_FEED * 60.0 + 10.0, "Failed to lower the bit")
+            self.set_timeout(self.param("retract.clearance") / feed * 60.0 + 10.0, "Failed to lower the bit")
         elif st == "LOWER":
             if self.steppers_running:
                 return

@@ -121,6 +121,8 @@ SCHEMA = {
     # Which firmware gDeck talks to on the next connect: 'stock' (RealTime, comm.controllers.rts.machine) |
     # 'grblhal' (comm.controllers.grblhal.machine).
     "controller_firmware": ("str", "stock"),
+    # Setup > Parameters (comm/params.py): {key: value} for the ones changed from their default
+    "params": ("json", {}),
 }
 
 CONTROLLER_FIRMWARES = ("stock", "grblhal")

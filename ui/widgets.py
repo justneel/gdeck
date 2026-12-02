@@ -93,6 +93,7 @@ button.railitem.selected label { color: #ffffff; }
 .badge { font-size: 22px; color: #9aa7b2; border: 1px solid #3a4b59; border-radius: 6px;
          padding: 2px 10px; }
 .note { font-size: 24px; color: #ffb547; }
+.changed { color: #ffb547; }
 button.setval { background-color: #2c3a46; border-color: #2c3a46; min-height: 60px; min-width: 200px;
                 padding: 2px 16px; }
 button.setval label { font-size: 30px; }

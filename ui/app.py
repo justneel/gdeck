@@ -25,6 +25,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
+from comm import params as PARAMS  # noqa: E402
 from comm import link as L  # noqa: E402
 from comm import controllers  # noqa: E402
 
@@ -140,6 +141,10 @@ class App:
     def __init__(self, fake=False, store_dir=None, window=None, rtsx_conf=None, web=True):
         W.install_css()
         self.store = Store(store_dir, rtsx_conf=rtsx_conf)
+        # Setup > Parameters: the process-wide copy for code with no store (G-code layer, web)
+        PARAMS.configure(self.store.get("params"))
+        self.store.listen(lambda key, _v: key in ("params", None)
+                          and PARAMS.configure(self.store.get("params")))
         self.editor = Editor(self.store, None, units=self._units)
         self.conn = Connection(self._connection_changed, self._machine_event, fake=fake,
                                setup=self._controller_setup,
@@ -156,8 +161,13 @@ class App:
         self.trash = F.Trash()
 
         self.win = window or Gtk.Window(title="gDeck")
-        self.win.set_decorated(False)
-        self.win.fullscreen()
+        from . import desktop_scale
+        if desktop_scale.FACTOR != 1.0:          # desktop preview: a window of the Pi screen's shape
+            self.win.set_default_size(*desktop_scale.window_size())
+            self.win.set_resizable(False)
+        else:
+            self.win.set_decorated(False)
+            self.win.fullscreen()
         self.win.connect("delete-event", lambda *_a: self.quit(0) or False)
         # Any tap or key counts as use (ui/idle.py): seen here before GTK hands the event to a
         # widget (a button that takes the press would hide it from the window), then passed on.
@@ -507,7 +517,9 @@ class App:
     def start(self):
         self.win.show_all()
         if self.win.get_window() is not None and not isinstance(self.win, Gtk.OffscreenWindow):
-            W.hide_cursor(self.win)
+            from . import desktop_scale
+            if not desktop_scale.desktop():
+                W.hide_cursor(self.win)       # touchscreen only; a Mac / desktop run keeps the pointer
             from .touch import RotationWatchdog
             RotationWatchdog.start()      # re-rotates touch input if the panel reconnects
         self.show("machine")
@@ -647,7 +659,12 @@ def main(argv=None):
     ap.add_argument("--fake", action="store_true", help="use the fake controller (desktop)")
     ap.add_argument("--settings-dir", help="instead of ~/.config/gdeck")
     ap.add_argument("--no-web", action="store_true", help="don't start the upload page")
+    ap.add_argument("--scale", type=float, default=1.0,
+                    help="desktop preview: shrink the 1080x1920 layout (e.g. 0.4 on a laptop)")
     a = ap.parse_args(argv)
+    if a.scale != 1.0:
+        from . import desktop_scale
+        desktop_scale.apply(a.scale)
     app = App(fake=a.fake, store_dir=a.settings_dir, web=not a.no_web)
     app.start()
     Gtk.main()

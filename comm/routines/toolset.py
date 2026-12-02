@@ -88,7 +88,7 @@ class ToolSetter(Routine):
                 return
             if self.toolset_status and self.reading is not None:
                 self.status = "Coarse probe success, retracting for fine probe."
-                self.move_to(mp[0], mp[1], self.reading + 2.0, mp[3])
+                self.move_to(mp[0], mp[1], self.reading + self.param("toolset.backoff"), mp[3])
                 self.state = "WAIT_RAISE_FINE"
                 self.set_timeout(5, "Failed to retract for fine probe.")
             else:

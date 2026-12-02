@@ -99,6 +99,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Long-press any button for help | 🔶 |
 | Setup redesigned: category list, one page each, axis table; stepper-only rows hidden on external-driver machines | 🔶 |
 | Setup → Debug: live controller state, copy logs to USB, restart | ⬜ |
+| Setup → Parameters: a table of ~45 numbers that were fixed in the code (probe back-offs and search distances, homing overtravel / back-off / slow-pass distance, X+Y-together clearance, tool setter back-off, load-pause retract height and feed, G73 / G83 peck clearance, spindle and move time limits, power-off countdown, ...). Defaults are the old values; each shows its default, changed ones are orange; range and "back-off less than search" checks; reset per group or all. Lengths in the machine's units | ⬜ |
 
 ### G-code
 

@@ -15,6 +15,7 @@ Each setter returns None on success or a message for the user (error or note).
 import math
 import os
 
+from comm import params as PARAMS
 from comm.controllers.rts import settings as RS
 from comm.controllers.rts.settings import Num
 
@@ -104,6 +105,68 @@ class Editor:
             return "The load limit must be 10 to 100 %."
         self.store.set("load_pause_pct", v)
         return None
+
+    # ------------------------------------------------------------ Setup > Parameters (comm.params)
+
+    def param_unit(self, key):
+        """Display unit of a parameter ('' for a plain count)."""
+        u = PARAMS.BY_KEY[key].unit
+        if u == "mm":
+            return self.len_unit()
+        if u == "mm/min":
+            return self.len_unit() + "/min"
+        return "" if u == "x" else u
+
+    def _param_shown(self, key, v):
+        """Stored value -> display units (mm -> in when the machine is in inches)."""
+        return self.from_mm(v) if PARAMS.BY_KEY[key].unit in ("mm", "mm/min") else v
+
+    def _param_num(self, key, v):
+        p = PARAMS.BY_KEY[key]
+        if p.integer:
+            return "%d" % v
+        digits = 4 if p.unit in ("mm", "mm/min") and self.imperial() else 3
+        return ("%.*f" % (digits, self._param_shown(key, v))).rstrip("0").rstrip(".") or "0"
+
+    def param_value(self, key):
+        return PARAMS.value(key, self.store)
+
+    def param_text(self, key, v=None):
+        """'2 mm', '0.0787 in', '30 s', '20'."""
+        v = self.param_value(key) if v is None else v
+        return ("%s %s" % (self._param_num(key, v), self.param_unit(key))).strip()
+
+    def param_initial(self, key):
+        return self._param_num(key, self.param_value(key))
+
+    def param_default_text(self, key):
+        return self.param_text(key, PARAMS.BY_KEY[key].default)
+
+    def param_changed(self, key):
+        return key in PARAMS.overrides(self.store)
+
+    def set_param(self, key, value):
+        """value in display units. Returns None or why it isn't allowed (nothing saved then)."""
+        p = PARAMS.BY_KEY[key]
+        v = float(value)
+        if p.unit in ("mm", "mm/min"):
+            v = self.to_mm(v)
+        if p.integer:
+            v = int(round(v))
+        why = PARAMS.check(key, v, PARAMS.values(self.store))
+        if why:
+            lo, hi = self.param_text(key, p.lo), self.param_text(key, p.hi)
+            return why if "less than" in why else "%s must be %s to %s." % (p.label, lo, hi)
+        self.store.set(PARAMS.STORE_KEY, PARAMS.with_value(self.store.get(PARAMS.STORE_KEY), key, v))
+        return None
+
+    def reset_params(self, group=None):
+        """Back to the defaults: one group, or all of them (group None)."""
+        over = dict(self.store.get(PARAMS.STORE_KEY) or {})
+        for p in PARAMS.PARAMS:
+            if group is None or p.group == group:
+                over.pop(p.key, None)
+        self.store.set(PARAMS.STORE_KEY, over)
 
     # ------------------------------------------------------------ G-code added to every job
 

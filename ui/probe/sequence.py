@@ -11,7 +11,8 @@ Camera (ui/probe/anim.py): always from the front, square to the stock, tilted do
 import math
 from dataclasses import dataclass, field
 
-from comm.routines.probing import CORNERS, DEFAULT_TOOL_DIAMETER, SAFE_Z, plan
+from comm import params as PARAMS
+from comm.routines.probing import CORNERS, plan
 
 SPAN = 80.0           # drawn size of the workpiece, mm
 THICK = 18.0           # drawn thickness of the workpiece, mm
@@ -107,12 +108,16 @@ def _timeline(seq):
     seq.total = t
 
 
-def build(mode, source, corner, tool_dia, dims, hole_dia=0.0):
-    """mode: XYZ / X / Y / Z / HOLE. dims: the probe block [x, y, thickness] (mm)."""
+def build(mode, source, corner, tool_dia, dims, hole_dia=0.0, settings=None):
+    """mode: XYZ / X / Y / Z / HOLE. dims: the probe block [x, y, thickness] (mm). settings:
+    the store, for the Setup > Parameters values the routine uses (comm.params)."""
+    def P(key):
+        return PARAMS.value(key, settings)
+    SAFE_Z, side, clear = P("probe.safe_z"), P("probe.side_backoff"), P("probe.xy_clearance")
     ix, iy, _ = CORNERS[corner]
-    r = (tool_dia or DEFAULT_TOOL_DIAMETER) / 2.0
+    r = (tool_dia or P("probe.default_tool_diameter")) / 2.0
     block = source == "block" and mode != "HOLE"
-    p = plan(source, corner, dims)
+    p = plan(source, corner, dims, settings)
     dx, dy, lower = p["dx"], p["dy"], p["lower"]
     xd, yd, top = p["x_dim"], p["y_dim"], p["z_set"]
 
@@ -181,21 +186,21 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0):
         z0 = top + START_HEIGHT
         b.start((sx, sy, z0))
         b.go("Z", (sx, sy, top), (sx, sy, top))
-        zu = top + 5
+        zu = top + P("probe.xy_raise")
         b.go("Z", (sx, sy, zu))
-        b.go("X", (sx - dx * (20 + r), sy, zu))
+        b.go("X", (sx - dx * (clear + r), sy, zu))
         zl = zu - lower
-        b.go("X", (sx - dx * (20 + r), sy, zl))
+        b.go("X", (sx - dx * (clear + r), sy, zl))
         b.go("X", (ctr_x, sy, zl), (face_x, sy, zl))
-        bx = ctr_x - dx * 5
+        bx = ctr_x - dx * side
         b.go("X", (bx, sy, zl))
         b.go("Y", (bx, sy, zl + lower))
-        px, py = bx + dx * (15 + 2 * r), sy - dy * (20 + r)
+        px, py = bx + dx * (P("probe.y_inset") + 2 * r), sy - dy * (clear + r)
         b.go("Y", (px, py, zl + lower))
         b.go("Y", (px, py, zl))
         b.go("Y", (px, ctr_y, zl), (px, face_y, zl))
-        b.go("Y", (px, ctr_y - dy * 5, zl))
-        b.go("Z", (px, ctr_y - dy * 5, max(zl, SAFE_Z)))
+        b.go("Y", (px, ctr_y - dy * side, zl))
+        b.go("Z", (px, ctr_y - dy * side, max(zl, SAFE_Z)))
         seq.steps = [("Z", "top"), ("X", "face"), ("Y", "face")]
         seq.origin = (0.0, 0.0, top)
     else:
@@ -204,14 +209,14 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0):
             ypos = iy * (yd / 2.0 if block else 25.0)
             b.start((ctr_x - dx * 16, ypos, zl))
             b.go("X", (ctr_x, ypos, zl), (face_x, ypos, zl))
-            b.go("X", (ctr_x - dx * 5, ypos, zl))
-            b.go("X", (ctr_x - dx * 5, ypos, max(zl, SAFE_Z)))
+            b.go("X", (ctr_x - dx * side, ypos, zl))
+            b.go("X", (ctr_x - dx * side, ypos, max(zl, SAFE_Z)))
         else:
             xpos = ix * (xd / 2.0 if block else 25.0)
             b.start((xpos, ctr_y - dy * 16, zl))
             b.go("Y", (xpos, ctr_y, zl), (xpos, face_y, zl))
-            b.go("Y", (xpos, ctr_y - dy * 5, zl))
-            b.go("Y", (xpos, ctr_y - dy * 5, max(zl, SAFE_Z)))
+            b.go("Y", (xpos, ctr_y - dy * side, zl))
+            b.go("Y", (xpos, ctr_y - dy * side, max(zl, SAFE_Z)))
         seq.steps = [(mode, "face")]
         seq.origin = None
     _timeline(seq)

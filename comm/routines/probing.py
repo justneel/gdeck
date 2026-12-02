@@ -5,9 +5,10 @@ Z: coarse search down at probe_coarse to the Z travel limit, back up 2 mm, fine 
 probe_fine, then 0x13 sets Z to the block thickness (workpiece: 0).
 X / Y (XYZ only): up 5, out 20 mm + tool radius, down `lower`, coarse search toward the block /
 workpiece face (to the travel limit), back 2, fine 2.5, 0x13 sets the axis so X0 / Y0 is the
-chosen corner of the workpiece; then the same for Y. Every run ends by raising Z to SAFE_Z (10 mm)
+chosen corner of the workpiece; then the same for Y. Every run ends by raising Z to probe.safe_z (10 mm)
 above Z zero (never lowering it, and not past the travel limit; on a block it may already be higher).
 plan() holds the geometry.
+The distances above are the defaults of Setup > Parameters > Probing (comm.params, "probe.*").
 
 Ours: reverse_rpm > 0 spins the bit in reverse (so it can't cut) during each X / Y search move
 only, coarse and fine; the spindle goes off the moment the probe touches, and the routine waits
@@ -15,12 +16,13 @@ for it to stop before returning to the start height. Never during the Z touch.
 
 Ours: mode "X" or "Y" probes one axis only (the bit is put beside the face, at the height to touch
 it): no Z touch, no raise / lower / out moves, just the coarse + fine search toward the face,
-the axis set, a 5 mm back-off, then the same raise to SAFE_Z. The side comes from the corner (its X or Y half).
+the axis set, a 5 mm back-off, then the same raise to probe.safe_z. The side comes from the corner (its X or Y half).
 
 No rotary (A-axis) probing.
 CHANGES MOTION AND OFFSETS: air-cut test with the spindle unplugged before real use.
 """
 from . import Routine
+from .. import params as PARAMS
 from .. import state as P
 
 # Corner -> (ix, iy, name): direction from that corner into the workpiece (+X right, +Y back).
@@ -30,21 +32,20 @@ CORNERS = {
     "FL": (+1, +1, "Front left"),
     "FR": (-1, +1, "Front right"),
 }
-SAFE_Z = 10.0                    # mm above Z zero the bit is left at after a probe run
-DEFAULT_TOOL_DIAMETER = 6.35     # RTS-X: Probe Z with tool diameter 0 sends 1/4"
 
 
-def plan(source, corner, probe_dims):
+def plan(source, corner, probe_dims, settings=None):
     """Geometry for one run.
     dx, dy: direction of the X / Y probing moves; x_dim / y_dim: from the workpiece edge to the
     touched face; z_set: Z at the touched top; lower: depth below the top for the X / Y touches."""
     ix, iy, _ = CORNERS[corner]
     if source == "workpiece":
-        return dict(dx=ix, dy=iy, x_dim=0.0, y_dim=0.0, z_set=0.0, lower=8)
+        return dict(dx=ix, dy=iy, x_dim=0.0, y_dim=0.0, z_set=0.0,
+                    lower=PARAMS.value("probe.workpiece_depth", settings))
     swap = corner in ("FR", "BL")
     x_dim, y_dim = (probe_dims[1], probe_dims[0]) if swap else (probe_dims[0], probe_dims[1])
     return dict(dx=-ix, dy=-iy, x_dim=float(x_dim), y_dim=float(y_dim),
-                z_set=float(probe_dims[2]), lower=10)
+                z_set=float(probe_dims[2]), lower=PARAMS.value("probe.block_depth", settings))
 
 
 class Probing(Routine):
@@ -58,7 +59,7 @@ class Probing(Routine):
         self.mode = mode                      # 'Z' | 'XYZ' | 'X' | 'Y' (one axis only)
         self.source, self.corner = source, corner
         self.tool_diameter = float(tool_diameter or 0.0)
-        self.p = plan(source, corner, settings.get("probe_dimensions"))
+        self.p = plan(source, corner, settings.get("probe_dimensions"), settings)
         self.probe_result = None
         self.start_height = None
         self.z_zero = None                    # machine Z of work Z zero, once this run sets it
@@ -105,7 +106,7 @@ class Probing(Routine):
     @staticmethod
     def fine_timeout(start, search, fine):
         # never
-        # less than the real 2.5 mm travel time + 2 s.
+        # less than the real slow-touch travel time + 2 s.
         return max(abs((start + search) / (fine / 60.0)), abs(search / (fine / 60.0))) + 2
 
     # ------------------------------------------------------------ state machine
@@ -115,6 +116,8 @@ class Probing(Routine):
         p = self.p
         dx, dy, lower = p["dx"], p["dy"], p["lower"]
         coarse, fine = abs(self.cfg("probe_coarse")) or 1.0, abs(self.cfg("probe_fine")) or 1.0
+        back, search = self.param("probe.backoff"), self.param("probe.fine_distance")
+        move_s, side_back = self.param("probe.move_timeout"), self.param("probe.side_backoff")
 
         # ---------------------------------------------------------------- one axis only
         if st == "START_SINGLE":
@@ -135,7 +138,7 @@ class Probing(Routine):
                 return
             self.start_height = mp[2]
             target = self.cfg("axis_max_travel")[2]
-            dia = self.td() if self.td() or self.mode != "Z" else DEFAULT_TOOL_DIAMETER
+            dia = self.td() if self.td() or self.mode != "Z" else self.param("probe.default_tool_diameter")
             self.m.set_tool_diameter(dia)
             self.arm()
             self.probe_to(mp[0], mp[1], target, coarse)
@@ -153,16 +156,16 @@ class Probing(Routine):
         elif st == "RAISE_FINE_Z":
             if self.need_pos():
                 return
-            self.move_to(mp[0], mp[1], mp[2] + 2, mp[3])
+            self.move_to(mp[0], mp[1], mp[2] + back, mp[3])
             self.stale_pos()
             self.state = "WAIT_RAISE_FINE_Z"
-            self.set_timeout(5, "Failed to back off Z probe")
+            self.set_timeout(move_s, "Failed to back off Z probe")
         elif st == "WAIT_RAISE_FINE_Z":
             if self.steppers_running or self.need_pos():
                 return
             self.arm()
-            self.probe_by(0, 0, -2.5, fine)
-            self.set_timeout(self.fine_timeout(mp[2], -2.5, fine), "Failed to detect probe block")
+            self.probe_by(0, 0, -search, fine)
+            self.set_timeout(self.fine_timeout(mp[2], -search, fine), "Failed to detect probe block")
             self.state = "WAIT_FINE_Z"
         elif st == "WAIT_FINE_Z":
             if self.probe_result is None:
@@ -189,24 +192,24 @@ class Probing(Routine):
             if self.need_pos():
                 return
             self.status = "Probing X axis"
-            self.move_to(mp[0], mp[1], mp[2] + 5, mp[3])
+            self.move_to(mp[0], mp[1], mp[2] + self.param("probe.xy_raise"), mp[3])
             self.stale_pos()
             self.state = "POSITION_COARSE_X"
-            self.set_timeout(5, "Failed to raise Z axis")
+            self.set_timeout(move_s, "Failed to raise Z axis")
         elif st == "POSITION_COARSE_X":
             if self.steppers_running or self.need_pos():
                 return
-            self.move_to(round(mp[0] - dx * (20 + self.td() / 2), 3), mp[1], mp[2], mp[3])
+            self.move_to(round(mp[0] - dx * (self.param("probe.xy_clearance") + self.td() / 2), 3), mp[1], mp[2], mp[3])
             self.stale_pos()
             self.state = "LOWER_X"
-            self.set_timeout(5, "Failed to position X axis")
+            self.set_timeout(move_s, "Failed to position X axis")
         elif st == "LOWER_X":
             if self.steppers_running or self.need_pos():
                 return
             self.move_to(mp[0], mp[1], mp[2] - lower, mp[3])
             self.stale_pos()
             self.state = "START_COARSE_X"
-            self.set_timeout(5, "Failed to probe X axis")
+            self.set_timeout(move_s, "Failed to probe X axis")
         elif st == "START_COARSE_X":
             if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
@@ -226,16 +229,16 @@ class Probing(Routine):
         elif st == "POSITION_FINE_X":
             if self.need_pos():
                 return
-            self.move_to(mp[0] - dx * 2, mp[1], mp[2], mp[3])
+            self.move_to(mp[0] - dx * back, mp[1], mp[2], mp[3])
             self.stale_pos()
             self.state = "WAIT_POSITION_FINE_X"
-            self.set_timeout(5, "Failed to back off X probe")
+            self.set_timeout(move_s, "Failed to back off X probe")
         elif st == "WAIT_POSITION_FINE_X":
             if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
             self.arm()
-            self.probe_by(dx * 2.5, 0, 0, fine)
-            self.set_timeout(self.fine_timeout(mp[0], dx * 2.5, fine), "Failed to detect probe block")
+            self.probe_by(dx * search, 0, 0, fine)
+            self.set_timeout(self.fine_timeout(mp[0], dx * search, fine), "Failed to detect probe block")
             self.state = "WAIT_FINE_X"
         elif st == "WAIT_FINE_X":
             if self.probe_result is None:
@@ -250,7 +253,7 @@ class Probing(Routine):
             if self.need_pos():
                 return
             self.set_axis(0, -dx * (p["x_dim"] + self.td() / 2))
-            self.move_to(mp[0] - dx * 5, mp[1], mp[2], mp[3])
+            self.move_to(mp[0] - dx * side_back, mp[1], mp[2], mp[3])
             self.state = "START_COMPLETE" if self.mode == "X" else "RAISE_Y"
             self.set_timeout(2, "Failed to back off X axis")
 
@@ -262,22 +265,22 @@ class Probing(Routine):
             self.move_to(mp[0], mp[1], mp[2] + lower, mp[3])
             self.stale_pos()
             self.state = "POSITION_COARSE_Y"
-            self.set_timeout(5, "Failed to raise Z axis")
+            self.set_timeout(move_s, "Failed to raise Z axis")
         elif st == "POSITION_COARSE_Y":
             if self.steppers_running or self.need_pos():
                 return
-            self.move_to(round(mp[0] + dx * (15 + self.td()), 3),
-                         round(mp[1] - dy * (20 + self.td() / 2), 3), mp[2], mp[3])
+            self.move_to(round(mp[0] + dx * (self.param("probe.y_inset") + self.td()), 3),
+                         round(mp[1] - dy * (self.param("probe.xy_clearance") + self.td() / 2), 3), mp[2], mp[3])
             self.stale_pos()
             self.state = "LOWER_Y"
-            self.set_timeout(5, "Failed to position for Y axis probe")
+            self.set_timeout(move_s, "Failed to position for Y axis probe")
         elif st == "LOWER_Y":
             if self.steppers_running or self.need_pos():
                 return
             self.move_to(mp[0], mp[1], mp[2] - lower, mp[3])
             self.stale_pos()
             self.state = "START_COARSE_Y"
-            self.set_timeout(5, "Failed to probe Y axis")
+            self.set_timeout(move_s, "Failed to probe Y axis")
         elif st == "START_COARSE_Y":
             if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
@@ -297,16 +300,16 @@ class Probing(Routine):
         elif st == "POSITION_FINE_Y":
             if self.need_pos():
                 return
-            self.move_to(mp[0], mp[1] - dy * 2, mp[2], mp[3])
+            self.move_to(mp[0], mp[1] - dy * back, mp[2], mp[3])
             self.stale_pos()
             self.state = "WAIT_POSITION_FINE_Y"
-            self.set_timeout(5, "Failed to back off Y probe")
+            self.set_timeout(move_s, "Failed to back off Y probe")
         elif st == "WAIT_POSITION_FINE_Y":
             if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
             self.arm()
-            self.probe_by(0, dy * 2.5, 0, fine)
-            self.set_timeout(self.fine_timeout(mp[1], dy * 2.5, fine), "Failed to detect probe block")
+            self.probe_by(0, dy * search, 0, fine)
+            self.set_timeout(self.fine_timeout(mp[1], dy * search, fine), "Failed to detect probe block")
             self.state = "WAIT_FINE_Y"
         elif st == "WAIT_FINE_Y":
             if self.probe_result is None:
@@ -321,7 +324,7 @@ class Probing(Routine):
             if self.need_pos():
                 return
             self.set_axis(1, -dy * (p["y_dim"] + self.td() / 2))
-            self.move_to(mp[0], mp[1] - dy * 5, mp[2], mp[3])
+            self.move_to(mp[0], mp[1] - dy * side_back, mp[2], mp[3])
             self.state = "START_COMPLETE"
             self.set_timeout(2, "Failed to back off Y axis")
 
@@ -332,7 +335,7 @@ class Probing(Routine):
             zero = self.z_zero
             if zero is None:                               # one axis: Z zero was set earlier
                 zero = (self.m.work_offset or (0, 0, 0, 0))[2] + float(self.m.tool_offset or 0.0)
-            z = max(mp[2], zero + SAFE_Z)                  # never lower the bit (it may be on a block)
+            z = max(mp[2], zero + self.param("probe.safe_z"))                  # never lower the bit (it may be on a block)
             z = min(z, self.cfg("axis_min_travel")[2])        # Z top limit
             if z - mp[2] < 0.01:
                 self.finish(True, "Probing complete")
@@ -340,7 +343,7 @@ class Probing(Routine):
             self.status = "Raising Z"
             self.move_to(mp[0], mp[1], z, mp[3])
             self.state = "WAIT_COMPLETE"
-            self.set_timeout(5, "Failed to raise Z")
+            self.set_timeout(move_s, "Failed to raise Z")
         elif st == "WAIT_COMPLETE":
             if self.steppers_running:
                 return

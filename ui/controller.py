@@ -23,4 +23,5 @@ def gcode_layer(store, machine=None):
 
 def home_ends(store):
     """{axis: (toward, clearance_mm)} for X, Y, Z from the selected controller (park near home)."""
-    return controllers.get(name(store)).home_ends({"axis_home_coarse": store.get("axis_home_coarse")})
+    return controllers.get(name(store)).home_ends({"axis_home_coarse": store.get("axis_home_coarse"),
+                                                   "params": store.get("params")})

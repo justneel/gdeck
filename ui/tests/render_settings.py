@@ -116,6 +116,19 @@ def main():
     def page():
         return scr.stack.get_visible_child()
 
+    # --- Parameters: one changed value (orange name, "Changed (default ...)") and its number pad
+    scr.show_page("Parameters")
+    checks.append(("params: set probe back-off 1.5", app.editor.set_param("probe.backoff", 1.5) is None
+                   and app.store.get("params") == {"probe.backoff": 1.5}))
+    snap(win, "97_parameters_changed")
+    pb = find(page(), lambda w: isinstance(w, Gtk.Button) and w.get_label() == "1.5 mm")
+    checks.append(("params: value button shows 1.5 mm", bool(pb)))
+    if pb:
+        pb[0].clicked()
+        snap(win, "97b_parameters_pad")
+        app.popups.close()
+    app.editor.reset_params()
+
     # --- drive: Machine > X max speed -> number pad 6000, in mm/min
     scr.show_page("Machine")
     pump()

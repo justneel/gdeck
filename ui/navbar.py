@@ -10,6 +10,8 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
+from . import desktop_scale
+
 from . import widgets as W  # noqa: E402
 
 HELP = {   # by page name: the long-press text of each tab
@@ -132,8 +134,9 @@ class Icon(Gtk.DrawingArea):
         self.connect("draw", self._draw)
 
     def _draw(self, _w, cr):
-        s = self.size / 24.0
-        cr.translate((self.get_allocated_width() - self.size) / 2, 0)
+        size = desktop_scale.px(self.size)        # the desktop preview's --scale (1 on the Pi)
+        s = size / 24.0
+        cr.translate((self.get_allocated_width() - size) / 2, 0)
         cr.scale(s, s)
         cr.set_line_width(1.8)
         cr.set_line_cap(1)      # round
