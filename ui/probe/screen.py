@@ -245,6 +245,9 @@ class ProbeScreen(Gtk.Box):
         self.hole_row.show_all()
         self.hole_row.set_no_show_all(True)       # only for a hole
         setup.pack_start(self.hole_row, False, False, 0)
+        self.shift = W.label("", "ok-text")       # after a run: how far each axis moved
+        self.shift.set_no_show_all(True)
+        setup.pack_start(self.shift, False, False, 0)
         row = Gtk.Box(spacing=12)                 # tool diameter (highlighted) ... probe test
         self.dia = W.label("", "dia-hl")
         row.pack_start(self.dia, False, False, 0)
@@ -398,6 +401,9 @@ class ProbeScreen(Gtk.Box):
         imperial = v.units == "in"
         tl = p.tooling
         unit = tl.tool_unit(tl.current_tool()) if p.uses_tool_diameter() else None
+        txt = p.shift_text(imperial)
+        self.shift.set_text(txt)
+        self.shift.set_visible(bool(txt))
         self.dia.set_text("Tool ⌀ %s" % fmt_tool_dia(d, unit, imperial) if d else "Tool ⌀ not set")
         self.dia.set_visible(p.mode != "Z")
         self.dia_btn.set_visible(not p.uses_tool_diameter() and p.mode != "Z")

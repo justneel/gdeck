@@ -177,6 +177,12 @@ class Routine:
         self.gcode("G91 G38.3 %s F%s" % (_rel(x, y, z, 0.0), _num(feed)))
         self.gcode("G90")
 
+    def work_pos(self, axis):
+        """The current work coordinate of `axis` (0..2), from the last machine position."""
+        off = list(self.m.work_offset or (0.0,) * 4)
+        off[2] += float(self.m.tool_offset or 0.0)
+        return self.mpos[axis] - off[axis]
+
     def set_work(self, axis, value):
         """G10 L20 P0: the active work offset makes `axis` (0..2) read `value` here."""
         self.gcode("G10 L20 P0 %s%s" % ("XYZ"[axis], _num(value)))

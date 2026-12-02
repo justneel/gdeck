@@ -398,6 +398,28 @@ class ProbeTests(unittest.TestCase):
         self.assertTrue(done(ev)[-1]["ok"], done(ev))
         self.assertAlmostEqual(fc.mpos[2], -30.0, 2)
 
+    def test_shifts_report_how_far_zero_moved(self):
+        """Z only: just Z. XYZ: all three. The shift is new work position minus the old one."""
+        cx, cy, top, td = 200.0, 150.0, -40.0, 6.0
+        m, fc, clock, ev, s = rig(probe_dimensions=[54.0, 50.0, 15.0])
+        fc.homed = [True] * 4
+        fc.offset[2] = -41.5                      # work Z zero is 1.5 mm off the real top
+        fc.contacts = {(2, -1): top}
+        fc.mpos = [100.0, 100.0, top + 20, 0.0]
+        r = Probing(s, "Z", "workpiece", "FL", td)
+        m.run_routine(r)
+        run(m, clock, lambda: m.routine is None)
+        self.assertEqual(list(r.shifts), ["Z"])
+        self.assertAlmostEqual(r.shifts["Z"], -1.5, 3)      # was reading +1.5, now 0
+        m, fc, clock, ev, s = rig(probe_dimensions=[54.0, 50.0, 15.0])
+        fc.homed = [True] * 4
+        fc.contacts = {(2, -1): top, (0, 1): cx - td / 2, (1, 1): cy - td / 2}
+        fc.mpos = [cx - 10, cy - 10, top + 20, 0.0]
+        r = Probing(s, "XYZ", "workpiece", "FL", td)
+        m.run_routine(r)
+        run(m, clock, lambda: m.routine is None)
+        self.assertEqual(sorted(r.shifts), ["X", "Y", "Z"])
+
 
 def record_moves(fc):
     """Wrap the fake's moves: [(moving axes, armed, spindle direction, rx index)]."""

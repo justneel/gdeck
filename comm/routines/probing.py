@@ -62,6 +62,7 @@ class Probing(Routine):
         self.probe_result = None
         self.start_height = None
         self.z_zero = None                    # machine Z of work Z zero, once this run sets it
+        self.shifts = {}                      # axis -> new work position minus the old, mm
         self.results = {}                     # axis -> value set with 0x13
 
     def on_event(self, kind, **info):
@@ -97,6 +98,7 @@ class Probing(Routine):
 
     def set_axis(self, axis, value):
         value = round(float(value), 3)
+        self.shifts["XYZ"[axis]] = round(value - self.work_pos(axis), 3)    # how far zero moved
         self.set_work(axis, value)
         self.results["XYZ"[axis]] = value
 

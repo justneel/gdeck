@@ -44,6 +44,7 @@ class HoleCenter(Routine):
         self.backoff = 2.0 if gap >= 8 else 1.0
         self.search = self.hole_diameter
         self.probe_result = None
+        self.shifts = {}                      # axis -> new work position minus the old, mm
         self.results = {}                # axis letter -> value set with 0x13
         self.diameters = {}              # axis letter -> measured diameter, mm
         self.center = None               # machine (x, y) of the center
@@ -79,6 +80,7 @@ class HoleCenter(Routine):
 
     def set_axis(self, axis, value):
         value = round(float(value), 3)
+        self.shifts["XYZ"[axis]] = round(value - self.work_pos(axis), 3)    # how far zero moved
         self.set_work(axis, value)
         self.results["XYZ"[axis]] = value
 

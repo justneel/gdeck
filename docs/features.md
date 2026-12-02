@@ -51,6 +51,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Feature | Status |
 | --- | --- |
 | Probe X/Y/Z from any of the four corners | ⬜ |
+| After a probe, the Probe screen shows how far each probed axis's position moved (Z only: just Z) | ⬜ |
 | Every probe run ends with Z raised to 10 mm above Z zero (never lowered, not past the top limit) | ⬜ |
 | Probe directly on a conductive workpiece (no probe block) | ⬜ |
 | Probe one axis only (X only / Y only): bit placed beside the edge (or the block), no Z touch, only that axis is set | ⬜ |

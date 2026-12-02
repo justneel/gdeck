@@ -108,5 +108,20 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(seq.steps, [("Z", "top")])
 
 
+class ShiftTextTests(unittest.TestCase):
+    def test_only_the_probed_axes_are_shown(self):
+        from ui.probe.logic import ProbePanel
+
+        class Store(dict):
+            def set(self, k, v):
+                self[k] = v
+        p = ProbePanel(lambda: None, Store())
+        self.assertEqual(p.shift_text(), "")
+        p.shifts = {"Z": 0.3}
+        self.assertEqual(p.shift_text(), "Moved from old position:  Z +0.300 mm")
+        p.shifts = {"X": 0.12, "Y": -0.05, "Z": 0.3}
+        self.assertIn("X +0.120   Y -0.050   Z +0.300", p.shift_text())
+
+
 if __name__ == "__main__":
     unittest.main()

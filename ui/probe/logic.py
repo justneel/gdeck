@@ -47,6 +47,7 @@ class ProbePanel:
         self.diameter = None               # typed-in diameter (mm), when not using the tool's
         self.routine = None
         self.result = None                 # (ok, text) of the last run
+        self.shifts = {}                   # last run: axis -> how far zero moved, mm
 
     @property
     def machine(self):
@@ -216,6 +217,7 @@ class ProbePanel:
             return str(e)
         self.routine = r
         self.result = None
+        self.shifts = {}
         return None
 
     def stop(self):
@@ -237,6 +239,7 @@ class ProbePanel:
     def on_event(self, kind, **info):
         if kind == "routine_done" and info.get("name") == "probing" and self.routine is not None:
             r, self.routine = self.routine, None
+            self.shifts = dict(getattr(r, "shifts", {})) if info["ok"] else {}
             if info["ok"] and hasattr(r, "summary"):
                 self.result = (True, "Done. " + r.summary())
             elif info["ok"]:
@@ -246,6 +249,15 @@ class ProbePanel:
                                (vals, "s" if len(r.results) > 1 else ""))
             else:
                 self.result = (False, info.get("message", "Probing failed"))
+
+    def shift_text(self, imperial=False):
+        """After a run: how far each probed axis's position moved, 'X +0.120   Y -0.050   Z +0.300 mm'
+        (only the axes that run set; '' when there's nothing to show)."""
+        if not self.shifts or self.running():
+            return ""
+        unit, k, nd = ("in", 1 / 25.4, 4) if imperial else ("mm", 1.0, 3)
+        parts = ["%s %+.*f" % (a, nd, self.shifts[a] * k) for a in "XYZ" if a in self.shifts]
+        return "Moved from old position:  " + "   ".join(parts) + " " + unit
 
     # ------------------------------------------------------------ probe test
 
