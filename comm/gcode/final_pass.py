@@ -19,7 +19,8 @@ How it reads the program
     the chosen pass with every Z lowered by the extra depth + the operation's ending lines
     (retract, M9, M5, M30). Other operations and the earlier passes are dropped.
 
-It refuses (FinalPassError) instead of guessing: incremental moves (G91), a pass whose first move
+It refuses (FinalPassError) instead of guessing: incremental moves (G91), a pass that isn't
+flat (less than half its XY travel at its lowest Z: 3D / parallel / spiral toolpaths), a pass whose first move
 has no Z word (the shifted Z wouldn't be in control), parameters / O-codes, a program with no
 cutting moves. After building, the result is re-read and checked: the feed moves of the new
 program must be exactly the old chosen passes, each Z lowered by the extra depth.
@@ -27,6 +28,7 @@ program must be exactly the old chosen passes, each Z lowered by the extra depth
 If the pass rises and comes back down in the middle (tabs), the tabs get lowered too: a warning
 says so.
 """
+import math
 import re
 from dataclasses import dataclass, field
 
@@ -62,13 +64,16 @@ class FinalPass:
 class _Line:
     kind: str = None           # "feed" | "rapid" | "other" | None (not a move)
     z: float = None            # Z after the line, program units (None until one was seen)
+    x: float = None            # X / Y after the line, program units
+    y: float = None
+    arc: tuple = None          # (G2 / G3, I, J) for an arc in the XY plane
     has_z: bool = False
     k: float = 1.0             # mm per program unit in force
 
 
 def _scan(lines):
     """One _Line per line, following the modal state. Raises FinalPassError."""
-    units_k, motion, z = 1.0, None, None
+    units_k, motion, z, x, y = 1.0, None, None, None, None
     out = []
     for n, text in enumerate(lines, 1):
         try:
@@ -86,6 +91,13 @@ def _scan(lines):
             elif c in ("G0", "G1", "G2", "G3") or c in _OTHER_MOTION:
                 motion = c
         info = _Line(k=units_k, z=z)
+        if not g53:
+            x = b.words.get("X", x)
+            y = b.words.get("Y", y)
+        info.x, info.y = x, y
+        if motion in ("G2", "G3") and ("I" in b.words or "J" in b.words) and "G18" not in b.codes \
+                and "G19" not in b.codes:
+            info.arc = (motion, b.words.get("I", 0.0), b.words.get("J", 0.0))
         if any(a in b.words for a in "XYZ"):
             if motion in _FEED:
                 info.kind = "feed"
@@ -141,6 +153,43 @@ def _shift_line(text, delta):
 def _op_starts(lines):
     """0-based line indexes where an operation's label comment starts."""
     return sorted({n - 1 for n, _ in operations(lines)})
+
+
+MIN_FLAT = 0.5             # a deeper pass needs at least this share of the cut's XY travel at its lowest Z
+
+
+def _xy_length(pv, li):
+    """XY length of the move from pv's position to li's (arcs in the XY plane measured on the arc)."""
+    chord = ((li.x - pv.x) ** 2 + (li.y - pv.y) ** 2) ** 0.5
+    if li.arc is None:
+        return chord
+    g, i, j = li.arc
+    cx, cy = pv.x + i, pv.y + j
+    r = (i * i + j * j) ** 0.5
+    if r < 1e-9:
+        return chord
+    a0 = math.atan2(pv.y - cy, pv.x - cx)
+    a1 = math.atan2(li.y - cy, li.x - cx)
+    sweep = (a1 - a0) if g == "G3" else (a0 - a1)
+    sweep %= 2 * math.pi
+    if sweep < 1e-9 and chord < 1e-6:
+        sweep = 2 * math.pi                         # same start and end: a full circle
+    return r * sweep
+
+
+def _flat_share(info, a, b, low_units):
+    """Share of the pass's XY travel (chord lengths) made at its lowest Z, 0..1."""
+    flat = total = 0.0
+    for i in range(max(a, 1), b + 1):
+        li, pv = info[i], info[i - 1]
+        if li.kind != "feed" or None in (li.x, li.y, pv.x, pv.y):
+            continue
+        d = _xy_length(pv, li)
+        total += d
+        if li.z is not None and pv.z is not None and li.z <= low_units + TOL / li.k \
+                and pv.z <= low_units + TOL / li.k:
+            flat += d
+    return flat / total if total else 1.0
 
 
 def _tabs(zs, low):
@@ -202,6 +251,14 @@ def final_pass(lines, depth_mm, name=""):
         op = names[-1] if names else ""
     if first_a < S:
         raise FinalPassError("Can't tell where the operation starts.")
+
+    for a, b in chosen:
+        low_u = min(z for z in _feed_z(info, a, b) if z is not None)
+        if _flat_share(info, a, b, low_u) < MIN_FLAT:
+            raise FinalPassError(
+                "The lowest pass isn't a flat cut: Z keeps changing along most of it (a 3D, "
+                "parallel, spiral or helical toolpath). A deeper final pass only makes sense for "
+                "a contour at one depth, so nothing was made.")
 
     out = list(lines[:header_end])
     out += lines[S:first_a]                                   # set-up and first approach

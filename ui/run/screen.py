@@ -219,12 +219,11 @@ class RunScreen(Gtk.Overlay):
                            negative=False)
 
     def _deeper(self):
-        """Deeper final pass: ask how much, show what it will make, write the file and load it."""
+        """Deeper final pass: pick mm or in, ask how much, show what it will make, write the file
+        and load it."""
         run = self.run
         if not run.can_final_pass():
             return
-        imperial = run._units() == "in"
-        k, u = (MM_PER_IN, "in") if imperial else (1.0, "mm")
         try:
             low = lowest_z(run.file.lines)
         except FinalPassError as e:
@@ -233,7 +232,19 @@ class RunScreen(Gtk.Overlay):
         if low is None:
             self.popups.message("Deeper final pass", "No cutting moves found in this file.")
             return
-        d = 3 if imperial else 2
+        units = [("Millimetres", "mm"), ("Inches", "in")]
+        if run._units() == "in":
+            units.reverse()                        # the units on screen come first
+        self.popups.choose(
+            "Deeper final pass",
+            "Lowest cut in this file: Z %.3f mm (%.4f in). Cuts only the lowest pass again, "
+            "deeper by the amount you enter. Enter it in:" % (low, low / MM_PER_IN),
+            [(name, lambda u=u: self._deeper_ask(low, u)) for name, u in units])
+
+    def _deeper_ask(self, low, u):
+        run = self.run
+        k = MM_PER_IN if u == "in" else 1.0
+        d = 4 if u == "in" else 3
 
         def asked(v):
             mm = v * k
@@ -249,8 +260,8 @@ class RunScreen(Gtk.Overlay):
             self.popups.confirm("Deeper final pass", "\n\n".join([text] + plan.warnings),
                                 lambda: self._deeper_make(mm), yes="Make file")
 
-        self.popups.number("Deeper final pass", "Lowest cut in this file: Z %.*f %s. How much "
-                           "deeper (%s) should the extra pass go?" % (d, low / k, u, u), asked,
+        self.popups.number("Deeper final pass", "How much deeper (%s) should the extra pass go? "
+                           "Lowest cut now: Z %.*f %s." % (u, d, low / k, u), asked,
                            negative=False, positive=True)
 
     def _deeper_make(self, mm):
@@ -362,6 +373,7 @@ class RunScreen(Gtk.Overlay):
         self.hold_btn.set_sensitive(running and not paused)
         self.abort_btn.set_sensitive(running)
         self.from_line_btn.set_sensitive(ok)
+        self.deeper_btn.set_visible(run.final_pass_enabled())
         self.deeper_btn.set_sensitive(run.can_final_pass())
         self.delete_box.set_sensitive(not running)
         if not ok and why == run.travel_problem():

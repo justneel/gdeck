@@ -27,6 +27,13 @@ from ui.app import App  # noqa: E402
 from ui.tests.render_machine import snap as _snap, TOO_TALL  # noqa: E402
 from ui.tests.render_settings import button_labelled, pump  # noqa: E402
 
+def _walk(w):
+    yield w
+    if isinstance(w, Gtk.Container):
+        for c in w.get_children():
+            yield from _walk(c)
+
+
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
 os.makedirs(OUT, exist_ok=True)
 import ui.tests.render_machine as RM  # noqa: E402
@@ -157,6 +164,14 @@ def main():
     settle(app, 0.3)
     checks.append(("load shows run", app.stack.get_visible_child_name() == "run"))
     snap(win, "30_run_loaded")
+    button_labelled(app.stack.get_visible_child(), "Deeper final pass…").clicked()
+    snap(win, "30c_deeper_units")
+    button_labelled(app.popups.current, "Inches").clicked()
+    snap(win, "30d_deeper_amount")
+    checks.append(("deeper final pass asks mm / in, then the amount",
+                   any(isinstance(w, Gtk.Label) and "How much deeper (in)" in w.get_text()
+                       for w in _walk(app.popups.current))))
+    app.popups.close()
     m = app.conn.machine
     lo, hi = app.run_screen._envelope()
     tlo = m.tool_offset or 0.0

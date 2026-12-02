@@ -128,6 +128,24 @@ class FinalPassTests(unittest.TestCase):
         with self.assertRaises(FinalPassError):
             final_pass(bad, 0.3)
 
+    def test_refuses_a_pass_that_is_not_flat(self):
+        import math
+        p = ["G21", "G90", "(3D PARALLEL1)", "S18000M3", "G0X0Y0", "Z5", "G1Z-1F600"]
+        for row in range(3):                       # Z follows a surface the whole way
+            for i in range(40):
+                x = i * 2 if row % 2 == 0 else (39 - i) * 2
+                p.append("X%gY%gZ%.3f" % (x, row * 3, -3 + 2 * math.sin(i / 6.0)))
+            p.append("Y%g" % ((row + 1) * 3))
+        p += ["G0Z5", "M30"]
+        with self.assertRaises(FinalPassError) as c:
+            final_pass(p, 0.3)
+        self.assertIn("flat cut", str(c.exception))
+        # a spiral / helical pass: Z falls along the whole path
+        h = ["G21", "G90", "G0X10Y0", "Z5", "G1Z0F500"]
+        h += ["G2X10Y0I-10J0Z%g" % (-0.5 * (i + 1)) for i in range(6)] + ["G0Z5", "M30"]
+        with self.assertRaises(FinalPassError):
+            final_pass(h, 0.3)
+
     def test_two_chains_both_repeated(self):
         a = contour("2D CONTOUR1", [-1.0, -2.0], start=(10.0, 5.0))
         b = contour("2D CONTOUR1", [-1.0, -2.0], first=False, start=(50.0, 5.0))[2:]

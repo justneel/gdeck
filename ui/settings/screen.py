@@ -952,6 +952,9 @@ class SettingsScreen(Gtk.Box):
         confirm.append(self.check('"Program complete" popup', lambda: st.get("program_end_popup"),
                                   lambda on: st.set("program_end_popup", bool(on)) and None,
                                   hint="When a job ends"))
+        confirm.append(self.check('"Deeper final pass" button', lambda: st.get("final_pass_enabled"),
+                                  lambda on: st.set("final_pass_enabled", bool(on)) and None,
+                                  hint="Run screen: makes a file that repeats the lowest pass deeper"))
         units = self.row("Units at power up", self.choice(
             [("mm", False), ("in", True)], lambda: bool(st.get("imperial_units")),
             ed.set_powerup_imperial, segmented=True))

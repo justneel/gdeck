@@ -348,9 +348,9 @@ class RunTests(unittest.TestCase):
 class DeeperFinalPassTests(unittest.TestCase):
     CUT = ["%", "(PART)", "G90G17", "G21", "(2D CONTOUR1)", "(T1)", "S24000M3", "G54", "M8",
            "G0X1Y1", "Z15", "G0Z5",
-           "G1Z-0.4F800", "Z-1", "X2Y1Z-1.5", "X3Y2", "X2Y3Z-1", "X1Y2Z-0.4",
+           "G1Z-0.4F800", "Z-1", "X2Y1Z-1.5", "X30Y1", "X30Y20", "X3Y20", "X2Y3Z-1", "X1Y2Z-0.4",
            "G0Z5", "X1Y1",
-           "G1Z-0.9F800", "Z-1.5", "X2Y1Z-2", "X3Y2", "X2Y3Z-1.5", "X1Y2Z-0.9",
+           "G1Z-0.9F800", "Z-1.5", "X2Y1Z-2", "X30Y1", "X30Y20", "X3Y20", "X2Y3Z-1.5", "X1Y2Z-0.9",
            "G0Z15", "M9", "M5", "M30", "%"]
 
     def test_makes_and_loads_a_new_file_next_to_the_old_one(self):
@@ -373,6 +373,18 @@ class DeeperFinalPassTests(unittest.TestCase):
         path2, _ = rp.make_final_pass(0.2)
         self.assertEqual(os.path.basename(path2), "cut-deeper2.ngc")
         self.assertAlmostEqual(rp.file.toolpath.lo[2], -2.5)
+
+    def test_setting_turns_the_feature_off(self):
+        rig = Rig()
+        rp = rig.run_panel
+        rp.load(rig.write("cut.ngc", self.CUT))
+        self.assertTrue(rp.final_pass_enabled() and rp.can_final_pass())     # on by default
+        rig.store.set("final_pass_enabled", False)
+        self.assertFalse(rp.final_pass_enabled())
+        self.assertFalse(rp.can_final_pass())
+        path, why = rp.make_final_pass(0.3)
+        self.assertIsNone(path)
+        self.assertEqual(sorted(os.listdir(rig.jobs)), ["cut.ngc"])
 
     def test_refused_while_running_or_without_a_file_or_a_program_it_cant_read(self):
         rig = Rig()

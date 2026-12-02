@@ -21,6 +21,7 @@ SCHEMA = {
     "delete_prompt": ("bool", True),
     "start_prompt": ("bool", True),               # "Start job?" popup on the Run screen (ours, 2026-12-01)
     "imperial_units": ("bool", False),            # default power-up units
+    "final_pass_enabled": ("bool", True),         # Run screen "Deeper final pass" button (ours, 2026-12-01)
     # General > Probe
     "probe_speed": ("float", 1000.0),             # controller setting #23 (RTS-X MachSettings.probe_speed)
     "probe_coarse": ("float", 1000.0),

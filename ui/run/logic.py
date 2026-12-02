@@ -197,8 +197,12 @@ class RunPanel:
 
     # ------------------------------------------------------------ deeper final pass
 
+    def final_pass_enabled(self):
+        """Setup > Preferences: the Run screen's "Deeper final pass" button."""
+        return bool(self.store.get("final_pass_enabled"))
+
     def can_final_pass(self):
-        return self.file is not None and not self.running()
+        return self.final_pass_enabled() and self.file is not None and not self.running()
 
     def final_pass_plan(self, depth_mm):
         """(FinalPass, None) for the loaded file, or (None, message). Writes nothing."""

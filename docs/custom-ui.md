@@ -327,7 +327,7 @@ Besides the machine's settings:
 
 | Tab | Added |
 | --- | --- |
-| General > Preferences | Show "Program complete" when a job ends; Empty the trash after N days; G-code added to every job (start, before / after each tool change, end) |
+| General > Preferences | Show "Program complete" when a job ends; "Deeper final pass" button on the Run screen; Empty the trash after N days; G-code added to every job (start, before / after each tool change, end) |
 | Machine | Homing (gDeck): "Re-homing: X and Y travel home together" (on by default) |
 | Spindle | Spindle load (gDeck): pause the job on high load (off), load limit (90 %), raise the bit when it pauses (on) |
 | Tool | Manual Tool Changes: track diameter, use it for probing, what a change asks for, diameter list |
