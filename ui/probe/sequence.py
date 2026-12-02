@@ -11,7 +11,7 @@ Camera (ui/probe/anim.py): always from the front, square to the stock, tilted do
 import math
 from dataclasses import dataclass, field
 
-from comm.routines.probing import CORNERS, DEFAULT_TOOL_DIAMETER, plan
+from comm.routines.probing import CORNERS, DEFAULT_TOOL_DIAMETER, SAFE_Z, plan
 
 SPAN = 80.0           # drawn size of the workpiece, mm
 THICK = 18.0           # drawn thickness of the workpiece, mm
@@ -171,7 +171,7 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0):
             (seq.block.y0 + seq.block.y1) / 2 if block else iy * 30.0
         b.start((sx, sy, top + START_HEIGHT))
         b.go("Z", (sx, sy, top), (sx, sy, top))
-        b.go("Z", (sx, sy, top + START_HEIGHT))
+        b.go("Z", (sx, sy, max(top, SAFE_Z)))
         seq.targets.append((sx, sy, top, r))
         seq.steps = [("Z", "top")]
         seq.origin = None
@@ -195,7 +195,7 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0):
         b.go("Y", (px, py, zl))
         b.go("Y", (px, ctr_y, zl), (px, face_y, zl))
         b.go("Y", (px, ctr_y - dy * 5, zl))
-        b.go("Z", (px, ctr_y - dy * 5, z0))
+        b.go("Z", (px, ctr_y - dy * 5, max(zl, SAFE_Z)))
         seq.steps = [("Z", "top"), ("X", "face"), ("Y", "face")]
         seq.origin = (0.0, 0.0, top)
     else:
@@ -205,11 +205,13 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0):
             b.start((ctr_x - dx * 16, ypos, zl))
             b.go("X", (ctr_x, ypos, zl), (face_x, ypos, zl))
             b.go("X", (ctr_x - dx * 5, ypos, zl))
+            b.go("X", (ctr_x - dx * 5, ypos, max(zl, SAFE_Z)))
         else:
             xpos = ix * (xd / 2.0 if block else 25.0)
             b.start((xpos, ctr_y - dy * 16, zl))
             b.go("Y", (xpos, ctr_y, zl), (xpos, face_y, zl))
             b.go("Y", (xpos, ctr_y - dy * 5, zl))
+            b.go("Y", (xpos, ctr_y - dy * 5, max(zl, SAFE_Z)))
         seq.steps = [(mode, "face")]
         seq.origin = None
     _timeline(seq)

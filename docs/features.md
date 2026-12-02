@@ -47,6 +47,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Feature | Status |
 | --- | --- |
 | Probe X/Y/Z from any of the four corners | ⬜ |
+| Every probe run ends with Z raised to 10 mm above Z zero (never lowered, not past the top limit) | ⬜ |
 | Probe directly on a conductive workpiece (no probe block) | ⬜ |
 | Probe one axis only (X only / Y only): bit placed beside the edge (or the block), no Z touch, only that axis is set | ⬜ |
 | Start probing shows a 3D animation of the route: tool diameter, the touch-down ring, where each touch happens (block or workpiece), then probes | ⬜ |

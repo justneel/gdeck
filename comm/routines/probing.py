@@ -5,7 +5,8 @@ Z: coarse search down at probe_coarse to the Z travel limit, back up 2 mm, fine 
 probe_fine, then 0x13 sets Z to the block thickness (workpiece: 0).
 X / Y (XYZ only): up 5, out 20 mm + tool radius, down `lower`, coarse search toward the block /
 workpiece face (to the travel limit), back 2, fine 2.5, 0x13 sets the axis so X0 / Y0 is the
-chosen corner of the workpiece; then the same for Y, and back to the start height.
+chosen corner of the workpiece; then the same for Y. Every run ends by raising Z to SAFE_Z (10 mm)
+above Z zero (never lowering it, and not past the travel limit; on a block it may already be higher).
 plan() holds the geometry.
 
 Ours: reverse_rpm > 0 spins the bit in reverse (so it can't cut) during each X / Y search move
@@ -14,7 +15,7 @@ for it to stop before returning to the start height. Never during the Z touch.
 
 Ours: mode "X" or "Y" probes one axis only (the bit is put beside the face, at the height to touch
 it): no Z touch, no raise / lower / out moves, just the coarse + fine search toward the face,
-the axis set, and a 5 mm back-off. The side comes from the corner (its X or Y half).
+the axis set, a 5 mm back-off, then the same raise to SAFE_Z. The side comes from the corner (its X or Y half).
 
 No rotary (A-axis) probing.
 CHANGES MOTION AND OFFSETS: air-cut test with the spindle unplugged before real use.
@@ -29,6 +30,7 @@ CORNERS = {
     "FL": (+1, +1, "Front left"),
     "FR": (-1, +1, "Front right"),
 }
+SAFE_Z = 10.0                    # mm above Z zero the bit is left at after a probe run
 DEFAULT_TOOL_DIAMETER = 6.35     # RTS-X: Probe Z with tool diameter 0 sends 1/4"
 
 
@@ -59,6 +61,7 @@ class Probing(Routine):
         self.p = plan(source, corner, settings.get("probe_dimensions"))
         self.probe_result = None
         self.start_height = None
+        self.z_zero = None                    # machine Z of work Z zero, once this run sets it
         self.results = {}                     # axis -> value set with 0x13
 
     def on_event(self, kind, **info):
@@ -172,6 +175,7 @@ class Probing(Routine):
             if self.need_pos():
                 return
             self.set_axis(2, p["z_set"])
+            self.z_zero = mp[2] - p["z_set"]            # machine Z of work zero (top of the workpiece)
             if self.mode == "Z":
                 self.state = "START_COMPLETE"
             else:
@@ -323,13 +327,18 @@ class Probing(Routine):
         elif st == "START_COMPLETE":
             if self.steppers_running or self.need_pos() or not self.spun_down():
                 return
-            if self.mode in ("X", "Y"):
-                self.finish(True, "Probing complete")      # one axis: nothing to raise back
+            zero = self.z_zero
+            if zero is None:                               # one axis: Z zero was set earlier
+                zero = (self.m.work_offset or (0, 0, 0, 0))[2] + float(self.m.tool_offset or 0.0)
+            z = max(mp[2], zero + SAFE_Z)                  # never lower the bit (it may be on a block)
+            z = min(z, self.cfg("axis_min_travel")[2])        # Z top limit
+            if z - mp[2] < 0.01:
+                self.finish(True, "Probing complete")
                 return
-            self.status = "Returning to start height"
-            self.move_to(mp[0], mp[1], self.start_height, mp[3])
+            self.status = "Raising Z"
+            self.move_to(mp[0], mp[1], z, mp[3])
             self.state = "WAIT_COMPLETE"
-            self.set_timeout(5, "Failed to return to start Z height")
+            self.set_timeout(5, "Failed to raise Z")
         elif st == "WAIT_COMPLETE":
             if self.steppers_running:
                 return

@@ -34,6 +34,7 @@ def drive(mode, source, corner):
                    (0, pl["dx"]): CX - pl["dx"] * pl["x_dim"] - pl["dx"] * TD / 2,
                    (1, pl["dy"]): CY - pl["dy"] * pl["y_dim"] - pl["dy"] * TD / 2}
     fc.mpos = mach(seq.legs[0].a)
+    fc.offset[2] = TOP                      # work Z zero = the top of the workpiece (X / Y only)
     got, orig = [], fc._move
 
     def move(target):
@@ -61,7 +62,7 @@ class SequenceTests(unittest.TestCase):
     def test_xyz_route_is_the_routines(self):
         for source in ("block", "workpiece"):
             for corner in CORNERS:
-                self.check_route("XYZ", source, corner, True)
+                self.check_route("XYZ", source, corner, False)
 
     def test_single_axis_route_is_the_routines(self):
         for mode in ("X", "Y"):
