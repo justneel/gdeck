@@ -125,6 +125,9 @@ class RunScreen(Gtk.Overlay):
         self.bar = Gtk.ProgressBar()
         v.pack_start(self.bar, False, False, 0)
         self.prog_text = W.label("", "small")
+        # Shortened in the middle (operation name) rather than widening the window: on the Pi's
+        # fonts "... · HOLD" asked for 1100 px and the whole screen zoomed (owner, 2026-12-03).
+        self.prog_text.set_ellipsize(2)       # middle: keeps "Line …" and "HOLD"
         v.pack_start(self.prog_text, False, False, 0)
         return v
 
