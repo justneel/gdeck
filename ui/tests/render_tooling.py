@@ -68,7 +68,7 @@ def main():
     app.probe.set_mode("XYZ")
     settle(app)
     RM.snap(win, "61_probe_no_diameter")
-    button_labelled(app.probe_screen, "Start probing").clicked()
+    button_labelled(app.probe_screen, "Probe").clicked()
     settle(app)
     RM.snap(win, "62_probe_ask_diameter")
     checks.append(("ask has checkbox", any(isinstance(w, Gtk.CheckButton) for w in

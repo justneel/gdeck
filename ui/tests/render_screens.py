@@ -278,7 +278,7 @@ def main():
     sx = ps.stop_btn.translate_coordinates(app.popups.overlay, 0, 0)[0]
     gx = ps.start_btn.translate_coordinates(app.popups.overlay, 0, 0)[0]
     rs = app.run_screen
-    checks.append(("positive on the right (Stop | Start probing, Abort | Hold | Start)", gx > sx and
+    checks.append(("positive on the right (Stop | Probe, Abort | Hold | Start)", gx > sx and
                    [b for b in rs.start_btn.get_parent().get_children()] ==
                    [rs.abort_btn, rs.hold_btn, rs.start_btn]))
     app.popups.confirm("Confirm", "Go?", lambda: None, yes="Go")

@@ -262,7 +262,7 @@ class ProbeScreen(Gtk.Box):
         body.pack_start(W.section(setup), False, False, 0)
 
         run = Gtk.Box(spacing=14, homogeneous=True)
-        self.start_btn = W.button("Start probing", self._start, "go", help=(
+        self.start_btn = W.button("Probe", self._start, "go", help=(
             "Runs the probe sequence shown above. The machine moves slowly until the bit touches. "
             "Probe clip on the bit first."))
         self.stop_btn = W.button("Stop", probe.stop, "abort",

@@ -57,7 +57,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Probe directly on a conductive workpiece (no probe block) | ⬜ |
 | X only / Y only with Z not set (Z work offset 0): ends with Z lifted 10 mm from where the bit is, not to the top | ⬜ |
 | Probe one axis only (X only / Y only): bit placed beside the edge (or the block), no Z touch, only that axis is set | ⬜ |
-| Start probing shows a 3D animation of the route: tool diameter, the touch-down ring, where each touch happens (block or workpiece), then probes | ⬜ |
+| Probe (was Start probing) shows a 3D animation of the route: tool diameter, the touch-down ring, where each touch happens (block or workpiece); its Probe button starts probing | ⬜ |
 | X, Y and Z / X only / Y only picked from a drop-down right under the button | ⬜ |
 | Hole center: touches the walls of a hole, sets X0 Y0 at its center and reports the diameter | ⬜ |
 | Spin the bit in reverse during X/Y probe moves only (VFD spindles), off the instant it touches (hidden for now, `ui/features.py` PROBE_SPIN) | ⬜ |

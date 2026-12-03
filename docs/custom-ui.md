@@ -132,7 +132,7 @@ the UI switches to Run and shows a full-screen card.
 ## Machine screen (home)
 Buttons (owner, 2026-11-24 and 2026-12-03): the positive button is always on the right of the
 negative one (Cancel / No / Stop / Abort on the left), in dialogs and on screens (Run: Abort / Hold /
-Start; Probe: Stop / Start probing). In a dialog that confirms something the right button is green
+Start; Probe: Stop / Probe). In a dialog that confirms something the right button is green
 (`yes` class); Cancel is never highlighted. A button that opens a short list (Probe's X, Y and Z ▾)
 drops it down right below itself (`Popups.dropdown`), not a centred dialog.
 
