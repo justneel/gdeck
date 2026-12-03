@@ -88,5 +88,126 @@ class DepthShadeTests(unittest.TestCase):
         self.assertEqual(p.depth_levels(tp, cuts)[-1], cuts)
 
 
+def spiral_pocket(layers=6):
+    """Rings at several depths: a few thousand short segments, with passes that overlap on screen."""
+    import math
+    lines = ["G21 G90", "G0 X0 Y0 Z1"]
+    for k in range(1, layers + 1):
+        lines.append("G1 Z%.2f F300" % (-k))
+        for i in range(0, 721, 4):
+            a = math.radians(i)
+            r = 5 + i / 30
+            lines.append("G1 X%.3f Y%.3f F1200" % (r * math.cos(a), r * math.sin(a)))
+        lines.append("G0 Z1")
+    return lines
+
+
+class ProgressDrawingTests(unittest.TestCase):
+    """While a job runs, progress is drawn onto the cached drawing (not the whole job again) and
+    redraws at most once a second (2026-12-03: full redraws 10x a second starved the controller)."""
+
+    def setUp(self):
+        try:
+            import gi
+            gi.require_version("Gtk", "3.0")
+            from gi.repository import Gtk
+            import cairo
+            from ui.run import preview
+        except (ImportError, ValueError):
+            self.skipTest("needs GTK")
+        self.Gtk, self.cairo, self.p = Gtk, cairo, preview
+        self.win = Gtk.OffscreenWindow()
+        self.view = preview.Preview()
+        self.view.set_size_request(600, 500)
+        self.win.add(self.view)
+        self.win.show_all()
+        self.pump()
+        self.tp = build(spiral_pocket())
+        self.view.set_toolpath(self.tp)
+
+    def tearDown(self):
+        if hasattr(self, "win"):
+            self.win.destroy()
+
+    def pump(self):
+        while self.Gtk.events_pending():
+            self.Gtk.main_iteration()
+
+    def draw(self):
+        v = self.view
+        surf = self.cairo.ImageSurface(self.cairo.FORMAT_RGB24, v.get_allocated_width(),
+                                       v.get_allocated_height())
+        v._draw(v, self.cairo.Context(surf))
+        surf.flush()
+        return bytes(surf.get_data())
+
+    def renders(self):
+        calls = []
+        orig = self.view._render
+        self.view._render = lambda *a: (calls.append(1), orig(*a))
+        return calls
+
+    def test_progress_is_drawn_onto_the_cached_drawing(self):
+        v = self.view
+        lines = sorted(set(self.tp.line))
+        v.set_progress(lines[len(lines) // 4], (0.0, 0.0, 0.0))
+        self.draw()
+        calls = self.renders()
+        for k in range(10):                          # the job moves on: no full drawing
+            v.set_progress(lines[len(lines) // 4 + 40 * (k + 1)], (k * 1.0, 0.0, -1.0))
+            step = self.draw()
+        self.assertEqual(calls, [])
+        v._cache = None                              # the same progress drawn from scratch
+        full = self.draw()
+        self.assertEqual(len(calls), 1)
+        differ = sum(1 for i in range(0, len(full), 4) if abs(full[i] - step[i]) > 40
+                     or abs(full[i + 1] - step[i + 1]) > 40 or abs(full[i + 2] - step[i + 2]) > 40)
+        self.assertLess(differ / (len(full) / 4), 0.01)   # same picture (anti-aliased edges aside)
+
+    def test_new_run_starts_from_a_fresh_drawing(self):
+        v = self.view
+        lines = sorted(set(self.tp.line))
+        v.set_progress(lines[-1])
+        self.draw()
+        calls = self.renders()
+        v.set_progress(0)                            # next run: nothing done yet
+        self.draw()
+        self.assertEqual(len(calls), 1)
+
+    def test_while_running_progress_redraws_at_most_once_a_second(self):
+        v, p = self.view, self.p
+        t = [100.0]
+        v.clock = lambda: t[0]
+        draws = []
+        v.queue_draw = lambda: draws.append(t[0])
+        v.set_progress(10, (0.0, 0.0, 0.0), live=True)
+        self.assertEqual(draws, [100.0])              # the first one at once
+        for k in range(9):                            # 10 status updates in the next second
+            t[0] += 0.1
+            v.set_progress(11 + k, (k * 1.0, 0.0, 0.0), live=True)
+        self.assertEqual(len(draws), 1)
+        self.assertIsNotNone(v._live_id)              # one redraw due, at the 1 s mark
+        self.p.GLib.source_remove(v._live_id)
+        t[0] = 101.0
+        v._live_due()
+        self.assertEqual(draws, [100.0, 101.0])
+        self.assertEqual(v.done_line, 19)             # it shows the latest progress
+        t[0] += 0.2
+        v.set_progress(30, live=True)
+        self.assertEqual(len(draws), 2)
+        self.p.GLib.source_remove(v._live_id)
+        v._live_id = None
+        self.assertEqual(p.LIVE_REDRAW_S, 1.0)
+
+    def test_not_running_redraws_at_once(self):
+        v = self.view
+        draws = []
+        v.queue_draw = lambda: draws.append(1)
+        for k in range(5):                            # jogging: the tool marker follows at once
+            v.set_progress(0, (k * 1.0, 0.0, 0.0))
+        self.assertEqual(len(draws), 5)
+        self.assertIsNone(v._live_id)
+
+
 if __name__ == "__main__":
     unittest.main()

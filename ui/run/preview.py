@@ -9,7 +9,13 @@ RTS-X draws its preview with vispy (OpenGL) and a camera that only handles mouse
 by Rotate / Pan / Zoom mode buttons, so it can't do two-finger gestures. This one uses cairo
 (already part of GTK, nothing to install) with GTK's touch gestures. Big files: while a finger is
 down only every n-th segment is drawn (at most INTERACTIVE_SEGMENTS), and the full path is drawn
-once the gesture ends; the full drawing is cached until the view or progress changes.
+once the gesture ends; the full drawing is cached until the view changes.
+
+Progress during a run (2026-12-03): the job's lines were redrawn in full on every status update
+(10 a second), which on the Pi kept the main loop busy long enough to starve the controller's
+line stream (the machine paused every few seconds). Now the cut segments are drawn onto the cached
+drawing as they're done, the tool marker goes on top of it, and while a job runs progress redraws
+the preview at most once every LIVE_REDRAW_S.
 
 Colours by speed (owner, 2026-11-24, like Fusion 360's simulation): blue for the job's main
 feed (most of the cuts), green for medium, red for slow (plunges, ramps), yellow for rapids and
@@ -28,6 +34,7 @@ frames the whole envelope.
 """
 import bisect
 import math
+import time
 
 import gi
 
@@ -38,9 +45,11 @@ import cairo  # noqa: E402
 
 from comm.gcode.toolpath import SPEED_MAIN, SPEED_MEDIUM, SPEED_RAPID, SPEED_SLOW, speed_groups  # noqa: E402
 
+from .. import mainlock  # noqa: E402
 from .logic import LOAD_HIGH, LOAD_LOW, LOAD_STEPS, load_step  # noqa: E402
 
 INTERACTIVE_SEGMENTS = 12000
+LIVE_REDRAW_S = 1.0                                       # job running: progress redraws at most this often
 WIDTH_MIN, WIDTH_MAX = 1.2, 2.8                           # cut line width, px
 WIDTH_SAMPLES = 8000                                      # segments looked at to pick the width
 DEPTH_LEVELS = 16                                         # brightness steps from bottom to top
@@ -139,8 +148,11 @@ class Preview(Gtk.DrawingArea):
         self.pan = [0.0, 0.0]             # px
         self.center = (0.0, 0.0, 0.0)     # model centre, mm
         self.interacting = False
-        self._cache = None                # (key, ImageSurface)
+        self._cache = None                # [key, ImageSurface, segments already drawn as done]
         self._redraw_id = None
+        self.clock = time.monotonic
+        self._live_last = None            # when progress last redrew while a job ran
+        self._live_id = None              # pending throttled redraw (GLib source id)
         self._auto_fit = True             # fit again when resized, until the user moves the view
         self.envelope = None              # (lo, hi) machine travel in work coordinates, mm
         self.fit_target = "job"           # what fit() frames: "job" | "machine" (envelope + job)
@@ -202,7 +214,8 @@ class Preview(Gtk.DrawingArea):
         if version != self.load_version:
             self.load_version = version
             if self.show_load:
-                self._invalidate()
+                self._cache = None
+                self._request_draw(self._live_last is not None)
 
     def set_show_load(self, on):
         if bool(on) != self.show_load:
@@ -219,10 +232,38 @@ class Preview(Gtk.DrawingArea):
             else:
                 self._invalidate()
 
-    def set_progress(self, line, tool=None):
+    def set_progress(self, line, tool=None, live=False):
+        """Done up to file line `line`, tool at work position `tool`. live: a job is running, so
+        redraw at most once every LIVE_REDRAW_S (the drawing keeps the cut part; only the new
+        segments are drawn)."""
+        if not live:
+            self._live_last = None
         if line != self.done_line or tool != self.tool:
             self.done_line, self.tool = line, tool
-            self._invalidate()
+            self._request_draw(live)
+
+    def _request_draw(self, live):
+        if not live:
+            if self._live_id is not None:
+                GLib.source_remove(self._live_id)
+                self._live_id = None
+            self.queue_draw()
+            return
+        if self._live_id is not None:
+            return                                       # a redraw is already due
+        now = self.clock()
+        wait = 0.0 if self._live_last is None else self._live_last + LIVE_REDRAW_S - now
+        if wait <= 0:
+            self._live_last = now
+            self.queue_draw()
+        else:
+            self._live_id = GLib.timeout_add(max(1, int(wait * 1000)), self._live_due)
+
+    def _live_due(self):
+        self._live_id = None
+        self._live_last = self.clock()
+        self.queue_draw()
+        return False
 
     def set_view(self, name):
         self._auto_fit = True
@@ -297,13 +338,19 @@ class Preview(Gtk.DrawingArea):
             cr.move_to((w - ext.width) / 2, h / 2)
             cr.show_text(text)
             return
-        key = (w, h, self.yaw, self.pitch, self.scale, tuple(self.pan), self.done_line,
+        key = (w, h, self.yaw, self.pitch, self.scale, tuple(self.pan),
                self.interacting, self.envelope, id(self.tp), self.show_load,
                self.load_version if self.show_load else 0)
-        if self._cache is None or self._cache[0] != key:
+        split = self._split()
+        if self._cache is None or self._cache[0] != key or split < self._cache[2]:
             surf = cairo.ImageSurface(cairo.FORMAT_RGB24, max(w, 1), max(h, 1))
-            self._render(cairo.Context(surf), w, h)
-            self._cache = (key, surf)
+            with mainlock.released():            # slow on big files: let the controller be polled
+                self._render(cairo.Context(surf), w, h)
+            self._cache = [key, surf, split]
+        elif split > self._cache[2]:
+            # only the segments cut since the last drawing, on top of the cached one
+            self._draw_done(cairo.Context(self._cache[1]), self._cache[2], split)
+            self._cache[2] = split
         cr.set_source_surface(self._cache[1], 0, 0)
         cr.paint()
         self._draw_tool(cr)
@@ -358,11 +405,42 @@ class Preview(Gtk.DrawingArea):
                 last = None
         cr.stroke()
 
+    def _split(self):
+        """Number of segments done: those on file lines up to done_line."""
+        tp = self.tp
+        if tp is None or not self.done_line:
+            return 0
+        return min(bisect.bisect_right(tp.line, self.done_line), len(tp))
+
+    def _draw_done(self, cr, start, end):
+        """Segments start..end-1 just cut, over the cached drawing in the 'already run' colour
+        (or the spindle load colours), as _draw_path draws them."""
+        tp = self.tp
+        kind = tp.kind
+        idx = [i for i in range(start, end) if kind[i]]
+        if not idx:
+            return
+        a, b, c, d, e, kx, ky = self._projector()
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.set_line_width(self._width)
+        if self.show_load:
+            by_step = {}
+            for i in idx:
+                load = self.load_by_line.get(tp.line[i])
+                by_step.setdefault(-1 if load is None else load_step(load), []).append(i)
+            for k in sorted(by_step):
+                cr.set_source_rgb(*(DONE_RGB if k < 0 else load_color(k)))
+                self._segments(cr, by_step[k], a, b, c, d, e, kx, ky)
+        else:
+            cr.set_source_rgb(*DONE_RGB)
+            self._segments(cr, idx, a, b, c, d, e, kx, ky)
+
     def _draw_path(self, cr, a, b, c, d, e, kx, ky):
         tp = self.tp
         n = len(tp)
         step = max(1, n // INTERACTIVE_SEGMENTS) if self.interacting else 1
-        split = bisect.bisect_right(tp.line, self.done_line) if self.done_line else 0
+        split = self._split()
         cr.set_line_cap(cairo.LINE_CAP_ROUND)
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
         groups = self._speed_groups()

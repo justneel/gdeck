@@ -351,7 +351,8 @@ class RunScreen(Gtk.Overlay):
                              for i in range(3))
         self.view.set_load(run.load_by_line, run.load_version)
         self.load_btn.set_sensitive(bool(run.load_by_line) or self.view.show_load)
-        self.view.set_progress(line if (run.running() or run.last_result) else 0, tool_pos)
+        self.view.set_progress(line if (run.running() or run.last_result) else 0, tool_pos,
+                               live=run.running())   # at most one redraw a second while running
         self.view.set_envelope(*self._envelope())
         imperial = v.units == "in"
         if m is not None:

@@ -60,6 +60,7 @@ uses them). A job with tool changes while Setup > Tool is RapidChange (set in RT
 | Probe a hole's center | Probe screen → Hole center (conductive workpiece); sets X0 Y0, reports the diameter |
 | 3D view with multi-touch | Run screen preview: drag = orbit, pinch = zoom, two fingers = pan, double-tap = fit |
 | Close passes hard to tell apart in 3D | Cuts darker the deeper they are (16 steps, 42 % at the bottom); cut lines thin out (2.8 → 1.2 px) when passes are close on screen and widen again when zoomed in (`preview.line_width`); G18 / G19 arcs (Fusion's lead-ins) drawn as arcs, not chords (2026-11-24) |
+| Machine pauses during jobs (2026-12-03) | The preview redrew all of the job on every status update (10 a second), which held up the main loop that streams lines (USB capture: one line every ~120 ms while cutting, ~8 lines/s, against ~15 needed), so the controller ran dry (STARVED) every few seconds. Now cut segments are drawn onto the cached drawing as they're done, and while running progress redraws at most once a second (`preview.LIVE_REDRAW_S`). And the controller is polled on its own thread (`ui/mainlock.py`: one lock; the GTK thread holds it except while idle and while the preview draws; machine events still run on the GTK thread, the poll waiting as before), so the stream no longer depends on the screen |
 | Delete file after running | Run screen checkbox (remembered); only after a job that finished normally; goes to the trash |
 | Trash empties itself | Setup > General > "Empty the trash after" (default 7 days, 0 = never) |
 | Web page on port 80 | `http://<pi>/` (2026-11-16, see the web section) |
@@ -129,13 +130,13 @@ A bar of six tabs along the bottom: **Machine** (home), **Run**, **Probe**, **Fi
 Probe stops any jog. When a running job needs the user (M6, manual spindle, an error, job complete)
 the UI switches to Run and shows a full-screen card.
 
-## Machine screen (home)
 Buttons (owner, 2026-11-24 and 2026-12-03): the positive button is always on the right of the
 negative one (Cancel / No / Stop / Abort on the left), in dialogs and on screens (Run: Abort / Hold /
 Start; Probe: Stop / Probe). In a dialog that confirms something the right button is green
 (`yes` class); Cancel is never highlighted. A button that opens a short list (Probe's X, Y and Z ▾)
 drops it down right below itself (`Popups.dropdown`), not a centred dialog.
 
+## Machine screen (home)
 
 - **Before you can cut:** shown until everything is OK (connected, E-stop, motors, spindle, homed),
   each failed check with its fix. **Home all** is the main button.

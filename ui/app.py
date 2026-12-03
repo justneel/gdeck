@@ -69,10 +69,18 @@ POWER_OFF_NOTE_MS = 3000       # "Parking failed" note shown this long before sh
 
 
 class Connection:
-    """Owns the Machine: finds the port, polls it, drops it when the port goes away."""
+    """Owns the Machine: finds the port, polls it, drops it when the port goes away.
 
-    def __init__(self, on_change, on_event, fake=False, setup=None, trace=None, firmware=None):
+    threaded: poll on gDeck's own thread (ui/mainlock.py), so a busy screen can't hold up the
+    G-code stream; the app's main loop must then be mainlock.run_main_loop. Otherwise (tests) a
+    GLib timer polls every POLL_MS on the GTK thread, as before."""
+
+    def __init__(self, on_change, on_event, fake=False, setup=None, trace=None, firmware=None,
+                 threaded=False):
         self.on_change, self.on_event, self.fake = on_change, on_event, fake
+        self.threaded = threaded
+        self.lock = None                # mainlock.MachineLock when threaded
+        self.poller = None
         self.firmware = firmware or (lambda: controllers.DEFAULT)   # Setup > Preferences > Controller firmware
         self.trace = trace              # fn() -> bool: Setup > Debug > Log controller traffic
         self.setup = setup              # -> (frames, block reason, note): ui.settings.sync.plan
@@ -80,9 +88,30 @@ class Connection:
         self.error = None
 
     def start(self):
+        if self.threaded:
+            from . import mainlock
+            self.lock = mainlock.LOCK = mainlock.MachineLock()
+            self.poller = mainlock.PollThread(self.lock, lambda: self.machine,
+                                              lambda e: self.drop("connection lost: %s" % e))
         self.try_connect()
-        GLib.timeout_add(POLL_MS, self._poll)
+        if self.poller is not None:
+            self.poller.start()
+        else:
+            GLib.timeout_add(POLL_MS, self._poll)
         GLib.timeout_add(RECONNECT_MS, self._reconnect)
+
+    def stop(self):
+        if self.poller is not None:
+            self.poller.stop()
+
+    def _event(self, kind, **info):
+        """Machine events: screen code, so on the GTK thread (mainlock.MachineLock.deliver)."""
+        if self.lock is None:
+            self.on_event(kind, **info)
+            return
+        from .mainlock import ASYNC_EVENTS
+        run = (lambda: self.on_event(kind, **info))
+        (self.lock.post if kind in ASYNC_EVENTS else self.lock.deliver)(run)
 
     def try_connect(self):
         if self.machine:
@@ -102,7 +131,7 @@ class Connection:
                 self.link = L.SerialLink(port)
                 if self.trace is not None:
                     self.link = L.TraceLink(self.link, self.trace)
-            self.machine = ctl.machine_class()(self.link, on_event=self.on_event)
+            self.machine = ctl.machine_class()(self.link, on_event=self._event)
             if self.setup is not None:
                 frames, block, note = self.setup(ctl.NAME)
                 if frames is not None:
@@ -141,7 +170,8 @@ class Connection:
 
 
 class App:
-    def __init__(self, fake=False, store_dir=None, window=None, rtsx_conf=None, web=True):
+    def __init__(self, fake=False, store_dir=None, window=None, rtsx_conf=None, web=True,
+                 threaded=False):
         W.install_css()
         self.store = Store(store_dir, rtsx_conf=rtsx_conf)
         # Setup > Parameters: the process-wide copy for code with no store (G-code layer, web)
@@ -152,8 +182,10 @@ class App:
         self.conn = Connection(self._connection_changed, self._machine_event, fake=fake,
                                setup=self._controller_setup,
                                trace=lambda: self.store.get("debug_trace"),
-                               firmware=lambda: self.store.get("controller_firmware"))
+                               firmware=lambda: self.store.get("controller_firmware"),
+                               threaded=threaded)
         self.exit_code = 0
+        self.quitting = False            # threaded main loop: ends when this turns True
         self.fake = fake
         self.idle = IdleTimer(self.store)
         self._idle_popup = None          # the countdown dialog's shade while it is up
@@ -722,7 +754,10 @@ class App:
         self.exit_code = code
         if self.web is not None:
             self.web.stop()
-        Gtk.main_quit()
+        self.quitting = True
+        self.conn.stop()
+        if not self.conn.threaded:
+            Gtk.main_quit()
 
 
 def main(argv=None):
@@ -736,9 +771,10 @@ def main(argv=None):
     if a.scale != 1.0:
         from . import desktop_scale
         desktop_scale.apply(a.scale)
-    app = App(fake=a.fake, store_dir=a.settings_dir, web=not a.no_web)
+    app = App(fake=a.fake, store_dir=a.settings_dir, web=not a.no_web, threaded=True)
     app.start()
-    Gtk.main()
+    from . import mainlock
+    mainlock.run_main_loop(app.conn.lock, lambda: app.quitting)   # Gtk.main(), with the machine lock
     return app.exit_code
 
 

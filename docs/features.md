@@ -31,6 +31,8 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | --- | --- |
 | 3D preview with touch: drag to orbit, pinch to zoom, two fingers to pan, double-tap to fit | ✅ pinch · ⬜ rest |
 | Preview colours moves by speed (main feed, medium, slow plunges, rapids); the part already cut turns grey; deeper cuts drawn darker; close passes drawn thinner so they stay apart; G18/G19 arcs drawn as arcs; machine travel box and Z0 height shown | ⬜ |
+| While a job runs, the preview redraws at most once a second and draws only the newly cut part (not the whole job each time), so it can't hold back the G-code stream (a full redraw on every status update made the controller run out of lines and pause; seen on the machine 2026-12-03) | ⬜ |
+| The controller is polled and the G-code streamed on gDeck's own thread (`ui/mainlock.py`), so a busy screen can't make the machine pause mid-job; screen code and event handlers still run one at a time with the controller code (one lock) | ⬜ |
 | Travel check: from the moment a file loads, the Run screen says which axis would leave the machine's travel from the current work zero and tool offset (and by how much), and Start refuses the job | ⬜ |
 | "Delete file after it runs" (only after a normal finish; goes to the trash) | ⬜ |
 | Setting to turn off the "Program complete" popup | ⬜ |
@@ -54,11 +56,11 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Probe X/Y/Z from any of the four corners | ⬜ |
 | After a probe, the Probe screen shows how far each probed axis's position moved (Z only: just Z) | ⬜ |
 | Every probe run ends with Z raised to 10 mm above Z zero (never lowered, not past the top limit) | ⬜ |
-| Probe directly on a conductive workpiece (no probe block) | ⬜ |
 | X only / Y only with Z not set (Z work offset 0): ends with Z lifted 10 mm from where the bit is, not to the top | ⬜ |
+| Probe directly on a conductive workpiece (no probe block) | ⬜ |
 | Probe one axis only (X only / Y only): bit placed beside the edge (or the block), no Z touch, only that axis is set | ⬜ |
-| Probe (was Start probing) shows a 3D animation of the route: tool diameter, the touch-down ring, where each touch happens (block or workpiece); its Probe button starts probing | ⬜ |
 | X, Y and Z / X only / Y only picked from a drop-down right under the button | ⬜ |
+| Probe (was Start probing) shows a 3D animation of the route: tool diameter, the touch-down ring, where each touch happens (block or workpiece); its Probe button starts probing | ⬜ |
 | Hole center: touches the walls of a hole, sets X0 Y0 at its center and reports the diameter | ⬜ |
 | Spin the bit in reverse during X/Y probe moves only (VFD spindles), off the instant it touches (hidden for now, `ui/features.py` PROBE_SPIN) | ⬜ |
 | Use the loaded tool's diameter for probing; asks for it if missing | ⬜ |
