@@ -434,6 +434,20 @@ class ProbeTests(unittest.TestCase):
         self.assertTrue(done(ev)[-1]["ok"], done(ev))
         self.assertAlmostEqual(fc.mpos[2], -30.0, 2)
 
+    def test_one_axis_without_z_zero_lifts_10_mm(self):
+        """X or Y alone with Z not set (Z work offset 0): lift 10 mm from where the bit is, not
+        to the top of travel."""
+        for mode, contacts in (("X", {(0, 1): 98.0}), ("Y", {(1, 1): 108.0})):
+            m, fc, clock, ev, s = rig(probe_dimensions=[54.0, 50.0, 15.0])
+            fc.homed = [True] * 4
+            fc.contacts = contacts
+            fc.mpos = [90.0, 100.0, -46.0, 0.0]
+            fc.offset[2] = 0.0
+            m.run_routine(Probing(s, mode, "workpiece", "FL", 6.0))
+            run(m, clock, lambda: m.routine is None)
+            self.assertTrue(done(ev)[-1]["ok"], (mode, done(ev)))
+            self.assertAlmostEqual(fc.mpos[2], -36.0, 2, mode)
+
     def test_shifts_report_how_far_zero_moved(self):
         """Z only: just Z. XYZ: all three. The shift is new work position minus the old one."""
         cx, cy, top, td = 200.0, 150.0, -40.0, 6.0

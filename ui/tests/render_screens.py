@@ -261,6 +261,35 @@ def main():
     snap(win, "40_probe_workpiece_br")
     checks.append(("probe block / workpiece buttons shown",
                    all(b.get_mapped() for b in app.probe_screen.src_btns.values())))
+    ps = app.probe_screen
+    ps.axes_btn.clicked()
+    settle(app)
+    snap(win, "40b_probe_axes_dropdown")
+    bx, by = ps.axes_btn.translate_coordinates(app.popups.overlay, 0, 0)
+    first = button_labelled(app.popups.current, "X, Y and Z")
+    ix, iy = first.translate_coordinates(app.popups.overlay, 0, 0)
+    item = button_labelled(app.popups.current, "X only")
+    checks.append(("axes drop-down right below its button",
+                   abs(ix - bx) < 20 and 0 <= iy - (by + ps.axes_btn.get_allocated_height()) < 30))
+    item.clicked()
+    settle(app)
+    checks.append(("drop-down picks X only", app.probe.mode == "X" and app.popups.current is None))
+    app.probe.set_mode("XYZ")
+    sx = ps.stop_btn.translate_coordinates(app.popups.overlay, 0, 0)[0]
+    gx = ps.start_btn.translate_coordinates(app.popups.overlay, 0, 0)[0]
+    rs = app.run_screen
+    checks.append(("positive on the right (Stop | Start probing, Abort | Hold | Start)", gx > sx and
+                   [b for b in rs.start_btn.get_parent().get_children()] ==
+                   [rs.abort_btn, rs.hold_btn, rs.start_btn]))
+    app.popups.confirm("Confirm", "Go?", lambda: None, yes="Go")
+    settle(app)
+    snap(win, "40c_confirm_popup")
+    yes_b, no_b = button_labelled(app.popups.current, "Go"), button_labelled(app.popups.current, "No")
+    checks.append(("confirm: No left, green Go right",
+                   yes_b.get_style_context().has_class("yes") and
+                   not no_b.get_style_context().has_class("yes") and
+                   yes_b.translate_coordinates(no_b, 0, 0)[0] > 0))
+    app.popups.close()
     fake.mpos = [300.0, 200.0, -10.0, 0.0]
     fake.contacts = {(2, -1): -40.0, (0, -1): 290.0, (1, -1): 190.0}
     app.probe.start()

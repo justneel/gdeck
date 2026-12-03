@@ -35,6 +35,10 @@ button.value { background-color: #305578; border-color: #305578; min-height: 64p
 button.value label { font-size: 32px; }
 button.value:disabled { background-color: #263646; }
 button.value:disabled label { color: #7f8c97; }
+button.yes { background-color: #138a6a; border-color: #138a6a; min-height: 64px; }
+button.yes label { font-size: 32px; font-weight: bold; }
+button.yes:disabled { background-color: #1f252b; border-color: #1f252b; }
+button.yes:disabled label { color: #7f8c97; }
 button.selected { background-color: #138a6a; border-color: #138a6a; }
 button.big label { font-size: 36px; }
 button.key { min-width: 80px; min-height: 90px; padding: 6px; }
@@ -51,6 +55,7 @@ combobox cellview, combobox label, menuitem label, menu menuitem { font-size: 32
 .popup-shade { background-color: rgba(0, 0, 0, 0.72); }
 .popup { background-color: #22282e; border: 3px solid #5d6b77; border-radius: 10px; padding: 24px; }
 .popup.help-tip { border: 2px solid #8a9aa8; padding: 14px 18px; }
+.popup.dropdown { border: 2px solid #8a9aa8; border-radius: 0 0 10px 10px; padding: 6px; }
 .display { background-color: #0d0f12; border: 2px solid #3a4b59; padding: 16px; }
 .display label, label.display { font-size: 48px; }
 .banner { background-color: #2a2f35; padding: 10px 16px; }
@@ -421,7 +426,9 @@ class Popups:
             self.current = None
 
     def _buttons(self, *pairs):
-        """pairs: (text, fn, classes[, help])."""
+        """pairs: (text, fn, classes[, help]), left to right. Convention (owner, 2026-12-03): the
+        negative button (Cancel / No / Stop) on the left, the positive one on the right, and in a
+        confirming dialog that right one is green ("yes"); never highlight Cancel."""
         row = Gtk.Box(spacing=18, homogeneous=True)
         for text, fn, cls, *h in pairs:
             row.pack_start(button(text, fn, "big", *cls, help=h[0] if h else None), True, True, 0)
@@ -454,7 +461,7 @@ class Popups:
             self.close()
             on_yes()
         v.pack_start(self._buttons((no, self.close, (), no_help or COMMON["no"]),
-                                   (yes, go, ("value",), yes_help or COMMON["yes"])), False, False, 0)
+                                   (yes, go, ("yes",), yes_help or COMMON["yes"])), False, False, 0)
         self._show(v)
 
     def card(self, title, content, on_yes, yes="Yes", no="Cancel", yes_help=None, no_help=None):
@@ -467,7 +474,7 @@ class Popups:
             self.close()
             on_yes()
         v.pack_start(self._buttons((no, self.close, (), no_help or COMMON["no"]),
-                                   (yes, go, ("value",), yes_help or COMMON["yes"])), False, False, 0)
+                                   (yes, go, ("yes",), yes_help or COMMON["yes"])), False, False, 0)
         self._show(v)
 
     # ------------------------------------------------------------ number pad
@@ -499,7 +506,7 @@ class Popups:
             else:
                 on_value(val)
         v.pack_start(self._buttons(("Cancel", self.close, (), COMMON["cancel"]),
-                                   ("OK", ok, ("value",), COMMON["ok_value"])), False, False, 0)
+                                   ("OK", ok, ("yes",), COMMON["ok_value"])), False, False, 0)
         self._show(v)
         return pad
 
@@ -523,6 +530,40 @@ class Popups:
         v.pack_start(sw, False, False, 0)
         v.pack_start(self._buttons(("Cancel", self.close, (), COMMON["cancel"])), False, False, 0)
         self._show(v)
+
+    # ------------------------------------------------------------ drop-down under a button
+
+    def dropdown(self, anchor, options, current=None):
+        """A list right below `anchor` (its width, flipped above when there's no room).
+        options: [(key, label, fn) or (key, label, fn, help)]; tapping one closes it and calls
+        fn(); `current` (a key) shows selected. A tap outside just closes it."""
+        self.close()
+        shade = Gtk.EventBox()
+        shade.set_visible_window(False)
+        shade.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.TOUCH_MASK)
+        shade.connect("button-press-event", lambda *_: self.close() or True)
+        card = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6), "popup", "dropdown")
+        for key, text, fn, *h in options:
+            b = button(text, lambda fn=fn: (self.close(), fn()), "seg", help=h[0] if h else None)
+            set_class(b, "selected", key == current)
+            card.pack_start(b, False, False, 0)
+        card.set_halign(Gtk.Align.START)
+        card.set_valign(Gtk.Align.START)
+        ow, oh = self.overlay.get_allocated_width(), self.overlay.get_allocated_height()
+        pos = anchor.translate_coordinates(self.overlay, 0, 0) or (0, 0)
+        aw, ah = anchor.get_allocated_width(), anchor.get_allocated_height()
+        card.set_size_request(aw, -1)
+        card.show_all()                      # (so its height can be measured)
+        _min, h = card.get_preferred_height_for_width(aw)
+        y = pos[1] + ah
+        if oh > 1 and y + h > oh - 8:
+            y = max(8, pos[1] - h)
+        card.set_margin_start(max(0, int(pos[0])))
+        card.set_margin_top(int(y))
+        shade.add(card)
+        self.overlay.add_overlay(shade)
+        shade.show_all()
+        self.current = shade
 
     # ------------------------------------------------------------ diameter picker
 
@@ -606,7 +647,7 @@ class Popups:
             self.close()
             on_text(kb.text)
         v.pack_start(self._buttons(("Cancel", self.close, (), COMMON["cancel"]),
-                                   ("OK", ok, ("value",), COMMON["ok_value"])), False, False, 0)
+                                   ("OK", ok, ("yes",), COMMON["ok_value"])), False, False, 0)
         self._show(v)
         return kb
 

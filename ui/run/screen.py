@@ -160,7 +160,7 @@ class RunScreen(Gtk.Overlay):
             "Pauses the job: the machine decelerates and stops on the path. Start resumes it."))
         self.abort_btn = W.button("■  Abort", self._abort, "abort", help=(
             "Stops the job now. It can't be resumed; start again from the beginning."))
-        for b in (self.start_btn, self.hold_btn, self.abort_btn):
+        for b in (self.abort_btn, self.hold_btn, self.start_btn):    # positive on the right (owner, 2026-12-03)
             row.pack_start(b, True, True, 0)
         self.why = W.label("", "hint", xalign=0.5, wrap=True)   # out-of-travel reasons are long
         self.why.set_justify(Gtk.Justification.CENTER)

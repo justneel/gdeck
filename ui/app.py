@@ -625,7 +625,7 @@ class App:
         def cancel():
             self.idle.cancel()
             self._idle_close()
-        v.pack_start(self.popups._buttons(("Cancel", cancel, ("value",),
+        v.pack_start(self.popups._buttons(("Cancel", cancel, (),
                                                       "Keeps the machine on and restarts the idle timer.")), False, False, 0)
         self.popups._show(v)
         self._idle_popup = self.popups.current
@@ -687,9 +687,9 @@ class App:
             self.autohome.cancel()
             self._autohome_close()
         v.pack_start(self.popups._buttons(
-            ("Cancel", cancel, ("value",), "Doesn't home. Home from the Machine screen when you're "
+            ("Cancel", cancel, (), "Doesn't home. Home from the Machine screen when you're "
              "ready (it still starts with the slow pass)."),
-            ("Home now", self._autohome_now, (), "Starts the slow-pass homing without waiting.")),
+            ("Home now", self._autohome_now, ("yes",), "Starts the slow-pass homing without waiting.")),
             False, False, 0)
         self.popups._show(v)
         self._autohome_popup = self.popups.current

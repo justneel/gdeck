@@ -55,6 +55,8 @@ PARAMS = (
        "After X or Y is set, the bit moves this far away from the face."),
     _p("probe.safe_z", 10.0, "mm", 0.0, 100.0, "Probing", "Height above Z zero at the end",
        "Every probe run ends with the bit at least this far above Z zero (never lowered)."),
+    _p("probe.unset_z_raise", 10.0, "mm", 0.0, 100.0, "Probing", "Lift at the end if Z isn't set",
+       "X or Y alone with no Z zero set: the bit lifts this far from where it is at the end."),
     _p("probe.default_tool_diameter", 6.35, "mm", 0.1, 50.0, "Probing", "Tool diameter if unknown",
        "Z-only probing with no diameter set sends this (RTS-X: 1/4\")."),
     _p("probe.move_timeout", 5.0, "s", 1.0, 120.0, "Probing", "Short move time limit",

@@ -267,8 +267,8 @@ class ProbeScreen(Gtk.Box):
             "Probe clip on the bit first."))
         self.stop_btn = W.button("Stop", probe.stop, "abort",
                                  help="Stops the probing now.")
+        run.pack_start(self.stop_btn, True, True, 0)       # positive on the right (owner, 2026-12-03)
         run.pack_start(self.start_btn, True, True, 0)
-        run.pack_start(self.stop_btn, True, True, 0)
         body.pack_start(run, False, False, 0)
         self.status = W.label("", "small", wrap=True)
         body.pack_start(self.status, False, False, 0)
@@ -311,8 +311,10 @@ class ProbeScreen(Gtk.Box):
             self.probe.set_mode(k)
             self.picker.queue_draw()
             self.refresh()
-        self.popups.choose("Probe", None, [(names, (lambda k=k: pick(k)), AXIS_MODE_HELP[k]) for k, names in
-                                           ((k, dict(MODES)[k]) for k in AXIS_MODES)])
+        names = dict(MODES)
+        self.popups.dropdown(self.axes_btn, [(k, names[k], (lambda k=k: pick(k)), AXIS_MODE_HELP[k])
+                                             for k in AXIS_MODES],
+                             current=self.probe.mode if self.probe.mode in AXIS_MODES else None)
 
     def _diameter(self):
         d, _src = self.probe.tool_diameter()

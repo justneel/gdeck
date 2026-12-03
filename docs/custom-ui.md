@@ -130,6 +130,12 @@ Probe stops any jog. When a running job needs the user (M6, manual spindle, an e
 the UI switches to Run and shows a full-screen card.
 
 ## Machine screen (home)
+Buttons (owner, 2026-11-24 and 2026-12-03): the positive button is always on the right of the
+negative one (Cancel / No / Stop / Abort on the left), in dialogs and on screens (Run: Abort / Hold /
+Start; Probe: Stop / Start probing). In a dialog that confirms something the right button is green
+(`yes` class); Cancel is never highlighted. A button that opens a short list (Probe's X, Y and Z ▾)
+drops it down right below itself (`Popups.dropdown`), not a centred dialog.
+
 
 - **Before you can cut:** shown until everything is OK (connected, E-stop, motors, spindle, homed),
   each failed check with its fix. **Home all** is the main button.
@@ -209,7 +215,7 @@ the UI switches to Run and shows a full-screen card.
   Big files are thinned while a finger is down and redrawn in full after.
 - Progress (line from 0xD7, percent, elapsed, about how long is left: the estimate is scaled by how
   the job is really going), live feed and spindle, feed and spindle overrides (large + / − buttons, Reset).
-- **Start / Hold / Abort** in a fixed row at the bottom. Start asks first, listing warnings
+- **Abort / Hold / Start** in a fixed row at the bottom (Start on the right). Start asks first, listing warnings
   (spindle not answering, tool changes without a tool setter / with tool changes off). Hold → the
   button becomes Resume; the streamer never sends Cycle Start while held.
 - **M6:** the controller stops with TOOLCHANGE_REQUEST; the card shows the steps (raise Z and spindle

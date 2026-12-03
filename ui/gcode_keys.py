@@ -138,7 +138,7 @@ class LinesEditor:
                                      help="Picks a G-code file to use as these lines."), True, True, 0)
         row.pack_start(W.button("Cancel", self._cancel, "big",
                                  help="Closes this without saving your changes."), True, True, 0)
-        row.pack_start(W.button("Save", self._save, "big", "value",
+        row.pack_start(W.button("Save", self._save, "big", "yes",
                                  help="Saves these lines and closes this."), True, True, 0)
         v.pack_start(row, False, False, 0)
         v.pack_start(W.label("Enter starts a new line; tap a line to change it, ✕ removes it.",
@@ -295,13 +295,13 @@ class LinesEditor:
             buttons = (("Cancel", self._build, (), "Goes back without loading the file."),
                        ("This time", once, (), "Copies the file's lines in once; later changes "
                                                "to the file aren't used."),
-                       ("Always use file", always, ("value",), "Reads the file again every "
+                       ("Always use file", always, ("yes",), "Reads the file again every "
                                                                "time, so changes to it are "
                                                                "picked up."))
         else:
             text += "?"
             buttons = (("Cancel", self._build, (), "Goes back without loading the file."),
-                       ("Load", once, ("value",), "Copies the file's lines in."))
+                       ("Load", once, ("yes",), "Copies the file's lines in."))
         v.pack_start(W.label(text, wrap=True), False, False, 0)
         v.pack_start(self.popups._buttons(*buttons), False, False, 0)
         self.popups._show(v)

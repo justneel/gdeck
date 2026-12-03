@@ -17,6 +17,7 @@ for it to stop before returning to the start height. Never during the Z touch.
 Ours: mode "X" or "Y" probes one axis only (the bit is put beside the face, at the height to touch
 it): no Z touch, no raise / lower / out moves, just the coarse + fine search toward the face,
 the axis set, a 5 mm back-off, then the same raise to probe.safe_z. The side comes from the corner (its X or Y half).
+If Z isn't set (Z work offset 0 or unknown) it lifts probe.unset_z_raise (10 mm) from where it is instead.
 
 No rotary (A-axis) probing.
 CHANGES MOTION AND OFFSETS: air-cut test with the spindle unplugged before real use.
@@ -333,9 +334,16 @@ class Probing(Routine):
             if self.steppers_running or self.need_pos() or not self.spun_down():
                 return
             zero = self.z_zero
-            if zero is None:                               # one axis: Z zero was set earlier
-                zero = (self.m.work_offset or (0, 0, 0, 0))[2] + float(self.m.tool_offset or 0.0)
-            z = max(mp[2], zero + self.param("probe.safe_z"))                  # never lower the bit (it may be on a block)
+            if zero is None:                               # one axis: Z zero was set earlier, or never
+                off = self.m.work_offset
+                if off is None or abs(float(off[2])) < 1e-6:     # Z offset 0 / unknown: Z isn't set
+                    zero = None
+                else:
+                    zero = float(off[2]) + float(self.m.tool_offset or 0.0)
+            if zero is None:                               # no Z zero: just lift from here
+                z = mp[2] + self.param("probe.unset_z_raise")
+            else:
+                z = max(mp[2], zero + self.param("probe.safe_z"))              # never lower the bit (it may be on a block)
             z = min(z, self.cfg("axis_min_travel")[2])        # Z top limit
             if z - mp[2] < 0.01:
                 self.finish(True, "Probing complete")

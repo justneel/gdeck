@@ -55,8 +55,10 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | After a probe, the Probe screen shows how far each probed axis's position moved (Z only: just Z) | ⬜ |
 | Every probe run ends with Z raised to 10 mm above Z zero (never lowered, not past the top limit) | ⬜ |
 | Probe directly on a conductive workpiece (no probe block) | ⬜ |
+| X only / Y only with Z not set (Z work offset 0): ends with Z lifted 10 mm from where the bit is, not to the top | ⬜ |
 | Probe one axis only (X only / Y only): bit placed beside the edge (or the block), no Z touch, only that axis is set | ⬜ |
 | Start probing shows a 3D animation of the route: tool diameter, the touch-down ring, where each touch happens (block or workpiece), then probes | ⬜ |
+| X, Y and Z / X only / Y only picked from a drop-down right under the button | ⬜ |
 | Hole center: touches the walls of a hole, sets X0 Y0 at its center and reports the diameter | ⬜ |
 | Spin the bit in reverse during X/Y probe moves only (VFD spindles), off the instant it touches (hidden for now, `ui/features.py` PROBE_SPIN) | ⬜ |
 | Use the loaded tool's diameter for probing; asks for it if missing | ⬜ |
@@ -100,7 +102,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Long-press any button for help | 🔶 |
 | Setup redesigned: category list, one page each, axis table; stepper-only rows hidden on external-driver machines | 🔶 |
 | Setup → Debug: live controller state, copy logs to USB, restart | ⬜ |
-| Setup → Parameters: a table of ~45 numbers that were fixed in the code (probe back-offs and search distances, homing overtravel / back-off / slow-pass distance, X+Y-together clearance, tool setter back-off, load-pause retract height and feed, G73 / G83 peck clearance, spindle and move time limits, power-off countdown, ...). Defaults are the old values; each shows its default, changed ones are orange; range and "back-off less than search" checks; reset per group or all. Lengths in the machine's units | ⬜ |
+| Setup → Parameters: a table of ~46 numbers that were fixed in the code (probe back-offs and search distances, homing overtravel / back-off / slow-pass distance, X+Y-together clearance, tool setter back-off, load-pause retract height and feed, G73 / G83 peck clearance, spindle and move time limits, power-off countdown, ...). Defaults are the old values; each shows its default, changed ones are orange; range and "back-off less than search" checks; reset per group or all. Lengths in the machine's units | ⬜ |
 
 ### G-code
 
