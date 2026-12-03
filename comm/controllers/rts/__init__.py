@@ -2,6 +2,7 @@
 (docs/protocol.md). Routines run in the controller's "system mode"; their G-code is turned into
 its opcodes by routine_gcode.py."""
 NAME = "stock"
+SLOW_HOME_FROM_PARK = "distance"  # homing_routine(slow_only=True): the Pi runs homing: slow pass only, 15 mm
 LABEL = "Stock (RealTime)"
 
 

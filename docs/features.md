@@ -92,6 +92,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Home all: option to keep the previous work zero | ⬜ |
 | Re-homing: X and Y travel home together, then each homes as usual (Setup → Machine; only when the machine is still homed) | ⬜ |
 | Exit → "Park near home first" (remembered, only once homed): before Shut down / Reboot, moves to 5 mm from each X/Y/Z home end (a failed park shuts down anyway, without the quick homing next time); the next homing after power-on starts with its slow pass there, and homes at full speed if an axis isn't found within 15 mm | ⬜ |
+| Home by itself after a parked shutdown (Setup → Preferences → Power, off by default): at power-on, once the VFD answers, a 7 s countdown with Cancel / Home now, then Home all at the slow speed only; stock: only the 15 mm slow pass per axis; grblHAL: `$H` with the seek speed slowed to the slow speed, stopped after a time limit (30 s with the defaults). An axis not where it was parked stops the homing instead of a fast seek | ⬜ |
 | Turn off when not used (Setup → Preferences → Power, on by default, 30 min adjustable): after that long with no taps, gamepad or uploads and the machine still (never during a job, routine or with the spindle on), a 30 s countdown shows; unless Cancel is tapped the touchscreen shuts down (never parks) | ⬜ |
 | Jogging and homing still work when the spindle isn't answering (a job start warns) | ⬜ |
 | Outputs that switch on at start-up | 🔶 (VFD power on output 3) |

@@ -982,6 +982,13 @@ class SettingsScreen(Gtk.Box):
             integer=True, negative=False, initial_fn=lambda: str(st.get("auto_power_off_min"))),
             "No taps, gamepad or uploads, and the machine still (never during a job)")
         self._refreshers.append(lambda: power_after.set_sensitive(bool(st.get("auto_power_off"))))
+        auto_home = self.check(
+            "Home by itself after a parked shutdown", lambda: st.get("auto_home_after_park"),
+            lambda on: st.set("auto_home_after_park", bool(on)) and None,
+            hint="Exit > Park near home first, then at power-on once the VFD answers: a %d s "
+                 "countdown, then homing at the slow speed only (stock: only the slow pass; "
+                 "grblHAL: stopped after a time limit)"
+                 % int(PARAMS.value("home.auto_countdown_s", st)))
         firmware = self.row("Controller firmware", self.choice(
             [("Stock", "stock"), ("grblHAL", "grblhal")],
             lambda: st.get("controller_firmware"),
@@ -1004,7 +1011,7 @@ class SettingsScreen(Gtk.Box):
             "machine: air-cut test a job first.")
         return self.page(self.section("Confirmations", *confirm),
                          self.section("Units and files", units, trash),
-                         self.section("Power", power, power_after),
+                         self.section("Power", power, power_after, auto_home),
                          self.section("Controller", firmware),
                          self.section("G-code added to every job", *jobs), job_hint)
 

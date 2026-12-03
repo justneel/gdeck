@@ -88,6 +88,15 @@ PARAMS = (
        "Re-homing with X and Y together moves both to this far from the home end first."),
     _p("home.xy_speed_pct", 50.0, "%", 5.0, 100.0, "Homing", "X and Y together: speed",
        "Share of the slower axis's maximum speed for that move."),
+    _p("home.auto_countdown_s", 7.0, "s", 3.0, 60.0, "Homing", "Automatic homing countdown",
+       "After a parked shutdown (Setup > Preferences > Power): time to cancel before it homes.",
+       integer=True),
+    _p("home.auto_grbl_margin_s", 3.0, "s", 0.0, 60.0, "Homing",
+       "Automatic homing on grblHAL: extra time",
+       "grblHAL homes on its own, so gDeck stops it (soft reset) once it runs longer than the "
+       "slow passes should take plus this."),
+    _p("home.auto_settle_s", 2.0, "s", 0.0, 60.0, "Homing", "Automatic homing: ready for",
+       "The countdown starts once the machine has been ready (VFD answering) this long."),
     _p("home.timeout_margin", 10.0, "s", 1.0, 120.0, "Homing", "Extra time per move",
        "Each homing move may take its travel time at the set speed plus this."),
     # ---------------------------------------------------------------- toolset.py / toolchange.py

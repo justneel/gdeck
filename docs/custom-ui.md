@@ -160,6 +160,22 @@ the UI switches to Run and shows a full-screen card.
   runs the 15 mm slow pass
   straight away; an axis not found within it (moved while off) homes the usual way at full speed.
   Used once per axis. `MachinePanel.park_near_home`, `Homing(parked=...)`. Air-cut test first.
+- **Home by itself after a parked shutdown (owner, 2026-12-03):** Setup > Preferences > Power,
+  off by default (`auto_home_after_park`). After a park, once the controller is ready at power-on
+  (set up, E-stop out, motors OK, the VFD answering) with no axis homed and no other popup open,
+  and has stayed so 2 s, a "Homing" dialog counts down 7 s (both in Setup > Parameters > Homing)
+  with Cancel and Home now. Time up: Home all with `slow_only` (`Homing(slow_only=True)`): only
+  the slow pass of each parked axis; an axis not found within it, not parked, or with its switch
+  already pressed fails the homing (no fast seek, no default-speed back-off). Asked once per
+  controller connection; E-stop or another popup stops it; the VFD dropping out closes it and it
+  waits again. How each controller limits it (`SLOW_HOME_FROM_PARK`): stock, "distance" (above);
+  grblHAL, "time": its `$H` always searches (up to 1.5 x the travel), so gDeck sets `$25` (seek)
+  to `$24` (slow) for that `$H`, puts it back after (re-sent until acknowledged; the next connect
+  pushes it anyway) and stops the cycle with a soft reset after `slow_home_limit_s()` (per axis
+  the slow pass distance + 3 pull-offs at `$24`, axes one after the other, + 3 s: 30 s with the
+  defaults), then sends `$X` once it restarts so Home all works. grblHAL ignores a feed hold
+  while homing (`machine_limits.c`), so Abort during any grblHAL homing now resets too.
+  `ui/autohome.py`.
 - **Positions:** work and machine position per axis; Zero (`G10 L20 P0 X0`), Go 0, Home per axis;
   Zero XY, Zero all, Go to XY 0, Park, Home all. Homing asks first, then runs
   `comm.controllers.rts.homing.Homing` (Z, X, Y, then A); the line under the buttons says what it is doing.

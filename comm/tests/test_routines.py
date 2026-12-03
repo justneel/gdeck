@@ -217,6 +217,42 @@ class HomingTests(unittest.TestCase):
         self.assertEqual(r.quick_axes, ["Z", "Y"])
         self.assertEqual(fc.homed[:3], [True, True, True])
 
+    def _slow_only(self, mpos, parked="XYZ", switches=None):
+        m, fc, clock, ev, s = rig()
+        if switches is not None:
+            m.hardware = Hardware.EXTERNAL
+            fc.switches = list(switches)
+        fc.mpos = list(mpos)
+        m.run_routine(Homing(s, "all", parked=parked, slow_only=True))
+        run(m, clock, lambda: m.routine is None)
+        return done(ev)[-1], fc, [struct.unpack("<5f", p) for p in fc.sent(0x20)]
+
+    def test_slow_only_homes_parked_axes_with_the_slow_pass(self):
+        """Automatic homing after a parked shutdown (ui/autohome.py): the slow pass only."""
+        res, fc, moves = self._slow_only([5.0, 5.0, -5.0, 0.0])
+        self.assertTrue(res["ok"], res)
+        self.assertEqual([(round(v[0]), round(v[1]), round(v[2]), v[4]) for v in moves],
+                         [(0, 0, 15, 200.0), (-15, 0, 0, 200.0), (0, -15, 0, 200.0)])
+        self.assertEqual(fc.homed[:3], [True, True, True])
+
+    def test_slow_only_never_falls_back_to_the_fast_seek(self):
+        res, fc, moves = self._slow_only([300.0, 5.0, -5.0, 0.0])     # X moved while off
+        self.assertFalse(res["ok"])
+        self.assertIn("Homing X: not at the parked spot", res["message"])
+        self.assertTrue(all(v[4] == 200.0 for v in moves), moves)     # nothing fast
+        self.assertEqual(len(moves), 2)                                # Z, then X's miss: stopped
+        self.assertFalse(fc.homed[1])
+
+    def test_slow_only_fails_unparked_axis_or_pressed_switch(self):
+        res, _fc, moves = self._slow_only([5.0, 5.0, -5.0, 0.0], parked="XY")
+        self.assertFalse(res["ok"])
+        self.assertIn("Homing Z", res["message"])
+        self.assertEqual(moves, [])
+        res, _fc, moves = self._slow_only([5.0, 5.0, -5.0, 0.0], switches=[False, False, False, True, False])
+        self.assertFalse(res["ok"])
+        self.assertIn("already pressed", res["message"])
+        self.assertEqual(moves, [])                                    # no default-speed back-off
+
     def test_not_parked_homes_as_usual(self):
         r, fc, _ = self._parked([5.0, 5.0, -5.0, 0.0], parked="")
         self.assertEqual([p[0] for p in fc.sent(0x10)], [2, 2, 0, 0, 1, 1])

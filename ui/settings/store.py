@@ -114,6 +114,7 @@ SCHEMA = {
     "load_retract": ("bool", True),               # ... and raise the bit while paused
     "park_before_power_off": ("bool", False),     # Exit popup checkbox, remembered: park near home first
     "parked_axes": ("str", ""),                   # axes parked near home at the last Exit (quick homing)
+    "auto_home_after_park": ("bool", False),      # power-on after a park: home (slow pass) after a countdown
     "mdi_history": ("json", []),                  # MDI lines sent, newest first (ui/mdi.py)
     "mdi_keyboard": ("str", "gcode"),             # MDI typing: 'gcode' keypad | 'full' keyboard
     "auto_power_off": ("bool", True),             # shut down after a while unused (ui/idle.py)

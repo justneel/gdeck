@@ -10,6 +10,8 @@ Mac's Finder from the same server (ui/web/dav.py). Exit (top bar of every screen
 with a remembered "Park near home first" checkbox (MachinePanel.park_near_home).
 After a while with nobody using it (Setup > Preferences > Power, on by default: 30 min) a 30 s
 countdown shows, then it shuts down unless Cancel is tapped (ui/idle.py; never parks).
+After a parked shutdown, if Setup > Preferences > Power says so, the next power-on homes by itself
+(slow pass only) after a 7 s countdown that Cancel stops (ui/autohome.py).
 
 The machine state drives the screen: when a running job needs the user (M6 tool change, manual
 spindle, an error) the UI switches to Run, where a full-screen card says what to do.
@@ -35,6 +37,7 @@ from .help import COMMON  # noqa: E402
 from .files import logic as F  # noqa: E402
 from .files.screen import FilesScreen, pick_file  # noqa: E402
 from .gamepad import Gamepad  # noqa: E402
+from .autohome import AutoHome  # noqa: E402
 from .idle import IdleTimer, machine_busy  # noqa: E402
 from .machine.logic import MachinePanel, motor_error_rows  # noqa: E402
 from .machine.screen import MachineScreen  # noqa: E402
@@ -184,6 +187,9 @@ class App:
         TopBar.default_exit = self._system      # Exit on every screen's top bar
         machine = lambda: self.conn.machine          # noqa: E731
         self.panel = MachinePanel(machine, self.store)
+        self.autohome = AutoHome(self.panel, self.store)
+        self._autohome_popup = None      # the auto-home countdown dialog while it is up
+        self._autohome_label = None
         self.run = RunPanel(machine, self.store, self.trash, panel=self.panel)
         self.tools = ToolsPanel(machine, self.store)
         self.probe = ProbePanel(machine, self.store, self.tools)
@@ -255,6 +261,9 @@ class App:
         hint = ("Moves to %g mm from each X, Y and Z home end (Z lifts first). The next homing "
                 "then starts with its slow pass right there, and homes at full speed if the "
                 "machine was moved." % self.panel.park_clearance())
+        if self.store.get("auto_home_after_park") and self.autohome.supported():
+            hint += (" At the next power-on it homes by itself (slow speed only) after a %d s "
+                     "countdown." % self.autohome.countdown_s())
         if why:
             hint = "Only available once the machine is homed%s. " % (
                 "" if why == "Home first" else " and idle (now: %s)" % why) + hint
@@ -633,9 +642,67 @@ class App:
             pass
         return True
 
+    # ------------------------------------------------------------ home by itself after a park
+
+    def _autohome_tick(self):
+        if self._autohome_popup is not None and self.popups.current is not self._autohome_popup:
+            self.autohome.cancel()       # another popup (an error) replaced the countdown
+            self._autohome_popup = self._autohome_label = None
+            return
+        what = self.autohome.tick(can_ask=self.popups.current is None)
+        if what == "ask":
+            self._autohome_ask()
+        elif what in ("close", "stop"):
+            self._autohome_close()
+        elif what == "home":
+            self._autohome_close()
+            self._autohome_now()
+        elif self._autohome_label is not None:
+            self._autohome_label.set_text(self._autohome_text())
+
+    def _autohome_text(self):
+        n = self.autohome.remaining()
+        return "The machine was parked near home at shutdown. Homing in %d second%s." % (
+            n, "" if n == 1 else "s")
+
+    def _autohome_now(self):
+        self._autohome_close()
+        print("%s gdeck: homing by itself after a parked shutdown (slow pass only)" %
+              time.strftime("%F %T"), flush=True)
+        why = self.autohome.home()
+        if why:
+            self.popups.message("Homing", why)
+
+    def _autohome_ask(self):
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
+        v.pack_start(W.label("Homing", "title"), False, False, 0)
+        self._autohome_label = W.label(self._autohome_text(), wrap=True)
+        v.pack_start(self._autohome_label, False, False, 0)
+        v.pack_start(W.label(self.autohome.limit_text(self._units()) +
+                             " If an axis isn't where it was parked, homing stops; use Home all "
+                             "on the Machine screen. Setup > Preferences > Power turns this off.",
+                             "hint", wrap=True), False, False, 0)
+
+        def cancel():
+            self.autohome.cancel()
+            self._autohome_close()
+        v.pack_start(self.popups._buttons(
+            ("Cancel", cancel, ("value",), "Doesn't home. Home from the Machine screen when you're "
+             "ready (it still starts with the slow pass)."),
+            ("Home now", self._autohome_now, (), "Starts the slow-pass homing without waiting.")),
+            False, False, 0)
+        self.popups._show(v)
+        self._autohome_popup = self.popups.current
+
+    def _autohome_close(self):
+        if self._autohome_popup is not None and self.popups.current is self._autohome_popup:
+            self.popups.close()
+        self._autohome_popup, self._autohome_label = None, None
+
     def _refresh(self):
         self.run.tick()                  # tool run time, whatever screen is shown
         self._idle_tick()
+        self._autohome_tick()
         if self.web_api is not None:
             self.web_api.tick()          # web page "needs you" alerts
         name = self.stack.get_visible_child_name()

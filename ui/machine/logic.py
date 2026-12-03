@@ -363,8 +363,9 @@ class MachinePanel:
         """Axes a Home of `axis` ("all" or a letter) homes."""
         return self.axes() if axis == "all" else axis
 
-    def home(self, axis="all", keep_work=True):
-        """Start homing (comm.controllers.rts.homing.Homing). Moves the machine: air-cut test first."""
+    def home(self, axis="all", keep_work=True, slow_only=False):
+        """Start homing (comm.controllers.rts.homing.Homing). slow_only (ui/autohome.py): only the
+        slow pass of parked axes; anything else fails instead of a fast seek. Moves the machine."""
         m = self.machine
         if m is None or self._state() is None:
             return "Not connected"
@@ -377,7 +378,12 @@ class MachinePanel:
         parked = self.store.get("parked_axes") or ""
         quick = "".join(a for a in self.homed_axes(axis) if a in parked and not self.homed(a))
         try:
-            m.run_routine(m.homing_routine(self.store, axis, rotary=features.ROTARY, parked=quick))
+            if slow_only:
+                m.run_routine(m.homing_routine(self.store, axis, rotary=features.ROTARY,
+                                               parked=quick, slow_only=True))
+            else:
+                m.run_routine(m.homing_routine(self.store, axis, rotary=features.ROTARY,
+                                               parked=quick))
             self.store.set("parked_axes", "".join(a for a in parked
                                                    if a not in self.homed_axes(axis)))
             # Unless kept: once homing succeeds, clear the active work zero of the homed axes.

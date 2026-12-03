@@ -6,6 +6,10 @@
     fake_link()           a fake controller to use as a link (tests, desktop runs)
     home_ends(values)     {axis: (toward, clearance_mm)} for X Y Z: which end homing seeks and the
                           back-off where its slow pass starts (park near home uses it)
+    SLOW_HOME_FROM_PARK   how machine.homing_routine(..., slow_only=True) limits the automatic
+                          homing after a parked shutdown: "distance" (only the slow pass of each
+                          parked axis), "time" (every move at the slow speed, stopped after a
+                          time limit), or False (not available)
     gcode_layer()         the G-code layer for this controller's firmware: its dialect plus its
                           own extensions. Everything that checks or translates G-code (file
                           checks, previews, macros, job G-code, MDI, jobs) must use this, so a

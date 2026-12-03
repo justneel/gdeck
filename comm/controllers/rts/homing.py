@@ -28,6 +28,12 @@ skip the coarse seek and run the fine pass (slow, 15 mm) straight away. If it fi
 stall within those 15 mm (the machine was moved while off), that axis homes the usual way, coarse
 at full speed. Each parked axis gets one quick try.
 
+Ours (owner, 2026-12-03): `slow_only` (the automatic homing after power-on, ui/autohome.py) keeps
+every move to the slow pass: each axis must be parked, and an axis whose slow pass finds nothing,
+whose switch is already pressed at the start (the switch back-off runs at the controller's default
+speed), or that isn't parked fails the homing instead of falling back to the fast seek. X and Y
+never travel together.
+
 Each move has a timeout (travel time at the set speed + 10 s), so a missing STEPPERS_STOPPED can't
 hang the screen. Back-offs go at speed 0 (the controller's default).
 
@@ -73,9 +79,10 @@ class Homing(Routine):
     NAME = "homing"
     SYSTEM_MODE = P.SystemMode.HOMING
 
-    def __init__(self, settings, axis="all", rotary=True, parked=""):
+    def __init__(self, settings, axis="all", rotary=True, parked="", slow_only=False):
         super().__init__(settings)
         self.parked = set(parked)     # axes parked near home before power-off: try fine first
+        self.slow_only = slow_only    # never move faster than the slow pass: fail instead
         self.quick = False            # the current axis's fine pass is the parked quick try
         self.quick_axes = []          # axes homed by the quick try
         self.allow_rotary = rotary    # False: never home A, whatever rotary_enable says
@@ -105,7 +112,8 @@ class Homing(Routine):
                     self.fail("Unable to home: axis %s is in error state." % a)
                     return
         h = machine.homed
-        if self.home_all and h and h[0] and h[1] and self.cfg("home_xy_together"):
+        if self.home_all and h and h[0] and h[1] and self.cfg("home_xy_together") \
+                and not self.slow_only:
             self.xy_start = tuple(machine.status["mpos"][:2])
         self.enter_mode()
         self.set_timeout(2, "Failed to enter homing mode")
@@ -168,7 +176,10 @@ class Homing(Routine):
             self.state = "SENSOR_CHECK" if sw_hw else "COARSE_START"
             self.set_timeout(30, "Homing timed out")
         elif st == "SENSOR_CHECK":
-            if self.switch_any():
+            if self.switch_any() and self.slow_only:
+                self.fail("Homing %s: its switch is already pressed, so the machine isn't where it "
+                          "was parked. Home from the Machine screen." % self.axis)
+            elif self.switch_any():
                 self.status = "Homing %s: backing off the switch" % self.axis
                 self.move_by(*_vec(i, sensor_back))
                 self.state = "SENSOR_BACKOFF"
@@ -183,6 +194,9 @@ class Homing(Routine):
             self.parked.discard(self.axis)
             self.quick = True
             self.state = "FINE_START"
+        elif st == "COARSE_START" and self.slow_only:
+            self.fail("Homing %s: not at the parked spot (no switch / stall within the slow pass). "
+                      "Home from the Machine screen." % self.axis)
         elif st == "COARSE_START":
             self.quick = False
             self.status = "Homing %s: coarse" % self.axis

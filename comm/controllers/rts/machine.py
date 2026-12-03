@@ -172,11 +172,11 @@ class Machine:
     def set_tool_diameter(self, mm):
         self.link.write(P.set_tool_diameter(float(mm)))
 
-    def homing_routine(self, settings, axis="all", rotary=True, parked=""):
+    def homing_routine(self, settings, axis="all", rotary=True, parked="", slow_only=False):
         """Homing is controller-specific: on stock the Pi runs the sequence
-        (comm/controllers/rts/homing.py)."""
+        (comm/controllers/rts/homing.py). slow_only: parked axes, slow pass only, no fallback."""
         from .homing import Homing
-        return Homing(settings, axis, rotary=rotary, parked=parked)
+        return Homing(settings, axis, rotary=rotary, parked=parked, slow_only=slow_only)
 
     def continue_after_toolchange(self):
         """A program's tool change was skipped (same tool / changes off): carry on (stock: leave
