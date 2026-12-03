@@ -425,6 +425,9 @@ class RunPanel:
                     "version doesn't support. Use Stock RTS-X for ATC jobs, or set tool changes to "
                     "Manual.")
         try:
+            # Every job starts at 100 % feed and spindle (owner, 2026-12-03): an override left
+            # from the last job must not carry over.
+            self.machine.reset_overrides()
             self.machine.run(self.file.lines, start_line=from_line, skip=self.debug_skip(),
                              macros=self.job_macros())
         except (GcodeError, RuntimeError) as e:

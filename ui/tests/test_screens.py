@@ -197,6 +197,19 @@ class RunTests(unittest.TestCase):
         self.assertEqual((line, total, frac), (8, 8, 1.0))
         self.assertTrue(os.path.exists(rig.run_panel.file.path))   # not deleted by default
 
+    def test_start_resets_overrides_to_100(self):
+        # Owner, 2026-12-03: every job starts at 100 % feed and spindle.
+        rig = Rig()
+        rig.run_panel.load(rig.write("job.nc", JOB))
+        rig.run_panel.feed(1)
+        rig.run_panel.spindle(-1)
+        rig.run(10)
+        self.assertEqual(tuple(rig.machine.overrides), (110, 90))
+        self.assertIsNone(rig.run_panel.start())
+        self.assertEqual(tuple(rig.machine.overrides), (100, 100))
+        rig.run(10)
+        self.assertEqual(rig.fake.overrides, [100, 100])
+
     def test_no_popup_when_turned_off_and_delete_after_run(self):
         rig = Rig(program_end_popup=False)
         path = rig.write("once.nc", JOB)

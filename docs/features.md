@@ -136,6 +136,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Motor error dialog with per-axis reset | 🔶 |
 | Zero / Go to zero / Park per axis, work offsets G54–G59 | ⬜ |
 | Run: start, hold/resume, abort; feed and spindle overrides | 🔶 job run spindle off, hold/resume ×2 (2026-11-27) · ⬜ abort, overrides, spindle on |
+| Every job start (Start, start from a line, final pass) sets the feed and spindle overrides back to 100 % | ⬜ |
 | Manual tool change (M6) with the tool setter; measure tool, spindle reference | 🔶 a tool change completed (2026-11-24) · ⬜ the rest |
 | Tool setter setup (Setup → Tools → Set up…): jog over the setter, set the start height, lower and center; saves X, Y and start Z like stock's wizard, plus Back, waits for jogs to stop, refuses a start height below the setter | ⬜ |
 | Probe block X/Y/Z and Z only | ⬜ |

@@ -214,7 +214,8 @@ drops it down right below itself (`Popups.dropdown`), not a centred dialog.
   Top / Isometric / Fit buttons; rapids dashed, cuts blue, the part already run green, the tool orange.
   Big files are thinned while a finger is down and redrawn in full after.
 - Progress (line from 0xD7, percent, elapsed, about how long is left: the estimate is scaled by how
-  the job is really going), live feed and spindle, feed and spindle overrides (large + / − buttons, Reset).
+  the job is really going), live feed and spindle, feed and spindle overrides (large + / − buttons, Reset; every job start sets both back to
+  100 %, owner 2026-12-03).
 - **Abort / Hold / Start** in a fixed row at the bottom (Start on the right). Start asks first, listing warnings
   (spindle not answering, tool changes without a tool setter / with tool changes off). Hold → the
   button becomes Resume; the streamer never sends Cycle Start while held.
