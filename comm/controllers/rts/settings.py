@@ -42,6 +42,45 @@ class Num(enum.IntEnum):
     INPUT_INVERTED = 28     # int bitmask, bit n = input n
 
 
+# gDeck store key -> 0x82 number, for the settings the UI changes (Machine.set_setting).
+KEY_NUM = {
+    "axis_microsteps": Num.MICROSTEPS,
+    "axis_reversed": Num.AXIS_REVERSED,
+    "axis_velocity": Num.MAX_VELOCITY,
+    "axis_acceleration": Num.ACCELERATION,
+    "axis_min_travel": Num.MIN_TRAVEL,
+    "axis_max_travel": Num.MAX_TRAVEL,
+    "axis_resolution": Num.RESOLUTION,
+    "axis_home_position": Num.HOME_POSITION,
+    "spindle_mode": Num.SPINDLE_MODE,
+    "spindle_delay": Num.SPINDLE_DELAY,
+    "toolchange_mode": Num.TOOLCHANGE_MODE,
+    "toolset_enable": Num.TOOLSET_ENABLE,
+    "pwm_frequency": Num.PWM_FREQUENCY,
+    "pwm_max": Num.PWM_MAX,
+    "rotary_enable": Num.ROTARY_ENABLE,
+    "hold_current": Num.HOLD_CURRENT,
+    "run_current": Num.RUN_CURRENT,
+    "input_inverted": Num.INPUT_INVERTED,
+}
+
+# Settings only stepper-driver hardware has (not sent to anything else).
+STEPPER_ONLY = ("axis_microsteps", "hold_current", "run_current")
+
+
+def to_wire(key, value):
+    """A store-form value -> what 0x82 carries: microsteps as the factor (store: log2 index),
+    flags as 0/1, the float settings as float, the rest as int."""
+    if key == "axis_microsteps":
+        return 2 ** int(value)
+    if isinstance(value, bool):
+        return 1 if value else 0
+    if KEY_NUM[key] in (Num.MAX_VELOCITY, Num.ACCELERATION, Num.MIN_TRAVEL, Num.MAX_TRAVEL,
+                        Num.RESOLUTION, Num.HOME_POSITION):
+        return float(value)
+    return int(value)
+
+
 class Hardware(enum.IntEnum):
     """Hardware type = byte 0 of the binary IDENT reply + 1
     (protocol.decode_ident). RTS-X hides microstepping, driver currents and
@@ -89,7 +128,7 @@ def convert_json(kind, value):
     raise ValueError(kind)
 
 
-# Store keys connect_settings() reads (all imported from RTS-X.conf by ui.settings.store).
+# Store keys connect_settings() reads.
 CONNECT_KEYS = ("probe_speed", "probe_dimensions", "toolchange_mode", "spindle_mode", "spindle_delay",
                 "pwm_frequency", "pwm_max", "axis_reversed", "axis_resolution", "axis_velocity",
                 "axis_acceleration", "axis_min_travel", "axis_max_travel", "axis_home_position",

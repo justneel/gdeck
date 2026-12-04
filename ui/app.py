@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """gDeck: the program the launcher starts for "gDeck" (gdeck/ui/run.sh).
 
-    python3 -m ui.app            on the Pi (finds the controller on /dev/ttyACM*)
+    python3 -m ui.app            finds the selected controller on USB (comm/controllers/<name>)
     python3 -m ui.app --fake     desktop: the selected controller's fake instead of a serial port
 
 Screens (bottom tabs): Machine (home), Run, Probe, Files, Tools, Setup. A web upload page runs on
@@ -29,6 +29,7 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from comm import params as PARAMS  # noqa: E402
 from comm import link as L  # noqa: E402
+import host  # noqa: E402
 from comm import controllers  # noqa: E402
 
 from . import features  # noqa: E402
@@ -50,7 +51,7 @@ from .run.screen import RunScreen  # noqa: E402
 from .settings.editor import Editor  # noqa: E402
 from .settings.network import Network  # noqa: E402
 from .settings.screen import SettingsScreen  # noqa: E402
-from .settings import sync  # noqa: E402
+from .settings import connect  # noqa: E402
 from .settings.store import Store  # noqa: E402
 from .topbar import TopBar  # noqa: E402
 from .tools.logic import ToolsPanel, startup_outputs  # noqa: E402
@@ -83,7 +84,7 @@ class Connection:
         self.poller = None
         self.firmware = firmware or (lambda: controllers.DEFAULT)   # Setup > Preferences > Controller firmware
         self.trace = trace              # fn() -> bool: Setup > Debug > Log controller traffic
-        self.setup = setup              # -> (frames, block reason, note): ui.settings.sync.plan
+        self.setup = setup              # (controller package) -> (frames, block reason, note): ui.settings.connect.plan
         self.machine, self.link = None, None
         self.error = None
 
@@ -122,21 +123,19 @@ class Connection:
             if self.fake:
                 self.link = ctl.fake_link()
             else:
-                # Stock and grblHAL use the same USB IDs (0483:5740), so find_port()
-                # finds either.
-                port = L.find_port()
+                port = ctl.find_port()
                 if not port:
                     self.error = "no controller on USB"
                     return
                 self.link = L.SerialLink(port)
                 if self.trace is not None:
-                    self.link = L.TraceLink(self.link, self.trace)
+                    self.link = L.TraceLink(self.link, self.trace, ctl.trace_lines)
             self.machine = ctl.machine_class()(self.link, on_event=self._event)
             if self.setup is not None:
-                frames, block, note = self.setup(ctl.NAME)
+                frames, block, note = self.setup(ctl)
                 if frames is not None:
                     self.machine.set_up_on_connect(frames)
-                # The desktop fake moves nothing: don't block it for a missing RTS-X.conf.
+                # The desktop fake moves nothing: don't block it for settings not set up.
                 self.machine.motion_block = None if self.fake else block
                 if note:
                     print(note, file=sys.stderr)
@@ -170,10 +169,10 @@ class Connection:
 
 
 class App:
-    def __init__(self, fake=False, store_dir=None, window=None, rtsx_conf=None, web=True,
+    def __init__(self, fake=False, store_dir=None, window=None, web=True,
                  threaded=False):
         W.install_css()
-        self.store = Store(store_dir, rtsx_conf=rtsx_conf)
+        self.store = Store(store_dir)
         # Setup > Parameters: the process-wide copy for code with no store (G-code layer, web)
         PARAMS.configure(self.store.get("params"))
         self.store.listen(lambda key, _v: key in ("params", None)
@@ -274,6 +273,9 @@ class App:
             bridge.api = self.web_api
             self.web = UploadServer(bridge)
         self.store.listen(lambda key, _v: key == "file_share" and self._apply_share())
+        # Machine settings just confirmed: reconnect, so they're pushed and motion is allowed.
+        self.store.listen(lambda key, v: key == "machine_set_up" and v and self.conn.machine
+                          is not None and self.conn.drop("machine settings confirmed"))
 
     # ------------------------------------------------------------ pages
 
@@ -386,14 +388,9 @@ class App:
             return m.modal.units
         return "in" if self.store.get("imperial_units") else "mm"
 
-    def _controller_setup(self, controller="stock"):
-        """On every (re)connect: what RTS-X pushes when it connects (ui.settings.sync), or for
-        grblHAL the same machine settings as $ lines."""
-        changed = sync.refresh_from_rtsx(self.store)
-        if changed:
-            self.popups.message("Settings", "Machine settings were changed in stock RTS-X and have "
-                                "been copied: " + ", ".join(changed[:8]))
-        return sync.PLANS.get(controller, sync.plan)(self.store)
+    def _controller_setup(self, ctl):
+        """On every (re)connect: gDeck's settings for the controller (ui.settings.connect)."""
+        return connect.plan(self.store, ctl)
 
     def _connection_changed(self):
         m = self.conn.machine
@@ -440,10 +437,9 @@ class App:
         if kind == "setting":
             self.editor.from_controller(info["key"], info["value"])
         elif kind in ("tool_offset", "spindle_offset"):
-            # Keep what the controller has, so the next connect pushes it back (ui.settings.sync).
+            # Keep what the controller has, so the next connect pushes it back (ui.settings.connect).
             self.store.set("tool_offset" if kind == "tool_offset" else "spindle_reference",
-                           info["mm"], save=False)
-            self.store.set("offsets_time", time.time())
+                           info["mm"])
         elif kind == "ident":
             self._connection_changed()
         elif kind == "state" and m is not None and self._outputs_done_for is not m:
@@ -455,14 +451,14 @@ class App:
                 self.stack.get_visible_child_name() != "run":
             self.show("run")             # the job needs the user: show its card
 
-    # ------------------------------------------------------------ motor errors (RTS-X MessageMotorError)
+    # ------------------------------------------------------------ motor errors
 
     def _motor_popup_open(self):
         return getattr(self, "_motor_popup", None) is not None and \
             self.popups.current is self._motor_popup
 
     def _motor_errors_popup(self, errors):
-        """Which motor is in error, a Reset per motor (0x07), Dismiss. Rebuilt on every change, so
+        """Which motor is in error, a Reset per motor, Dismiss. Rebuilt on every change, so
         it turns into "cleared" once the controller reports all motors ready."""
         m = self.conn.machine
         rows = motor_error_rows(errors, features.ROTARY)
@@ -494,14 +490,14 @@ class App:
         return bool(self.store.get("park_before_power_off")) and not self.panel.park_unavailable()
 
     def _shutdown(self):
-        """Exit > Shut down: same command as RTS-X's Shutdown (sudo nohup shutdown -h now, seen in
-        the journal), parking near home first when the Exit checkbox is on and the machine is
+        """Exit > Shut down: the computer's power-off command (host profile's SHUTDOWN), parking
+        near home first when the Exit checkbox is on and the machine is
         homed. A park that fails still shuts down (after a short note); it isn't remembered as
         parked, so the next homing is the normal one. Stop on the Parking card stops the move and
         shuts nothing down."""
         self.popups.close()
         verb = "Shut down"
-        cmd = ["sudo", "-n", "/usr/bin/nohup", "/sbin/shutdown", "-h", "now"]
+        cmd = list(host.current().SHUTDOWN)
 
         def run():
             if self.fake:
@@ -620,7 +616,7 @@ class App:
             self._idle_close()
             print("%s gdeck: not used for %d min: shutting down" % (
                 time.strftime("%F %T"), self.idle.timeout_s() // 60), flush=True)
-            cmd = ["sudo", "-n", "/usr/bin/nohup", "/sbin/shutdown", "-h", "now"]
+            cmd = list(host.current().SHUTDOWN)
             if self.fake:
                 print("(fake controller: not running %s)" % " ".join(cmd), flush=True)
             else:

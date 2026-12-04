@@ -138,7 +138,7 @@ class AutoHomeTests(unittest.TestCase):
         self.assertEqual(rig.auto.limit_text(), "Slow pass only: each axis moves at most 15 mm "
                          "toward its home end.")
         self.assertIn('0.59"', rig.auto.limit_text("in"))
-        rig.store.set("controller_firmware", "grblhal")
+        rig.store.set("controller_firmware", "rtsce")
         self.assertTrue(rig.auto.wanted())
         self.assertIn("stopped after %d s" % round(rig.auto.time_limit_s()), rig.auto.limit_text())
 

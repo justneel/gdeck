@@ -8,20 +8,18 @@ import select
 import termios
 import tty
 
-VID, PID = "0483", "5740"
-
-
-def find_port():
-    """First /dev/ttyACM* whose USB IDs match the controller (also used by RealTime's pendant
-    adapter and factory jig; the IDENT reply tells them apart)."""
-    for dev in sorted(glob.glob("/sys/class/tty/ttyACM*")):
+def find_port(usb_ids):
+    """First /dev/ttyACM* or /dev/ttyUSB* whose USB (vendor, product) IDs (hex strings) are in
+    `usb_ids`. Each controller package gives its own (comm/controllers/<name>/find_port)."""
+    usb_ids = {(v.lower(), p.lower()) for v, p in usb_ids}
+    for dev in sorted(glob.glob("/sys/class/tty/ttyACM*") + glob.glob("/sys/class/tty/ttyUSB*")):
         usb = os.path.realpath(os.path.join(dev, "device", ".."))
         try:
             vid = open(os.path.join(usb, "idVendor")).read().strip()
             pid = open(os.path.join(usb, "idProduct")).read().strip()
         except OSError:
             continue
-        if (vid, pid) == (VID, PID):
+        if (vid.lower(), pid.lower()) in usb_ids:
             return "/dev/" + os.path.basename(dev)
     return None
 
@@ -56,40 +54,19 @@ class SerialLink:
         os.close(self.fd)
 
 
-# Opcodes left out of the traffic log: the 10/s status polls and their replies.
-_QUIET = {0xB0, 0xB1, 0xB2, 0xBA, 0xBC, 0xBF, 0xD2, 0xD3, 0xD8}
-
-
-def _frames(data, host):
-    """Split bytes into frames: host 01 LEN_lo LEN_hi OP .. FF, controller 01 LEN OP .. FF."""
-    out, i = [], 0
-    while i < len(data):
-        if data[i] == 0x01 and i + 3 < len(data):
-            n = data[i + 1] | (data[i + 2] << 8) if host else data[i + 1]
-            if n >= 4 and i + n <= len(data) and data[i + n - 1] == 0xFF:
-                out.append(bytes(data[i:i + n]))
-                i += n
-                continue
-        out.append(bytes(data[i:i + 1]))
-        i += 1
-    return out
-
-
 class TraceLink:
-    """Wraps a link; while enabled() is true, prints every frame (except status polls) as
-    "trace TX/RX <hex>" to stdout, i.e. gdeck/launcher.log (Setup > Debug > Log controller traffic)."""
+    """Wraps a link; while enabled() is true, prints the traffic as "trace TX/RX <text>" to stdout,
+    i.e. gdeck/launcher.log (Setup > Debug > Log controller traffic). trace_lines(data, outgoing)
+    -> [str] is the controller's own (comm/controllers/<name>/trace_lines): it splits its traffic
+    into messages and leaves out the frequent status polls."""
 
-    def __init__(self, link, enabled):
-        self.link, self.enabled = link, enabled
-        self._rx = b""
+    def __init__(self, link, enabled, trace_lines):
+        self.link, self.enabled, self.trace_lines = link, enabled, trace_lines
 
-    def _log(self, tag, data, host):
+    def _log(self, tag, data, outgoing):
         import time
-        for f in _frames(data, host):
-            op = f[3] if host and len(f) > 3 else f[2] if len(f) > 2 else None
-            if op in _QUIET:
-                continue
-            print("%s trace %s %s" % (time.strftime("%H:%M:%S"), tag, f.hex(" ")), flush=True)
+        for text in self.trace_lines(data, outgoing):
+            print("%s trace %s %s" % (time.strftime("%H:%M:%S"), tag, text), flush=True)
 
     def write(self, data):
         if self.enabled():

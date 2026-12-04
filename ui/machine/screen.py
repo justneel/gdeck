@@ -1,6 +1,6 @@
 """The Machine (home) screen: GTK layout only; behaviour is in logic.py (MachinePanel).
 
-Portrait 1080x1920 on the Redline's 15" screen. refresh() redraws from MachinePanel.view(); the app
+Portrait 1080x1920 (host/ SCREEN). refresh() redraws from MachinePanel.view(); the app
 calls it every ~100 ms and on machine events. The jog area is ui/jogpad.JogPad (shared with the
 Probe and tool-change screens); macros are ui/macros.Macros; the MDI popup is ui/mdi.MdiModel.
 """
@@ -348,8 +348,7 @@ class MachineScreen(Gtk.Box):
             self.on_motor_error(m.motor_errors)
             return
         if self.panel.spindle_error():
-            # The controller refuses to home while it reports a spindle error: it answers 0xA2 249
-            # "homing error" (owner's machine, 2026-11-23). Stock RTS-X homes only once the VFD is up.
+            # A controller that reports a spindle error may refuse to home (seen 2026-11-23).
             text = ("The controller won't home while the spindle VFD isn't answering. Turn the VFD "
                     "on and wait a few seconds, then home. Running without a VFD? Set Spindle mode "
                     "to None in Setup.")

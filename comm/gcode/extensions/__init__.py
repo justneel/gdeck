@@ -1,7 +1,7 @@
-"""G-code the firmware doesn't do natively, implemented on the Pi. One module per feature.
+"""G-code the firmware doesn't do natively, implemented by gDeck. One module per feature.
 
 The ones here rewrite G-code into other G-code and work for any controller. Extensions that need a
-controller's own commands (stock's G10 -> opcodes) live with that controller and are passed in
+controller's own commands live with that controller and are passed in
 by it (GcodeLayer(dialect, extensions=[...])).
 
 Contract for an extension module:
@@ -14,9 +14,9 @@ translation (comm/gcode/preprocess.py): rewrite(block, track, dialect) -> [text 
 continues(block, track) (modal: takes later lines too) and post(block, track) (sees every outgoing
 line). Its translate() is only called for MDI, where it may refuse.
 
-An extension only runs for codes the dialect does NOT list as native. So when RealTime adds a code
-to the firmware: add it to a new dialects/rts-<ver>.json and the extension stops being used for it;
-delete the module (and its line in MODULES) once no supported firmware needs it.
+An extension only runs for codes the dialect does NOT list as native. So when a firmware gains a
+code: add it to that controller's dialect file and the extension stops being used for it; delete
+the module (and its line in MODULES) once no supported firmware needs it.
 """
 import importlib
 

@@ -5,6 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+os.environ["GDECK_HOST"] = "redline-pi"      # the panel and matrix these tests use (host/redline_pi.py)
 
 from ui.touch import (ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_SLOT, ABS_MT_TRACKING_ID,  # noqa: E402
                       EV_ABS, EV_SYN, RotationWatchdog, Touchscreen, TouchState, panel_ids,
@@ -118,6 +119,24 @@ class ReconnectTests(unittest.TestCase):
         self.assertTrue(ts._reopen())                    # retried by the timer
         self.assertEqual(found, [1])
 
+
+
+class HostProfiles(unittest.TestCase):
+    def test_generic_computer_has_nothing_to_rotate(self):
+        import importlib
+        g = importlib.import_module("host.generic")
+        self.assertEqual((g.TOUCH_PANELS, g.TOUCH_MATRIX, g.TOUCH_ROTATION), ((), None, None))
+        self.assertEqual(TouchState(100, 100, 1080, 1920, rotation=None).to_screen(50, 25),
+                         (540.0, 480.0))
+
+    def test_unknown_profile_is_generic(self):
+        import host
+        old = os.environ.get("GDECK_HOST")
+        os.environ["GDECK_HOST"] = "nope"
+        try:
+            self.assertEqual(host.current().NAME, "generic")
+        finally:
+            os.environ["GDECK_HOST"] = old
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,8 +1,8 @@
 """gDeck's own machine vocabulary, the same for every controller (comm/controllers/*).
 
-The UI and the routines use these names; each controller maps its own reports onto them.
-The numbering is stock RealTime's (comm/controllers/rts/protocol.py uses it on the wire), because
-that is where gDeck started; other controllers translate (comm/controllers/grblhal/protocol.py).
+The UI and the routines use these names; each controller maps its own reports onto them
+(comm/controllers/<name>/protocol.py). The numbers are gDeck's; a controller whose wire values
+happen to match may use them directly.
 """
 import enum
 
@@ -11,7 +11,7 @@ MOTORS = ("X", "Y1", "Y2", "Z", "A")
 
 
 class MachState(enum.IntEnum):
-    """Byte 1 of STATUS_LITE indexes this list."""
+    """What the machine is doing."""
     TIMEOUT = 0
     IDLE = 1
     CYCLE = 2
@@ -38,10 +38,8 @@ class MachState(enum.IntEnum):
 
 
 class SysMode(enum.IntEnum):
-    """STATUS_LITE byte 1: what the controller is doing in system control. Same numbering as the 0x0A
-    argument (SystemMode). Seen in a USB capture (2026-11-16): 0 between moves, 1 right after 0x0A 01,
-    5 during 0x20 distance moves (homing seeks), 6 during 0x21 velocity jogs; 2-4 and 7 inferred.
-    RTS-X's own names for these are one off. Don't copy them."""
+    """What the controller is doing in system control (state SYSTEM_CTRL): IDLE between moves,
+    JOG_DISTANCE during distance moves (jog steps, homing seeks), JOG_SPEED during velocity jogs."""
     IDLE = 0
     HOMING = 1
     PROBING = 2
@@ -53,7 +51,7 @@ class SysMode(enum.IntEnum):
 
 
 class SystemMode(enum.IntEnum):
-    """0x0A argument. STATUS_LITE reports the same numbers (SysMode)."""
+    """Which system mode a routine enters (Machine.routine_mode)."""
     GENERAL = 0
     HOMING = 1
     PROBING = 2
@@ -68,20 +66,22 @@ class SystemMode(enum.IntEnum):
 MANUAL_OK = (MachState.IDLE, MachState.SPINDLE_ERROR, MachState.STARVED, None)
 
 
-# ---- machine settings gDeck keeps (ui/settings/store.py), in RTS-X's numbering ----
+# ---- machine settings gDeck keeps (ui/settings/store.py) ----
 
 class SpindleMode(enum.IntEnum):
+    """How the spindle is driven. Which of these a controller offers, and under what name, is its
+    SPINDLE_MODES (comm/controllers/<name>/)."""
     IGNORE = 255
     MANUAL = 0
     OUTPUT = 1
-    REDLINE = 2
+    VFD = 2              # the controller's own RS-485 VFD protocol
     LASER_PWM = 3
     HUANYANG = 4
 
 
 # Spindle modes that can run in reverse (a VFD the controller drives). MANUAL / OUTPUT switch a
 # router on and off; they can't reverse. Ours, for "spin the bit in reverse for X/Y probing".
-REVERSIBLE = (SpindleMode.REDLINE, SpindleMode.HUANYANG)
+REVERSIBLE = (SpindleMode.VFD, SpindleMode.HUANYANG)
 
 
 class ToolChangeMode(enum.IntEnum):

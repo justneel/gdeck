@@ -4,7 +4,7 @@ What it does:
   - load(path): reads the file, checks every line with the G-code layer (nothing can start with
     a line the controller would reject), builds the toolpath for the preview, size and time.
   - start / hold / resume / abort, start from a line, feed and spindle overrides.
-  - progress from CURRENT_LINE (0xD7): line, percent, elapsed, about how long is left.
+  - progress from the line the controller reports: line, percent, elapsed, about how long is left.
   - lets the machine state drive the screen (docs/ui-research.md, point 1): `prompt` is the card
     the screen must show full-screen when the job needs the user:
         tool change (M6), "turn the spindle on/off" (manual spindle), program complete, error.
@@ -422,8 +422,7 @@ class RunPanel:
             return why
         if self.store.get("toolchange_mode") == ToolChangeMode.RAPID_CHANGE and self.file.tools:
             return ("This file changes tools and Setup > Tool is set to RapidChange ATC, which this "
-                    "version doesn't support. Use Stock RTS-X for ATC jobs, or set tool changes to "
-                    "Manual.")
+                    "version doesn't support. Set tool changes to Manual to run it.")
         try:
             # Every job starts at 100 % feed and spindle (owner, 2026-12-03): an override left
             # from the last job must not carry over.
@@ -607,7 +606,7 @@ class RunPanel:
             return
         if self.store.get("toolchange_mode") == ToolChangeMode.DISABLED or \
                 self.tooling.skip_program_change(tool):
-            # RTS-X: same tool (or tool changes off) -> carry on without stopping.
+            # Same tool (or tool changes off): carry on without stopping.
             m.continue_after_toolchange()
             return
         nxt, now = self.tooling.change_labels(tool)

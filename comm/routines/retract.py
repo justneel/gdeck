@@ -1,5 +1,5 @@
 """Raise the bit out of the cut while a job is paused for high spindle load, and put it back
-(ours, forum request 2026-11-25; Setup > Spindle > "Raise the bit when it pauses").
+(forum request 2026-11-25; Setup > Spindle > "Raise the bit when it pauses").
 
 Runs after the job is in feed hold (the UI holds it when the load stays above the limit):
   system mode -> note the machine position -> Z straight up to the top of its travel (X/Y stay)
@@ -8,8 +8,8 @@ Runs after the job is in feed hold (the UI holds it when the load stays above th
   last retract.clearance at retract.feed (300 mm/min; Setup > Parameters > Load pause) -> leave system mode. The UI then resumes the job (Cycle Start).
 Same moves as the return half of the manual tool change (toolchange.py), without the XY trip.
 
-TODO(hw): that the controller accepts system mode (0x0A) and 0x25 moves while a program is in feed
-hold, keeps the rest of the program, and resumes it with Cycle Start after 0x0B. Until that is
+TODO(hw): that the controller accepts system mode and moves while a program is in feed hold,
+keeps the rest of the program, and resumes it with Cycle Start after leaving system mode. Until that is
 checked on the machine this is the riskiest part of gDeck: air-cut test it with the spindle
 unplugged (set the load limit low and push on the spindle / use a light cut in foam).
 """
@@ -42,8 +42,7 @@ class LoadRetract(Routine):
         self.stale_pos()
 
     def top(self):
-        z = self.cfg("axis_min_travel")[2], self.cfg("axis_max_travel")[2]
-        return max(z)
+        return self.z_top()
 
     def confirm(self):
         """The user tapped Resume: put the bit back."""

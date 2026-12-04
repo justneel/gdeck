@@ -9,18 +9,17 @@ Design: docs/ui-research.md, "Decisions so far". The screen the custom UI opens 
     Joystick (XY stick and Z / A sliders, speed proportional to deflection, Slow/Medium/Fast cap).
 
 How things are sent (docs/comm-layer.md): zero, go-to and park are G-code through Machine.mdi()
-(G10 L20 P0, G90 G0, G53 G0), jogging goes straight to opcodes like RTS-X: 0x20 for steps, 0x24 jog
-speed + 0x21 fractions (-1..1) for the joystick (as RTS-X).
-Positions follow RTS-X StatusWidget: machine position is mm, work = machine - active offset, and an
-axis that isn't homed shows "?".
-
-Homing runs comm.controllers.rts.homing.Homing.
+(G10 L20 P0, G90 G0, G53 G0); jogging and homing are Machine calls (jog_by, jog_continuous,
+set_jog_speed, homing_routine), which the selected controller carries out its own way. Nothing here
+knows which controller or machine it is: what differs (home ends, limits) comes from the controller
+package (ui/controller.py).
+Positions: machine position is mm, work = machine - active offset, and an axis that isn't homed
+shows "?".
 
 The jog settings (Step / Joystick, step size, top speed) are remembered in the store and shared
 by every screen that jogs (Machine, Probe, tool change): this one panel is used everywhere.
-The jog speed (0x24) is sent again at the start of every joystick jog, so the speed shown is the
-speed used (RTS-X can show Fast and jog slow after a run). Nothing jogs, and no jog speed is
-sent, while a program or routine runs.
+The jog speed is sent again at the start of every joystick jog, so the speed shown is the speed
+used. Nothing jogs, and no jog speed is sent, while a program or routine runs.
 
 Every action returns None on success or a message for the user. Anything that moves the machine
 gets an air-cut test with the spindle unplugged before real use.
@@ -34,7 +33,7 @@ from .. import controller, features
 
 MM_PER_IN = 25.4
 def motor_error_rows(errors, rotary=False):
-    """Rows for the motor error popup (RTS-X MessageMotorError: "X Axis - Error" / "- Ready", one
+    """Rows for the motor error popup ("X Axis - Error" / "- Ready", one
     reset button per motor): [(name, driver index for Machine.reset_motor, in error)].
     A appears only with a rotary axis, or when it is the one in error."""
     errs = list(errors or ())
@@ -52,6 +51,12 @@ STEP_SPEED_INDEX = 1                       # step jogs use jog_speeds[1] ("Mediu
 MOVING_SYSMODES = (P.SysMode.JOG_DISTANCE, P.SysMode.JOG_SPEED)
 
 JOG_LOCKED_JOB = "Jogging disabled while a program is running"
+
+
+def _num(v):
+    """G-code number: up to 4 decimals, no trailing zeros, never "-0"."""
+    t = ("%.4f" % v).rstrip("0").rstrip(".")
+    return "0" if t == "-0" else t
 
 
 @dataclass
@@ -156,9 +161,9 @@ class MachinePanel:
         return ""
 
     def jogging(self):
-        """A jog is moving or step jogs are waiting. The real controller reports SYSTEM_CTRL with
-        sysmode JOG_DISTANCE / JOG_SPEED while jogging (USB capture 2026-11-16). The mode byte alone
-        isn't enough: it can stay 5 after the controller is back to IDLE (2026-11-23)."""
+        """A jog is moving or step jogs are waiting: state SYSTEM_CTRL with sysmode JOG_DISTANCE /
+        JOG_SPEED. The sysmode alone isn't enough: it can stay a jog mode after the controller is
+        back to IDLE."""
         m = self.machine
         return m is not None and (
             (m.status.get("state") == P.MachState.SYSTEM_CTRL
@@ -292,26 +297,43 @@ class MachinePanel:
         return self._mdi("G90 G0 " + " ".join(a + "0" for a in axes))
 
     def park(self):
-        """Lift Z to machine top, then XY to machine origin (Onefinity: Z home is the top)."""
+        """G53 G0 to the home end of every axis (the ends homing seeks: the selected controller's
+        home_ends()). Z moves first when that lifts it, last when it lowers it, so X and Y never
+        travel with the bit lower than it was."""
         ok, why = self._can_move()
         if not ok:
             return why
-        self._queue = ["G53 G0 X0 Y0"]
-        return self._mdi("G53 G0 Z0")
+        self._queue, first = self._xyz_moves(self.home_end_positions(clearance=False))
+        return self._mdi(first)
 
-    def park_targets(self):
-        """Machine position (mm) park_clearance() from each X/Y/Z home end: the ends homing seeks
-        (the selected controller's home_ends(): stock X and Y at their low end, Z at the top;
-        grblHAL from the sign of axis_home_coarse), from the travel settings."""
+    def _xyz_moves(self, targets):
+        """-> (lines after the first, first line) for G53 G0 moves to machine `targets` (mm), Z
+        first if that lifts it, else last."""
+        f = MM_PER_IN if self.units() == "in" else 1.0
+        x, y, z = (_num(t / f) for t in targets)
+        xy, zl = "G53 G0 X%s Y%s" % (x, y), "G53 G0 Z%s" % z
+        mz = self.machine.status["mpos"][2] if self.machine is not None else 0.0
+        lines = [zl, xy] if targets[2] >= mz else [xy, zl]
+        return lines[1:], lines[0]
+
+    def home_end_positions(self, clearance=True):
+        """Machine position (mm) of each X/Y/Z home end (the ends homing seeks: the selected
+        controller's home_ends()), from the travel settings; with clearance, park_clearance() short
+        of it."""
         # TODO(hw): assumes homing sets the home end to the travel limit (axis_home_position 0).
         lo, hi = self.store.get("axis_min_travel"), self.store.get("axis_max_travel")
         out = []
         ends = controller.home_ends(self.store)
         for i, a in enumerate("XYZ"):
             toward, clear = ends[a]
+            clear = clear if clearance else 0.0
             end = min(lo[i], hi[i]) if toward < 0 else max(lo[i], hi[i])
             out.append(end + (clear if toward < 0 else -clear))
         return out
+
+    def park_targets(self):
+        """Machine position (mm) park_clearance() from each X/Y/Z home end."""
+        return self.home_end_positions()
 
     def park_clearance(self):
         """Distance (mm) from the home end that park_near_home stops at: the controller's back-off
@@ -335,13 +357,9 @@ class MachinePanel:
         if not ok:
             return why
         self.store.set("parked_axes", "")
-        f = MM_PER_IN if self.units() == "in" else 1.0
-        x, y, z = (("%.4f" % (t / f)).rstrip("0").rstrip(".") for t in self.park_targets())
-        xy, zl = "G53 G0 X%s Y%s" % (x, y), "G53 G0 Z%s" % z
-        lines = [zl, xy] if self.park_targets()[2] >= self.machine.status["mpos"][2] else [xy, zl]
-        self._queue = lines[1:]
+        self._queue, first = self._xyz_moves(self.park_targets())
         self._park_done = on_done
-        err = self._mdi(lines[0])
+        err = self._mdi(first)
         if err:
             self._park_done = None
         return err
@@ -364,7 +382,7 @@ class MachinePanel:
         return self.axes() if axis == "all" else axis
 
     def home(self, axis="all", keep_work=True, slow_only=False):
-        """Start homing (comm.controllers.rts.homing.Homing). slow_only (ui/autohome.py): only the
+        """Start homing (Machine.homing_routine). slow_only (ui/autohome.py): only the
         slow pass of parked axes; anything else fails instead of a fast seek. Moves the machine."""
         m = self.machine
         if m is None or self._state() is None:
@@ -399,12 +417,12 @@ class MachinePanel:
         if action == "go_zero" and self.store.get("origin_prompt"):
             return "Move %s to work zero now? Check the bit is clear of clamps." % "/".join(axes)
         if action == "park" and self.store.get("origin_prompt"):
-            return "Lift Z to the top, then move to the machine origin?"
+            return "Move every axis to its home end (Z first when that lifts it)?"
         return None
 
     def clear_work_zero(self, axes):
         """Work position = machine position for `axes` (active offset 0), via G10 L20 at the
-        current machine position (-> 0x13, the opcode RTS-X uses for zeroing). Returns error or None."""
+        current machine position. Returns error or None."""
         m = self.machine
         if m is None:
             return "Not connected"
@@ -464,7 +482,7 @@ class MachinePanel:
 
     def _speed(self, index):
         """Store jog speed (mm/min) in controller units.
-        TODO(hw): that 0x24 / 0x20 speeds follow G20/G21 like the other jog values."""
+        TODO(hw): that jog speeds follow G20/G21 like the other jog values."""
         mm = self.store.get("jog_speeds")[index]
         return mm / MM_PER_IN if self.units() == "in" else mm
 
@@ -508,7 +526,7 @@ class MachinePanel:
         return None
 
     def _clamp_step(self, step, units):
-        """As RTS-X: for each homed axis, shorten the step so the move ends inside
+        """For each homed axis, shorten the step so the move ends inside
         [min travel, max travel] (machine coordinates). Pending steps count: the base is where the
         last queued step will end. Returns the step (display units)."""
         m = self.machine

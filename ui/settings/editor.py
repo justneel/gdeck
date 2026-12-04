@@ -1,14 +1,13 @@
 """What each control on the Settings screen does, without GTK (so it is unit-tested).
 
-Checks a value, converts its units and sends it. Values come in display units (the
-controller's G20/G21, like RTS-X) and are stored in mm.
+Values come in display units (G20/G21) and are stored in mm.
 
 Two kinds of settings:
-  - Pi-side (prompts, probe sizes, jog speeds, tool setter position, homing speeds, stall thresholds,
-    ATC): only in our settings file. RTS-X uses its own copy; the two UIs don't share these.
+  - gDeck-side (prompts, probe sizes, jog speeds, tool setter position, homing speeds, stall
+    thresholds, ATC): only in gDeck's settings file.
   - Controller-held (motor, spindle, inputs, tool change mode, tool setter enable, rotary): sent with
-    0x82 on every change, like RTS-X, and read back from the controller's JSON replies. Both UIs talk
-    to the same controller, so these are shared. Editing them needs a connected, idle controller.
+    Machine.set_setting(store key, value, axis) on every change; the selected controller decides how
+    (comm/controllers/<name>/). Editing them needs a connected, idle controller.
 
 Each setter returns None on success or a message for the user (error or note).
 """
@@ -16,13 +15,13 @@ import math
 import os
 
 from comm import params as PARAMS
-from comm.controllers.rts import settings as RS
-from comm.controllers.rts.settings import Num
+from comm.state import REVERSIBLE, SpindleMode, ToolChangeMode
 
 MM_PER_IN = 25.4
 MICROSTEPS = ["Full", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64"]
 CURRENT_MAX_A = 5.0           # raw 255 = 5 A
 STALL_MAX = 4095
+STEPPER_ONLY = ("axis_microsteps", "hold_current", "run_current")
 
 
 def fmt_num(v, digits=3):
@@ -34,7 +33,8 @@ class NotSent(Exception):
 
 
 class Editor:
-    """store: ui.settings.store.Store. machine: comm.controllers.rts.machine.Machine or None (not connected).
+    """store: ui.settings.store.Store. machine: the selected controller's Machine or None (not
+    connected).
     units(): 'mm' or 'in' (controller's G21/G20)."""
 
     def __init__(self, store, machine=None, units=None):
@@ -49,19 +49,17 @@ class Editor:
     def connected(self):
         return self.machine is not None
 
-    @property
-    def hardware(self):
-        return getattr(self.machine, "hardware", None)
-
     def stepper_drivers(self):
-        """RTS-X shows microstepping, driver currents and stall thresholds only for stepper hardware."""
-        return self.hardware == RS.Hardware.STEPPER
+        """Microstepping, driver currents and stall thresholds only apply when the controller
+        drives stepper motors itself (the connected controller says so)."""
+        return bool(getattr(self.machine, "stepper_drivers", False))
 
-    def _send(self, number, axis, value):
+    def _send(self, key, axis, value):
+        """Change a controller-held setting: store key, store-form value, axis or None."""
         if self.machine is None:
             raise NotSent("Controller not connected: this setting lives in the controller.")
         try:
-            self.machine.set_setting(number, axis, value)
+            self.machine.set_setting(key, value, axis)
         except RuntimeError as e:
             raise NotSent("Not sent: %s." % e)
 
@@ -248,13 +246,13 @@ class Editor:
         self.store.set(key, self.to_mm(value))
 
     def spindle_can_reverse(self):
-        return self.store.get("spindle_mode") in RS.REVERSIBLE
+        return self.store.get("spindle_mode") in REVERSIBLE
 
     def set_probe_reverse_spin(self, on):
         """Ours: spin the bit in reverse while it moves toward the face in X/Y probing."""
         if on and not self.spindle_can_reverse():
             self.store.set("probe_reverse_spin", False)
-            return "Needs a VFD spindle (Spindle Mode: Redline or Huanyang)."
+            return "Needs a spindle that can run in reverse (a VFD, see Spindle Mode)."
         self.store.set("probe_reverse_spin", bool(on))
 
     def set_probe_reverse_rpm(self, value):
@@ -277,7 +275,7 @@ class Editor:
         self.store.set_item("jog_speeds", index, self.to_mm(value))
 
     def set_jog_distance(self, imperial_list, index, value):
-        """Metric list in mm, imperial list in inches, whatever the display units (as RTS-X)."""
+        """Metric list in mm, imperial list in inches, whatever the display units ."""
         self.store.set_item("jog_dist_imperial" if imperial_list else "jog_dist_metric", index,
                             abs(float(value)))
 
@@ -287,7 +285,7 @@ class Editor:
         mask = self.store.get("input_inverted")
         mask = mask | (1 << n) if on else mask & ~(1 << n)
         try:
-            self._send(Num.INPUT_INVERTED, 0, int(mask))
+            self._send("input_inverted", None, int(mask))
         except NotSent as e:
             return str(e)
         self.store.set("input_inverted", mask)
@@ -301,23 +299,23 @@ class Editor:
     # ------------------------------------------------------------ Tool
 
     def set_toolchange_mode(self, mode):
-        mode = RS.ToolChangeMode(mode)
-        if mode == RS.ToolChangeMode.RAPID_CHANGE and not self.store.get("toolset_enable"):
+        mode = ToolChangeMode(mode)
+        if mode == ToolChangeMode.RAPID_CHANGE and not self.store.get("toolset_enable"):
             return "Error: Tool setter must be configured and enabled to use this feature."
         try:
-            self._send(Num.TOOLCHANGE_MODE, 0, int(mode))
+            self._send("toolchange_mode", None, int(mode))
         except NotSent as e:
             return str(e)
         self.store.set("toolchange_mode", int(mode))
 
     def set_toolset_enable(self, on):
         try:
-            self._send(Num.TOOLSET_ENABLE, 0, 1 if on else 0)
+            self._send("toolset_enable", None, bool(on))
         except NotSent as e:
             return str(e)
         self.store.set("toolset_enable", bool(on))
-        if not on and self.store.get("toolchange_mode") == RS.ToolChangeMode.RAPID_CHANGE:
-            self.set_toolchange_mode(RS.ToolChangeMode.DISABLED)
+        if not on and self.store.get("toolchange_mode") == ToolChangeMode.RAPID_CHANGE:
+            self.set_toolchange_mode(ToolChangeMode.DISABLED)
             return "RapidChange ATC not available without a tool setter. Tool change mode will be disabled."
 
     def set_toolset_location(self, axis, value):
@@ -366,9 +364,9 @@ class Editor:
     # ------------------------------------------------------------ Spindle
 
     def set_spindle_mode(self, mode):
-        mode = RS.SpindleMode(mode)
+        mode = SpindleMode(mode)
         try:
-            self._send(Num.SPINDLE_MODE, 0, int(mode))
+            self._send("spindle_mode", None, int(mode))
         except NotSent as e:
             return str(e)
         self.store.set("spindle_mode", int(mode))
@@ -378,25 +376,25 @@ class Editor:
             return "Delay must be a positive number."
         if value > 255:
             return "Maximum delay is 255 seconds."
-        return self._send_and_store(Num.SPINDLE_DELAY, 0, int(value), "spindle_delay")
+        return self._send_and_store("spindle_delay", int(value))
 
     def set_pwm_frequency(self, value):
         if value < 0:
             return "Frequency must be a positive number."
         if value > 10000:
             return "Maximum frequency is 10kHz."
-        return self._send_and_store(Num.PWM_FREQUENCY, 0, int(value), "pwm_frequency")
+        return self._send_and_store("pwm_frequency", int(value))
 
     def set_pwm_max(self, value):
         if value < 0:
             return "Max must be a positive number."
         if value > 65535:
             return "Maximum value is 65535"
-        return self._send_and_store(Num.PWM_MAX, 0, int(value), "pwm_max")
+        return self._send_and_store("pwm_max", int(value))
 
-    def _send_and_store(self, number, axis, value, key, index=None):
+    def _send_and_store(self, key, value, index=None):
         try:
-            self._send(number, axis, value)
+            self._send(key, index, value)
         except NotSent as e:
             return str(e)
         if index is None:
@@ -447,7 +445,7 @@ class Editor:
 
     def set_reversed(self, axis, on):
         try:
-            self._send(Num.AXIS_REVERSED, axis, 1 if on else 0)
+            self._send("axis_reversed", axis, bool(on))
         except NotSent as e:
             return str(e)
         self.store.set_item("axis_reversed", axis, bool(on))
@@ -456,7 +454,7 @@ class Editor:
         if not 0 <= index < len(MICROSTEPS):
             return "Invalid microstepping"
         try:
-            self._send(Num.MICROSTEPS, axis, 2 ** index)
+            self._send("axis_microsteps", axis, int(index))
         except NotSent as e:
             return str(e)
         self.store.set_item("axis_microsteps", axis, int(index))
@@ -465,35 +463,31 @@ class Editor:
         if value <= 0:
             return "Resolution must be positive"
         steps_per_mm = value if axis == 3 or not self.imperial() else value / MM_PER_IN
-        return self._send_and_store(Num.RESOLUTION, axis, float(steps_per_mm), "axis_resolution", axis)
+        return self._send_and_store("axis_resolution", float(steps_per_mm), axis)
 
     def set_max_velocity(self, axis, value):
         if value <= 0:
             return "Velocity must be positive"
-        return self._send_and_store(Num.MAX_VELOCITY, axis, float(self._rate_in(axis, value)),
-                                    "axis_velocity", axis)
+        return self._send_and_store("axis_velocity", float(self._rate_in(axis, value)), axis)
 
     def set_acceleration(self, axis, value):
         if value <= 0:
             return "Acceleration must be positive"
-        return self._send_and_store(Num.ACCELERATION, axis,
-                                    float(self._rate_in(axis, value, per=3600.0)),
-                                    "axis_acceleration", axis)
+        return self._send_and_store("axis_acceleration",
+                                    float(self._rate_in(axis, value, per=3600.0)), axis)
 
     def set_min_travel(self, axis, value):
-        return self._send_and_store(Num.MIN_TRAVEL, axis, float(self._axis_to_mm(axis, value)),
-                                    "axis_min_travel", axis)
+        return self._send_and_store("axis_min_travel", float(self._axis_to_mm(axis, value)), axis)
 
     def set_max_travel(self, axis, value):
-        return self._send_and_store(Num.MAX_TRAVEL, axis, float(self._axis_to_mm(axis, value)),
-                                    "axis_max_travel", axis)
+        return self._send_and_store("axis_max_travel", float(self._axis_to_mm(axis, value)), axis)
 
     def set_home_position(self, axis, value):
-        return self._send_and_store(Num.HOME_POSITION, axis, float(self._axis_to_mm(axis, value)),
-                                    "axis_home_position", axis)
+        return self._send_and_store("axis_home_position", float(self._axis_to_mm(axis, value)),
+                                    axis)
 
     def set_home_speed(self, axis, fine, value):
-        """Pi-side: the homing sequence uses it; the sign gives the homing direction."""
+        """gDeck-side: homing uses it; the sign gives the homing direction."""
         self.store.set_item("axis_home_fine" if fine else "axis_home_coarse", axis,
                             self._rate_in(axis, value))
 
@@ -501,25 +495,31 @@ class Editor:
         if amps < 0 or amps > CURRENT_MAX_A:
             return "Current must be between 0.02 and 5.0A"
         raw = max(0, min(255, int(round(amps / CURRENT_MAX_A * 255))))
-        return self._send_and_store(Num.RUN_CURRENT if run else Num.HOLD_CURRENT, axis, raw,
-                                    "run_current" if run else "hold_current", axis)
+        return self._send_and_store("run_current" if run else "hold_current", raw, axis)
 
     def set_stall_threshold(self, axis, coarse, value):
-        """Pi-side: sent (0x82 #27) right before each homing phase, not here."""
+        """gDeck-side: the controller gets it right before each homing phase, not here."""
         if value < 0 or value > STALL_MAX:
             return "Threshold must be between 0 and 4095"
         self.store.set_item("stall_threshold_coarse" if coarse else "stall_threshold_fine", axis,
                             int(value))
 
     def set_rotary_enabled(self, on):
-        return self._send_and_store(Num.ROTARY_ENABLE, 0, 1 if on else 0, "rotary_enable")
+        return self._send_and_store("rotary_enable", bool(on))
 
     def step_rate(self, axis):
-        """(text, danger) for the read-only "Max Step Rate" line (RTS-X calculate_step_rate)."""
+        """(text, danger) for the read-only "Max Step Rate" line ."""
         micro = 2 ** self.store.get("axis_microsteps")[axis] if self.stepper_drivers() else 1
         freq = self.store.get("axis_velocity")[axis] / 60.0 * self.store.get("axis_resolution")[axis] * micro
         text = ("%.1f kHz" % (freq / 1000)) if freq > 10000 else ("%.0f Hz" % freq)
         return text, freq > 100000
+
+    # ------------------------------------------------------------ machine settings confirmed
+
+    def confirm_machine_settings(self):
+        """The settings are this machine's: from now on they're pushed on every connect and motion
+        is allowed (ui/settings/connect.py; the app reconnects to push them)."""
+        self.store.set("machine_set_up", True)
 
     # ------------------------------------------------------------ Load Defaults
 
@@ -536,11 +536,11 @@ class Editor:
         for step in plan:
             kind = step[0]
             if kind == "send":
-                _, number, axis, value = step
-                if number in (Num.MICROSTEPS, Num.HOLD_CURRENT, Num.RUN_CURRENT) and not stepper:
+                _, key, axis, value = step
+                if key in STEPPER_ONLY and not stepper:
                     continue               # stepper-driver settings: only sent to stepper hardware
                 try:
-                    self._send(number, axis, value)
+                    self._send(key, axis, value)
                 except NotSent as e:
                     return [str(e) + " Preset only partly loaded."]
             elif kind == "store":

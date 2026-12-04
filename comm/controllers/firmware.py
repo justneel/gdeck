@@ -21,6 +21,7 @@ import zlib
 
 from .. import link as L
 from . import dfu, dfu_jump
+from .rts import USB_IDS
 from .rts import protocol as P
 
 CONF = os.path.join(os.path.expanduser("~"), ".config", "gdeck")
@@ -118,7 +119,7 @@ def restore_stock(image, port=None, progress=None, timeout=15.0, sleep=time.slee
     Returns a short description. Raises FirmwareError."""
     progress = progress or (lambda *a: None)
     if not dfu.present():
-        port = port or L.find_port()
+        port = port or L.find_port(USB_IDS)
         if not port:
             raise FirmwareError("no controller on USB")
         link = L.SerialLink(port)
@@ -245,7 +246,7 @@ def install_grblhal(grbl_image, backup, port=None, progress=None, timeout=20.0, 
     progress = progress or (lambda *a: None)
     check_bootloader(backup)
     if not dfu.present():
-        port = port or L.find_port()
+        port = port or L.find_port(USB_IDS)
         if not port:
             raise FirmwareError("no controller on USB")
         link = L.SerialLink(port)
@@ -290,7 +291,7 @@ def install_grblhal(grbl_image, backup, port=None, progress=None, timeout=20.0, 
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         sleep(0.5)
-        p = L.find_port()
+        p = L.find_port(USB_IDS)
         if p:
             link = L.SerialLink(p)
             try:
@@ -306,7 +307,7 @@ def _wait_bootloader(timeout, sleep):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         sleep(0.3)
-        p = L.find_port()
+        p = L.find_port(USB_IDS)
         if not p:
             continue
         link = L.SerialLink(p)

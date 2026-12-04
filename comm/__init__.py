@@ -1,4 +1,5 @@
-"""gDeck communication layer for the Redline (RealTime RTS-1) controller. See docs/comm-layer.md.
+"""gDeck communication layer: controller-neutral G-code, routines and states, plus one package per
+controller in comm/controllers/. See docs/comm-layer.md.
 
     protocol   wire framing, opcodes, reply decoding (no G-code)
     link       serial transport (termios, stdlib only)

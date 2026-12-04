@@ -22,7 +22,7 @@ class Clock:
 
 
 def rig(minutes=30, on=True):
-    store = Store(tempfile.mkdtemp(), rtsx_conf="/nonexistent")
+    store = Store(tempfile.mkdtemp())
     store.set("auto_power_off", on)
     store.set("auto_power_off_min", minutes)
     clock = Clock()
@@ -35,7 +35,7 @@ def machine(state=P.MachState.IDLE, busy=False, spindle=False):
 
 class Defaults(unittest.TestCase):
     def test_on_by_default_30_minutes(self):
-        store = Store(tempfile.mkdtemp(), rtsx_conf="/nonexistent")
+        store = Store(tempfile.mkdtemp())
         self.assertTrue(store.get("auto_power_off"))
         self.assertEqual(store.get("auto_power_off_min"), 30)
 

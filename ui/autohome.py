@@ -9,9 +9,9 @@ sends its cycle stop / abort / G54, and the state may still change), a dialog co
 (Setup > Parameters > Homing, 7 s by default). Unless Cancel is tapped it homes all axes at the
 slow speed only (MachinePanel.home(slow_only=True)), limited per controller (its
 SLOW_HOME_FROM_PARK):
-  stock ("distance"): only the 15 mm slow pass of each axis (comm/controllers/rts/homing.py);
-  grblHAL ("time"): $H with $25 slowed to $24, stopped by a soft reset after a time limit
-  (comm/controllers/grblhal/settings.py slow_home_limit_s; its $H can't skip the search).
+  "distance": only the slow pass of each axis (Setup > Parameters > Homing);
+  "time": the controller's own homing at the slow speed, stopped by a soft reset after the
+  controller's slow_home_limit_s() (for controllers whose homing can't skip the search).
 An axis not where it was parked makes the homing fail; Home all on the Machine screen then homes
 the usual way.
 
@@ -25,7 +25,6 @@ No GTK here (unit-tested); ui/app.py feeds it and shows the dialog.
 import math
 import time
 
-from comm import controllers
 from comm import params as PARAMS
 from comm import state as P
 
@@ -53,21 +52,21 @@ class AutoHome:
 
     def limit_kind(self):
         """"distance", "time" or False: the selected controller's SLOW_HOME_FROM_PARK."""
-        return getattr(controllers.get(controller.name(self.store)), "SLOW_HOME_FROM_PARK", False)
+        return getattr(controller.package(self.store), "SLOW_HOME_FROM_PARK", False)
 
     def supported(self):
         return bool(self.limit_kind())
 
     def time_limit_s(self):
-        """grblHAL: how long the slow $H may run (comm.controllers.grblhal.settings)."""
-        from comm.controllers.grblhal import settings as GS
-        return GS.slow_home_limit_s({k: self.store.get(k) for k in GS.KEYS})
+        """"time" limit: how long the slow homing may run (the controller's slow_home_limit_s)."""
+        ctl = controller.package(self.store)
+        return ctl.slow_home_limit_s({k: self.store.get(k) for k in ctl.CONNECT_KEYS})
 
     def limit_text(self, units="mm"):
         """What limits the movement, for the dialog."""
         if self.limit_kind() == "time":
-            return ("Slow speed only, stopped after %d s (grblHAL searches until it finds the "
-                    "switch, so the time is the limit)." % round(self.time_limit_s()))
+            return getattr(controller.package(self.store), "SLOW_HOME_LIMIT_TEXT",
+                           "Slow speed only, stopped after %d s.") % round(self.time_limit_s())
         xy = PARAMS.value("home.fine_xy", self.store)
         z = PARAMS.value("home.fine_z", self.store)
         f, u = (25.4, '"') if units == "in" else (1.0, " mm")
@@ -89,8 +88,8 @@ class AutoHome:
         m = self.panel.machine
         if m is None or m.routine is not None:
             return False
-        # Stock reports which axes are homed (None: not heard yet). gDeck's grblHAL backend
-        # only knows after its own $H, so None there means not homed.
+        # A distance-limited controller reports which axes are homed (None: not heard yet); a
+        # time-limited one only knows after its own homing, so None there means not homed.
         if m.homed is None and self.limit_kind() != "time":
             return False
         if any(self.panel.homed(a) for a in self.panel.axes()):

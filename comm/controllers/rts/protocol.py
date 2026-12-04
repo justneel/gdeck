@@ -11,6 +11,14 @@ import struct
 # gDeck's controller-neutral vocabulary; stock's numbering is the same, so it's used as is.
 from ...state import AXES, MOTORS, MachState, SysMode, SystemMode  # noqa: F401
 
+# gDeck's state numbers (comm.state) are the stock controller's wire values:
+#   MachState  = byte 1 of STATUS_LITE.
+#   SysMode    = STATUS_LITE's system-mode byte, same numbering as the 0x0A argument (SystemMode).
+#                USB capture (2026-11-16): 0 between moves, 1 right after 0x0A 01, 5 during 0x20
+#                distance moves (homing seeks), 6 during 0x21 velocity jogs; 2-4 and 7 inferred.
+#                RTS-X's own names for these are one off. Don't copy them.
+#   SystemMode = the 0x0A argument.
+
 START, END = 0x01, 0xFF
 
 

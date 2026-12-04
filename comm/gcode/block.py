@@ -12,7 +12,7 @@ class GcodeError(Exception):
 
 class NgcError(GcodeError):
     """A line using #parameters, [expressions] or O-codes (LinuxCNC NGC). Firmware that runs them
-    itself (grblHAL) gets the line as written; see GcodeLayer.translate."""
+    itself (dialect ngc) gets the line as written; see GcodeLayer.translate."""
 
 
 _WORD = re.compile(r"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))")
@@ -65,8 +65,8 @@ def parse(line, line_no=None):
         b.comment = c.strip()
     out, depth, comment = [], 0, []
     for ch in text:
-        # Brackets inside a comment nest: Fusion writes "(ROUGHING OUT RECESS (3))" and stock RTS-X
-        # runs it (owner's file, 2026-11-24). LinuxCNC rejects it; we follow RTS-X.
+        # Brackets inside a comment nest: Fusion writes "(ROUGHING OUT RECESS (3))" (owner's file,
+        # 2026-11-24). LinuxCNC rejects it; gDeck accepts it.
         if ch == "(":
             if depth:
                 comment.append(ch)

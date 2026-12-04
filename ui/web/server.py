@@ -8,14 +8,12 @@ the touchscreen (the 2026-11-15 "upload only" rule, widened only by the stop but
 are not an E-stop: they need the network, the Pi and gDeck working. Anyone on the network can use
 it (owner's choice). Address: http://<pi address>/ (port 80, owner's choice 2026-11-16).
 
-Port 80: the UI runs as rtcnc, which can't listen below 1024, and ufw on the factory image only
-lets in 22, 8000 and 8080. So the server listens on 8000 (as before; stock RTS-X uses 8000 for its
-own web UI, but the two never run at the same time) and at start-up we add a NAT redirect
-80 -> 8000 with `sudo -n iptables` (rtcnc has NOPASSWD sudo, as RTS-X uses for nmcli). The
-redirect happens before ufw's input filter sees the packet, so ufw needs no new rule. The factory
-image already has this rule (/etc/iptables/rules.v4, loaded at boot by netfilter-persistent, for
-RTS-X's web UI on 8000), so normally the check finds it; we only add it (not saved) if it's gone. If it can't be added
-(e.g. on a desktop) the page is still on :8000.
+Ports come from the computer's profile (host/): the server listens on WEB_PORT, and when people
+should type another one (WEB_PUBLIC_PORT, e.g. 80, which a normal user can't listen on) a NAT
+redirect public -> WEB_PORT is added at start-up with `sudo -n iptables` if it isn't there yet
+(not saved). The redirect happens before a firewall's input filter sees the packet, so the
+firewall needs no new rule. If it can't be added (e.g. on a desktop) the page is still on
+WEB_PORT.
 
 Python stdlib only (http.server in a background thread). Files go into the job files (~/gcode).
 Each upload can ask to be loaded on the Run screen ("Load it"); that happens only if no program
@@ -50,13 +48,15 @@ import urllib.parse
 import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import host as _host
+
 from ..files import logic as F
 from . import dav
 from .api import WebError, file_info
 from .page import PAGE
 
-PORT = 8000            # what the server listens on
-PUBLIC_PORT = 80       # what people type (redirected to PORT)
+PORT = _host.current().WEB_PORT               # what the server listens on
+PUBLIC_PORT = _host.current().WEB_PUBLIC_PORT  # what people type (redirected to PORT)
 
 
 def _sudo(args):

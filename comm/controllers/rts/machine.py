@@ -225,12 +225,19 @@ class Machine:
         TODO(hw): RTS-X never sends 0x80 itself (the values seem to arrive unasked); confirm the reply."""
         self.link.write(P.request_all_settings())
 
-    def set_setting(self, number, axis, value):
-        """0x82, as RTS-X sends it from its Settings screen. Refused while a job runs or the machine
-        moves. Changes motion behaviour: air-cut test after changing motor settings."""
+    @property
+    def stepper_drivers(self):
+        """True if the controller drives stepper motors itself (microsteps, currents apply)."""
+        return self.hardware == S.Hardware.STEPPER
+
+    def set_setting(self, key, value, axis=None):
+        """Change a controller-held setting: gDeck store key, value in the store's form, axis index
+        for per-axis settings. Sent as 0x82 (number from settings.KEY_NUM). Refused while a job
+        runs or the machine moves."""
         self._require_idle()
-        self.link.write(P.modify_setting(number, axis, value))
-        self._emit("setting_sent", number=int(number), axis=axis, value=value)
+        number = S.KEY_NUM[key]
+        self.link.write(P.modify_setting(number, axis or 0, S.to_wire(key, value)))
+        self._emit("setting_sent", key=key, axis=axis, value=value)
 
     # ------------------------------------------------------------ G-code in
 

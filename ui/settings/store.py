@@ -1,15 +1,15 @@
-"""Our settings file: ~/.config/gdeck/settings.json. Same keys, units and defaults as RTS-X 1.6.3
-(Settings.MachSettings / Settings.defaults), so RTS-X's own config imports one-to-one.
+"""gDeck's settings file: ~/.config/gdeck/settings.json. gDeck reads no other program's settings;
+an installer may write this file once before gDeck's first start (machine_set_up then true).
 
 Units as stored (always, whatever the display units): lengths mm, speeds mm/min, acceleration
 mm/min^2, rotary (A) values in degrees. axis_microsteps is an index (0 = full .. 6 = 1/64), driver
 currents are raw 0..255 (= 0..5 A), input_inverted is a bitmask.
-
-On first run the file is seeded from RTS-X's config (read only; RTS-X's file is never written).
 """
 import copy
 import json
 import os
+
+from comm.controllers import DEFAULT as DEFAULT_CONTROLLER, RENAMED as RENAMED_CONTROLLERS
 
 AXES = "XYZA"
 
@@ -23,7 +23,7 @@ SCHEMA = {
     "imperial_units": ("bool", False),            # default power-up units
     "final_pass_enabled": ("bool", True),         # Run screen "Deeper final pass" button (ours, 2026-12-01)
     # General > Probe
-    "probe_speed": ("float", 1000.0),             # controller setting #23 (RTS-X MachSettings.probe_speed)
+    "probe_speed": ("float", 1000.0),             # pushed to the controller on connect
     "probe_coarse": ("float", 1000.0),
     "probe_fine": ("float", 100.0),
     "probe_dimensions": ("floats", [54.0, 54.0, 15.0]),
@@ -69,10 +69,10 @@ SCHEMA = {
     "run_current": ("ints", [0, 0, 0, 0]),
     "stall_threshold_coarse": ("ints", [150, 150, 150, 150]),
     "stall_threshold_fine": ("ints", [100, 100, 100, 100]),
-    # Macros: 12 x [name, G-code file path or None] (RTS-X's shape). gDeck's own: never imported
-    # from RTS-X (owner's choice, 2026-11-23; see NOT_FROM_RTSX).
+    # Macros: 12 x [name, G-code file path or None]. Never imported by an installer (owner's choice,
+    # 2026-11-23).
     "macros": ("json", [["Macro%d" % (i + 1), None] for i in range(12)]),
-    # ---- ours only (not in RTS-X) ----
+    # ---- more gDeck settings ----
     "program_end_popup": ("bool", True),          # show "Program complete" when a job ends
     "delete_after_run": ("bool", False),          # Run screen checkbox, remembered
     "trash_days": ("int", 7),                     # empty the trash after this many days (0 = never)
@@ -87,9 +87,8 @@ SCHEMA = {
     "probe_hole_diameter": ("float", 0.0),        # mm, Hole center: approximate hole diameter
     "probe_reverse_spin": ("bool", False),        # ours: bit spins in reverse during X/Y searches
     "probe_reverse_rpm": ("int", 6000),           # rpm for that
-    "spindle_reference": ("float", 0.0),          # mm, as sent with 0x77 (minus the setter reading)
-    "tool_offset": ("float", 0.0),                # mm, last tool length offset (0x52) the controller had
-    "offsets_time": ("float", 0.0),               # epoch s when tool_offset / spindle_reference were current
+    "spindle_reference": ("float", 0.0),          # mm, spindle nose to tool setter (minus the setter reading)
+    "tool_offset": ("float", 0.0),                # mm, last tool length offset the controller had
     "current_tool": ("int", 0),
     "tools": ("json", []),                        # [{"number", "diameter", "name"}] (mm, 0 = not set)
     # tool tracking (ui/tooling.py): any combination, all off = nothing tracked
@@ -110,7 +109,7 @@ SCHEMA = {
     "job_gcode": ("json", {}),
     "home_xy_together": ("bool", True),           # re-homing: X and Y move together near home first
     "load_pause": ("bool", False),                # pause the job when spindle load stays high
-    "load_pause_pct": ("int", 90),                # ... at or above this % (0xD3 torque)
+    "load_pause_pct": ("int", 90),                # ... at or above this % (spindle load)
     "load_retract": ("bool", True),               # ... and raise the bit while paused
     "park_before_power_off": ("bool", False),     # Exit popup checkbox, remembered: park near home first
     "parked_axes": ("str", ""),                   # axes parked near home at the last Exit (quick homing)
@@ -119,21 +118,19 @@ SCHEMA = {
     "mdi_keyboard": ("str", "gcode"),             # MDI typing: 'gcode' keypad | 'full' keyboard
     "auto_power_off": ("bool", True),             # shut down after a while unused (ui/idle.py)
     "auto_power_off_min": ("int", 30),            # ... this many minutes
-    # Which firmware gDeck talks to on the next connect: 'stock' (RealTime, comm.controllers.rts.machine) |
-    # 'grblhal' (comm.controllers.grblhal.machine).
-    "controller_firmware": ("str", "stock"),
+    # Which controller package gDeck talks to on the next connect (comm.controllers.CONTROLLERS).
+    "controller_firmware": ("str", DEFAULT_CONTROLLER),
+    # The machine settings (motors, travel, spindle, ...) are this machine's: set by an installer's
+    # import, a preset, or confirmed in Setup. Until then nothing is pushed and motion stays off,
+    # because built-in defaults are not any real machine's settings.
+    "machine_set_up": ("bool", False),
     # Setup > Parameters (comm/params.py): {key: value} for the ones changed from their default
     "params": ("json", {}),
 }
 
-CONTROLLER_FIRMWARES = ("stock", "grblhal")
-
-# RapidChange ATC parameter defaults (as RTS-X).
+# RapidChange ATC parameter defaults.
 # Debug switches: off again every time gDeck starts (not read back from settings.json).
 NOT_PERSISTED = {"debug_no_spindle", "debug_no_coolant", "debug_trace"}
-
-# Keys RTS-X's config also has that gDeck keeps to itself (never imported).
-NOT_FROM_RTSX = {"macros"}
 
 ATC_DEFAULTS = {
     "coordinates": [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]],
@@ -147,10 +144,6 @@ _LIST = {"bools": bool, "ints": int, "floats": float, "strs": str}
 
 def default_dir():
     return os.path.join(os.path.expanduser("~"), ".config", "gdeck")
-
-
-def rtsx_conf_path():
-    return os.path.join(os.path.expanduser("~"), ".config", "RealTime CNC", "RTS-X.conf")
 
 
 def coerce(key, value):
@@ -195,20 +188,15 @@ def coerce(key, value):
 class Store:
     """All settings in memory + the JSON file. Writes the file on every change (atomic rename)."""
 
-    def __init__(self, directory=None, rtsx_conf=None):
+    def __init__(self, directory=None):
         self.dir = directory or default_dir()
         self.path = os.path.join(self.dir, "settings.json")
         self.values = {k: copy.deepcopy(d) for k, (_kind, d) in SCHEMA.items()}
-        self.imported_from = None
-        self.imported_mtime = 0.0           # RTS-X.conf's mtime at the last import
         self.problems = []                  # what couldn't be read (shown once, logged)
         self._listeners = []
         if os.path.exists(self.path):
             self._load()
         else:
-            conf = rtsx_conf if rtsx_conf is not None else rtsx_conf_path()
-            if conf and os.path.exists(conf):
-                self.import_rtsx(conf)
             self.save()
 
     # ------------------------------------------------------------ access
@@ -254,8 +242,13 @@ class Store:
         except (OSError, ValueError) as e:
             self.problems.append("could not read %s: %s (using defaults)" % (self.path, e))
             return
-        self.imported_from = data.pop("_imported_from", None)
-        self.imported_mtime = float(data.pop("_imported_mtime", 0.0) or 0.0)
+        # Files from before 2026-12-03 mark an import with _imported_from instead.
+        if data.pop("_imported_from", None) and "machine_set_up" not in data:
+            data["machine_set_up"] = True
+        data.pop("_imported_mtime", None)
+        fw = data.get("controller_firmware")
+        if fw in RENAMED_CONTROLLERS:
+            data["controller_firmware"] = RENAMED_CONTROLLERS[fw]
         for k, v in data.items():
             if k not in SCHEMA or k in NOT_PERSISTED:
                 continue
@@ -267,37 +260,8 @@ class Store:
     def save(self):
         os.makedirs(self.dir, exist_ok=True)
         data = dict(self.values)
-        if self.imported_from:
-            data["_imported_from"] = self.imported_from
-            data["_imported_mtime"] = self.imported_mtime
         tmp = self.path + ".tmp"
         with open(tmp, "w") as f:
             json.dump(data, f, indent=1, sort_keys=True)
             f.write("\n")
         os.replace(tmp, self.path)
-
-    def import_rtsx(self, conf_path):
-        """Copy every setting RTS-X's config has into ours (missing ones keep our defaults), except
-        NOT_FROM_RTSX."""
-        from .rtsx_import import read_rtsx_conf
-        keys = set(SCHEMA) - NOT_FROM_RTSX
-        raw, problems = read_rtsx_conf(conf_path, only=keys)
-        self.problems.extend(problems)
-        n = 0
-        for k, v in raw.items():
-            if k not in keys:
-                continue
-            try:
-                self.values[k] = coerce(k, v)
-                n += 1
-            except (TypeError, ValueError) as e:
-                self.problems.append("RTS-X %s" % e)
-        self.imported_from = conf_path
-        try:
-            self.imported_mtime = os.path.getmtime(conf_path)
-        except OSError:
-            self.imported_mtime = 0.0
-        self.save()
-        for fn in list(self._listeners):
-            fn(None, None)
-        return n

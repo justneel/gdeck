@@ -4,19 +4,16 @@ Setup > Network > "Share job files". Off by default. On the Mac: Finder > Go > C
 (Cmd-K), type http://<pi address>/cnc/ and Connect; no password. Anyone on the network can then
 read, add, rename and delete job files while the share is on (same trust as the upload page).
 
-Why WebDAV and not SMB (2026-11-19): the factory Pi image has no Samba (no samba, smbd, ksmbd-tools;
-only the cifs *client* and avahi), and nothing on the Pi runs apt. Samba would mean ~25 bookworm
-arm64 .debs (~30 MB) shipped in the injector and installed with `sudo dpkg -i`, a root daemon, and
-a new ufw rule for port 445: a lasting change to the OS that stock RTS-X never asked for. Finder
-mounts WebDAV natively, and this share is ~500 lines of stdlib served by the upload page's own
-server (port 8000, reached on 80 via the existing redirect), so nothing is installed, no firewall
-rule changes, and nothing runs when our UI isn't running.
+Why WebDAV and not SMB (2026-11-19): SMB needs Samba installed (packages, a root daemon, a firewall
+rule for port 445), a lasting change to the computer's OS. Finder mounts WebDAV natively, and this
+share is ~500 lines of stdlib served by the upload page's own server, so nothing is installed, no
+firewall rule changes, and nothing runs when our UI isn't running.
 
 What it shares and how:
 - Only the job-files folder. URL paths are checked segment by segment ('..', NUL and separators
   refused) and the resolved real path must stay inside it (symlinks can't lead out).
-- Finder's own dot files (._name AppleDouble, .DS_Store, ...) never land in ~/gcode (RTS-X would
-  list '._part.nc' as a job): any path with a segment starting with '.' lives in a side folder
+- Finder's own dot files (._name AppleDouble, .DS_Store, ...) never land in ~/gcode (another program
+  reading that folder would list '._part.nc' as a job): any path with a segment starting with '.' lives in a side folder
   (~/.local/share/gdeck/share-meta), mirrored at the same relative path.
 - Uploads (PUT, also chunked, which Finder uses) go to a hidden '.<name>.gdeck-part' file and are
   renamed into place only when complete, so a half-copied file never appears under its real name.

@@ -1,6 +1,5 @@
 """Setup > Network, without GTK: this Pi's addresses (and the web upload address), and Wi-Fi via
-NetworkManager's nmcli, run with sudo like RTS-X (the rtcnc user has NOPASSWD
-sudo on the factory image). Command runner is injectable for tests.
+NetworkManager's nmcli, run with `sudo -n` (the user needs passwordless sudo for it). Command runner is injectable for tests.
 """
 import socket
 import subprocess

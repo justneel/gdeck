@@ -1,6 +1,6 @@
 """Setup screen (GTK 3): a category rail on the left, one scrolling page per category.
 
-gDeck's own look, not RTS-X's: sections with a small header and hairline-separated rows (name and
+gDeck's own look: sections with a small header and hairline-separated rows (name and
 hint on the left, value on the right), switches for on/off, segmented buttons or a list of
 choices instead of radio buttons, the motor settings as one axis table (X/Y/Z columns). Settings
 the controller holds are marked "Sent to controller" and need it connected.
@@ -15,10 +15,12 @@ import time
 
 from gi.repository import Gtk
 
+from comm import controllers
 from comm import params as PARAMS
 from comm.state import SpindleMode, ToolChangeMode
 
 from .. import widgets as W
+from .. import controller as CTL
 from .. import features
 from ..topbar import TopBar
 from ..tooling import fmt_dia  # noqa: F401
@@ -65,7 +67,7 @@ class SettingsScreen(Gtk.Box):
         self._refreshers = []          # fn() that re-read the store into one widget
         self._busy = False             # set while refreshing: ignore toggled signals
         self.controller_only = []      # widgets needing a connected controller
-        self.stepper_only = []         # rows shown only for stepper hardware (as RTS-X)
+        self.stepper_only = []         # rows shown only for stepper hardware
 
         self.pack_start(TopBar("Setup"), False, False, 0)
         self.banner = W.style(Gtk.Box(spacing=12), "banner", "warn")
@@ -415,8 +417,9 @@ class SettingsScreen(Gtk.Box):
             "" if not ed.connected else
             "Stepper drivers: stall homing, microstepping and currents apply." if ed.stepper_drivers()
             else "External drivers with homing switches: stall, microstepping and current "
-                 "settings don't apply, so they're hidden (as in RTS-X)."))
-        children = [self.section("Axes", table(rows), badge="Sent to controller", head=times),
+                 "settings don't apply, so they're hidden."))
+        children = [self._confirm_section(),
+                    self.section("Axes", table(rows), badge="Sent to controller", head=times),
                     self.section("Travel and homing", table(travel), badge="Sent to controller"),
                     hw,
                     self.section("Homing (gDeck)", self.check(
@@ -434,6 +437,25 @@ class SettingsScreen(Gtk.Box):
                 controller=True)))
         return self.page(*children)
 
+    def _confirm_section(self):
+        """Shown until the machine settings are confirmed as this machine's (store machine_set_up;
+        ui/settings/connect.py): nothing moves before that."""
+        ok = W.button("Settings are right", self._confirm_settings, "yes", help=(
+            "Confirms that the motor, travel, spindle and I/O settings in Setup are this machine's. "
+            "gDeck then sends them to the controller and allows motion."))
+        sec = self.section("Machine settings not confirmed", self.hint(
+            "Motion is off until these settings are this machine's. Load your machine's preset "
+            "(Setup > Backup) or check Machine, Spindle and I/O, then confirm."), ok)
+        sec.show_all()
+        sec.set_no_show_all(True)          # shown / hidden by the refresher only
+        self._refreshers.append(lambda: sec.set_visible(not self.store.get("machine_set_up")))
+        return sec
+
+    def _confirm_settings(self):
+        self.pop.confirm("Confirm machine settings",
+                         "Use these settings for this machine and send them to the controller?",
+                         lambda: self._report(self.ed.confirm_machine_settings()))
+
     def _set_per_minute(self, on):
         self.ed.per_minute = bool(on)
         return None
@@ -442,12 +464,7 @@ class SettingsScreen(Gtk.Box):
 
     def _spindle(self):
         ed, st = self.ed, self.store
-        mode = self.choice([("None: ignore spindle commands in G-code", SpindleMode.IGNORE),
-                            ("Manual: you switch it on and off when asked", SpindleMode.MANUAL),
-                            ("On/off with output 0", SpindleMode.OUTPUT),
-                            ("Redline VFD (RS-485)", SpindleMode.REDLINE),
-                            ("Huanyang VFD (RS-485)", SpindleMode.HUANYANG),
-                            ("PWM (laser or spindle)", SpindleMode.LASER_PWM)],
+        mode = self.choice([(label, SpindleMode(v)) for label, v in CTL.package(st).SPINDLE_MODES],
                            lambda: st.get("spindle_mode"), ed.set_spindle_mode, controller=True)
         delay = self.row("Spin-up delay", self.value_button(
             lambda: "%d s" % st.get("spindle_delay"), "Spin-up delay",
@@ -473,7 +490,7 @@ class SettingsScreen(Gtk.Box):
                            lambda on: st.set("load_pause", bool(on)) and None,
                            hint="When the load (the % on the Run screen) stays at or above the "
                                 "limit for half a second. Not while the spindle is speeding up. "
-                                "Needs a VFD spindle that reports load (Redline / Huanyang).")
+                                "Needs a VFD spindle that reports its load.")
         limit = self.row("Load limit", self.value_button(
             lambda: "%d %%" % st.get("load_pause_pct"), "Load limit",
             "Pause when the spindle load reaches (%, 10 to 100):",
@@ -618,7 +635,7 @@ class SettingsScreen(Gtk.Box):
         rows.append(self.check("Third strike on tool load", lambda: atc()["third_strike"],
                                lambda on: ed.set_atc_value(self.atc_index, "third_strike", on)))
         return self.section("Easy ATC", sel, slots, *rows,
-                            self.hint("RTS-X's ATC setup wizard isn't here yet: it moves the machine."))
+                            self.hint("The ATC setup wizard isn't here yet: it moves the machine."))
 
     # ================================================================ Probe
 
@@ -690,7 +707,7 @@ class SettingsScreen(Gtk.Box):
                          *self._gamepad())
 
     def _gamepad(self):
-        """Gamepad: device, live test, axis and button assignments."""
+        """Gamepad: device, live test, axis and button assignments ."""
         from ..gamepad import ACTIONS, config
         st = self.store
         self.pad_status = W.label("", wrap=True)
@@ -848,7 +865,7 @@ class SettingsScreen(Gtk.Box):
     # ================================================================ Network
 
     def _network(self):
-        """Addresses, the web upload address, the file share, Wi-Fi (nmcli, as RTS-X)."""
+        """Addresses, the web upload address, the file share, Wi-Fi (nmcli)."""
         self.net_info = W.label("", wrap=True)
         self.net_info.set_margin_top(10)
         self.net_info.set_margin_bottom(10)
@@ -986,15 +1003,16 @@ class SettingsScreen(Gtk.Box):
             "Home by itself after a parked shutdown", lambda: st.get("auto_home_after_park"),
             lambda on: st.set("auto_home_after_park", bool(on)) and None,
             hint="Exit > Park near home first, then at power-on once the VFD answers: a %d s "
-                 "countdown, then homing at the slow speed only (stock: only the slow pass; "
-                 "grblHAL: stopped after a time limit)"
-                 % int(PARAMS.value("home.auto_countdown_s", st)))
+                 "countdown, then homing at the slow speed only (%s)"
+                 % (int(PARAMS.value("home.auto_countdown_s", st)),
+                    getattr(CTL.package(st), "SLOW_HOME_NOTE", "not available")))
         firmware = self.row("Controller firmware", self.choice(
-            [("Stock", "stock"), ("grblHAL", "grblhal")],
+            [(controllers.get(n).LABEL, n) for n in controllers.CONTROLLERS],
             lambda: st.get("controller_firmware"),
             lambda v: st.set("controller_firmware", v) and None, segmented=True),
-            "Stock = RealTime's. Must match what's on the controller; takes effect at the next "
-            "connect (restart gDeck). Stock RTS-X puts RealTime's firmware back by itself")
+            " ".join(controllers.get(n).LABEL + ": " + controllers.get(n).HINT
+                     for n in controllers.CONTROLLERS) +
+            " Takes effect at the next connect (restart gDeck).")
         jobs = []
         for key, title, hint in (
                 ("start", "At the start", "Before the file's first line"),
@@ -1096,6 +1114,8 @@ class SettingsScreen(Gtk.Box):
     def _backup(self):
         groups, order = {}, []
         for p in PR.available_presets(show_rotary=features.ROTARY):
+            if not p.available:
+                continue                   # only the machines whose files are installed
             if p.group not in groups:
                 groups[p.group] = []
                 order.append(p.group)
@@ -1106,11 +1126,10 @@ class SettingsScreen(Gtk.Box):
             if p.available:
                 self.controller_only.append(b)
             groups[p.group].append(self.row(p.label, b))
-        hint = self.hint("Machine presets are RealTime's own files, read from the installed RTS-X "
-                         "(%s). Loading one replaces the motor, travel and homing settings."
-                         % PR.presets_dir())
-        if not any(p.available for p in PR.available_presets()):
-            hint.set_text("No presets found: RTS-X's files aren't at %s." % PR.presets_dir())
+        hint = self.hint("Presets are read from %s. Loading one replaces the motor, travel and "
+                         "homing settings." % PR.presets_dir())
+        if not groups:
+            hint.set_text("No machine presets installed (%s)." % PR.presets_dir())
         return self.page(*[self.section(g, *groups[g], badge="Sent to controller") for g in order],
                          hint)
 

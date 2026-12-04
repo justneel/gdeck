@@ -1,70 +1,59 @@
-"""Settings > Load Defaults: RealTime's machine presets.
+"""Settings > Load Defaults: machine presets.
 
-The preset files are RealTime's (RTS1/_internal/defaults/onefinity/*.json), so they are read from the
-installed stock RTS-X at run time, never copied into this repo. On the Pi that is
-/home/rtcnc/rtcnc/RTS1, next to gdeck/; GDECK_RTS1_DIR overrides it (desktop runs).
+A preset is a JSON file in gDeck's preset folder, ~/.config/gdeck/presets/<folder>/<file>
+(GDECK_PRESETS_DIR overrides the folder, for desktop runs). MACHINES lists the buttons; add a machine
+by adding rows and putting its files there. Format: {"motor_settings": [{"axis": "X", ...FIELDS},
+...], "jog_settings": {...}} (same as the vendor's own files where they come from one; an
+installer may copy those in, e.g. the Redline installer copies Onefinity's).
 
-How they are loaded:
-  - the whole file is checked before anything is sent (RTS-X sends axis by axis and can stop halfway);
-  - a preset's axis_microsteps is the factor RTS-X sends to the controller, so we store log2 of it
-    (RTS-X stores the factor as its combo index, so its display can disagree with the controller).
+The whole file is checked before anything is sent. axis_microsteps in a file is the microstep
+factor; the store keeps log2 of it.
 """
 import json
 import os
 
-from comm.controllers.rts.settings import Num
-
 from .editor import CURRENT_MAX_A, log2_index
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-
-# (group, button label, file) in RTS-X's order.
-BUTTONS = [
-    ("Apprentice Series", "Apprentice", "apprentice.json"),
-    ("ELITE Gen1 Series", 'Woodworker X35 32"x32"', "elite_woodworker_X35.json"),
-    ("ELITE Gen1 Series", 'Woodworker X50 32"x32"', "elite_woodworker_X50.json"),
-    ("ELITE Gen1 Series", 'Journeyman 48"x32"', "elite_journeyman.json"),
-    ("ELITE Gen1 Series", 'Foreman 48"x48"', "elite_foreman.json"),
-    ("ELITE Gen2 Series", 'Woodworker 33"x33"', "elite_woodworker_gen2.json"),
-    ("ELITE Gen2 Series", 'Journeyman 49"x33"', "elite_journeyman_gen2.json"),
-    ("ELITE Gen2 Series", 'Foreman 49"x49"', "elite_foreman_gen2.json"),
-    ("Rotary", "Revolution Elite", "elite_rotary.json"),
+# (folder, group, button label, file)
+MACHINES = [
+    ("onefinity", "Onefinity Apprentice Series", "Apprentice", "apprentice.json"),
+    ("onefinity", "Onefinity ELITE Gen1 Series", 'Woodworker X35 32"x32"', "elite_woodworker_X35.json"),
+    ("onefinity", "Onefinity ELITE Gen1 Series", 'Woodworker X50 32"x32"', "elite_woodworker_X50.json"),
+    ("onefinity", "Onefinity ELITE Gen1 Series", 'Journeyman 48"x32"', "elite_journeyman.json"),
+    ("onefinity", "Onefinity ELITE Gen1 Series", 'Foreman 48"x48"', "elite_foreman.json"),
+    ("onefinity", "Onefinity ELITE Gen2 Series", 'Woodworker 33"x33"', "elite_woodworker_gen2.json"),
+    ("onefinity", "Onefinity ELITE Gen2 Series", 'Journeyman 49"x33"', "elite_journeyman_gen2.json"),
+    ("onefinity", "Onefinity ELITE Gen2 Series", 'Foreman 49"x49"', "elite_foreman_gen2.json"),
+    ("onefinity", "Rotary", "Onefinity Revolution Elite", "elite_rotary.json"),
 ]
 
 AXIS_INDEX = {"X": 0, "Y": 1, "Z": 2, "A": 3}
 
-# preset key -> (0x82 number or None for Pi-side, store key, type). Order = RTS-X's.
+# preset key -> (sent to the controller (True) or gDeck-side (False), store key, type)
 FIELDS = [
-    ("axis_reversed", Num.AXIS_REVERSED, "axis_reversed", "bool"),
-    ("axis_microsteps", Num.MICROSTEPS, "axis_microsteps", "microsteps"),
-    ("axis_resolution", Num.RESOLUTION, "axis_resolution", "float"),
-    ("axis_velocity", Num.MAX_VELOCITY, "axis_velocity", "float"),
-    ("axis_acceleration", Num.ACCELERATION, "axis_acceleration", "float"),
-    ("axis_min_travel", Num.MIN_TRAVEL, "axis_min_travel", "float"),
-    ("axis_max_travel", Num.MAX_TRAVEL, "axis_max_travel", "float"),
-    ("axis_home_coarse", None, "axis_home_coarse", "float"),
-    ("axis_home_fine", None, "axis_home_fine", "float"),
-    ("axis_home_position", Num.HOME_POSITION, "axis_home_position", "float"),
+    ("axis_reversed", True, "axis_reversed", "bool"),
+    ("axis_microsteps", True, "axis_microsteps", "microsteps"),
+    ("axis_resolution", True, "axis_resolution", "float"),
+    ("axis_velocity", True, "axis_velocity", "float"),
+    ("axis_acceleration", True, "axis_acceleration", "float"),
+    ("axis_min_travel", True, "axis_min_travel", "float"),
+    ("axis_max_travel", True, "axis_max_travel", "float"),
+    ("axis_home_coarse", False, "axis_home_coarse", "float"),
+    ("axis_home_fine", False, "axis_home_fine", "float"),
+    ("axis_home_position", True, "axis_home_position", "float"),
 ]
 OPTIONAL = [
-    ("stall_threshold_coarse", None, "stall_threshold_coarse", "int"),
-    ("stall_threshold_fine", None, "stall_threshold_fine", "int"),
-    ("hold_current", Num.HOLD_CURRENT, "hold_current", "amps"),
-    ("run_current", Num.RUN_CURRENT, "run_current", "amps"),
+    ("stall_threshold_coarse", False, "stall_threshold_coarse", "int"),
+    ("stall_threshold_fine", False, "stall_threshold_fine", "int"),
+    ("hold_current", True, "hold_current", "amps"),
+    ("run_current", True, "run_current", "amps"),
 ]
 JOG_KEYS = ["slow_jog", "med_jog", "fast_jog", "ultra_jog"]
 
 
-def rts1_dir():
-    env = os.environ.get("GDECK_RTS1_DIR")
-    if env:
-        return env
-    # installed: /home/rtcnc/rtcnc/gdeck/ui/settings/presets.py -> /home/rtcnc/rtcnc/RTS1
-    return os.path.normpath(os.path.join(HERE, "..", "..", "..", "RTS1"))
-
-
 def presets_dir():
-    return os.path.join(rts1_dir(), "_internal", "defaults", "onefinity")
+    return os.environ.get("GDECK_PRESETS_DIR") or \
+        os.path.join(os.path.expanduser("~"), ".config", "gdeck", "presets")
 
 
 class Preset:
@@ -80,9 +69,9 @@ class Preset:
             return json.load(f)
 
     def plan(self):
-        """-> steps, in RTS-X's order: ("send", 0x82 number, axis, value) or
-        ("store", key, index or None, value); ("jog", "jog_speeds", None, {index: speed}).
-        Raises ValueError (with RTS-X's message) if the file is incomplete."""
+        """-> steps: ("send", store key, axis or None, value) for the controller,
+        ("store", key, index or None, value), ("jog", "jog_speeds", None, {index: speed}); values in
+        the store's form. Raises ValueError if the file is incomplete."""
         try:
             data = self.load()
         except (OSError, ValueError) as e:
@@ -98,19 +87,19 @@ class Preset:
             if axis == 3:
                 if "rotary_enable" not in m:
                     raise ValueError("Missing rotary enable parameter in defaults")
-                out.append(("send", Num.ROTARY_ENABLE, 0, 1 if m["rotary_enable"] else 0))
+                out.append(("send", "rotary_enable", None, bool(m["rotary_enable"])))
                 out.append(("store", "rotary_enable", None, bool(m["rotary_enable"])))
-            for name, number, key, kind in FIELDS + OPTIONAL:
+            for name, sent, key, kind in FIELDS + OPTIONAL:
                 if name not in m:
-                    if (name, number, key, kind) in OPTIONAL:
+                    if (name, sent, key, kind) in OPTIONAL:
                         continue
                     raise ValueError("Missing %s parameter in defaults" % name)
                 try:
-                    wire, stored = _convert(kind, m[name])
+                    stored = _convert(kind, m[name])
                 except (TypeError, ValueError):
                     raise ValueError("Bad %s value in defaults: %r" % (name, m[name]))
-                if number is not None:
-                    out.append(("send", number, axis, wire))
+                if sent:
+                    out.append(("send", key, axis, stored))
                 out.append(("store", key, axis, stored))
         jog = data.get("jog_settings")
         if isinstance(jog, dict):
@@ -121,26 +110,25 @@ class Preset:
 
 
 def _convert(kind, v):
-    """-> (value sent to the controller, value stored)."""
+    """File value -> the store's form."""
     if kind == "bool":
-        return (1 if v else 0), bool(v)
+        return bool(v)
     if kind == "float":
-        return float(v), float(v)
+        return float(v)
     if kind == "int":
-        return int(v), int(v)
+        return int(v)
     if kind == "microsteps":
-        return int(v), log2_index(int(v))
+        return log2_index(int(v))
     if kind == "amps":
-        raw = max(0, min(255, int(round(float(v) / CURRENT_MAX_A * 255))))
-        return raw, raw
+        return max(0, min(255, int(round(float(v) / CURRENT_MAX_A * 255))))
     raise ValueError(kind)
 
 
 def available_presets(show_rotary=True):
     d = presets_dir()
     out = []
-    for group, label, fn in BUTTONS:
+    for folder, group, label, fn in MACHINES:
         if group == "Rotary" and not show_rotary:
             continue
-        out.append(Preset(group, label, os.path.join(d, fn)))
+        out.append(Preset(group, label, os.path.join(d, folder, fn)))
     return out

@@ -16,6 +16,8 @@ class Dialect:
     work_offsets: int          # G54.. count
     note: str = ""
     ngc: bool = False          # firmware runs #parameters / expressions / O-codes itself
+    split_t_m6: bool = False   # "T3 M6" must be sent as "T3", then "M6"
+    feed_after_m6: bool = False  # the firmware forgets F over a tool change: send it again after M6
 
     def is_native(self, code):
         return code in self.native
@@ -27,4 +29,5 @@ def load(path):
         d = json.load(f)
     return Dialect(firmware=d["firmware"], native=frozenset(d["native"]),
                    words=frozenset(d["words"]), max_line=d["max_line"],
-                   work_offsets=d["work_offsets"], note=d.get("note", ""), ngc=d.get("ngc", False))
+                   work_offsets=d["work_offsets"], note=d.get("note", ""), ngc=d.get("ngc", False),
+                   split_t_m6=d.get("split_t_m6", False), feed_after_m6=d.get("feed_after_m6", False))

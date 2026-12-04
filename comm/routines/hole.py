@@ -1,5 +1,5 @@
 """Hole center: find the center of a round hole by touching its wall, and set X0 Y0 there.
-Ours (RTS-X has no such probe). Needs a conductive workpiece (or a hole in a conductive block):
+Needs a conductive workpiece (or a hole in a conductive block):
 probe clip on the bit, ground lead on the workpiece.
 
 The user jogs the bit into the hole, roughly in the middle, below the top edge. Then, at the
@@ -9,7 +9,7 @@ height it was left at:
      center line, so after this X is exact (wherever Y was).
   2. Y pass, the same, from that X: gives the exact Y center and the real Y diameter.
   3. X pass again from the center: the real X diameter (the first pass only measured a chord).
-  4. Move to the center; 0x13 sets X0 and Y0 there. Z is not touched; the bit stays in the hole.
+  4. Move to the center; G10 L20 sets X0 and Y0 there. Z is not touched; the bit stays in the hole.
 Diameter = distance between the bit centers at the two touches + the tool diameter. The tool
 diameter cancels out of the center, so a wrong one only spoils the reported size.
 
@@ -46,7 +46,7 @@ class HoleCenter(Routine):
         self.search = self.hole_diameter
         self.probe_result = None
         self.shifts = {}                      # axis -> new work position minus the old, mm
-        self.results = {}                # axis letter -> value set with 0x13
+        self.results = {}                # axis letter -> value set (G10 L20)
         self.diameters = {}              # axis letter -> measured diameter, mm
         self.center = None               # machine (x, y) of the center
         self.pass_i = 0

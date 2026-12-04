@@ -196,7 +196,7 @@ class ThreadedAppTests(unittest.TestCase):
         self.win = Gtk.OffscreenWindow()
         self.win.set_size_request(1080, 1920)
         self.app = App(fake=True, store_dir=tempfile.mkdtemp(), window=self.win,
-                       rtsx_conf="/nonexistent", web=False, threaded=True)
+                       web=False, threaded=True)
         self.events = []
         orig = self.app._machine_event
 

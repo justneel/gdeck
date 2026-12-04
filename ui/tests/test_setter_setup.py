@@ -34,7 +34,7 @@ class Rig:
         self.machine = Machine(self.fake, clock=self.clock,
                                on_event=lambda k, **i: self.panel.on_event(k, **i)) \
             if connected else None
-        self.store = Store(tempfile.mkdtemp(prefix="gdeck-setter-"), rtsx_conf="/nonexistent")
+        self.store = Store(tempfile.mkdtemp(prefix="gdeck-setter-"))
         self.store.set("toolset_location", [1.0, 2.0, -3.0])
         self.panel = MachinePanel(lambda: self.machine, self.store)
         self.wiz = SetterSetup(self.panel, self.store)

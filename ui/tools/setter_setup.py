@@ -7,8 +7,8 @@ Steps:
      (toolset_location[2], where the routine starts its search down)
   4. lower Z until the bit is just above the setter and center it: this machine X/Y is saved
   5. done: toolset_location = [X, Y, Z start] (machine mm, rounded to 3 decimals)
-The machine must be homed and ready. It only saves at the last step; Cancel keeps
-the old position. Also:
+Needs the machine homed and ready to start, and only saves at the last step; Cancel keeps the old
+position. It also:
   - has Back;
   - waits for motion to stop before Next (a position read mid-jog would be wrong);
   - refuses a start height below the height where the bit was "just above the setter" in step 4
@@ -52,7 +52,7 @@ class SetterSetup:
     # ------------------------------------------------------------ state
 
     def not_ready(self):
-        """Why the wizard can't start, or None."""
+        """Why the wizard can't start, or None (needs: homed and ready)."""
         m = self.machine
         if m is None or m.status["state"] is None:
             return "Not connected."

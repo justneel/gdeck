@@ -1,20 +1,20 @@
-"""Pi-driven machine routines: homing, probing (corners, hole center), tool setter, manual tool change.
+"""gDeck-driven machine routines: probing (corners, hole center), tool setter, manual tool change.
 
-gDeck runs these on the Pi, not in the controller: it switches the controller into a
-"system mode" (0x0A), then moves it step by step (0x25 move to machine position, 0x20 move by a
-distance), reading back STEPPERS_STARTED / STOPPED, probe / tool setter status codes, home
-switches and machine position, with a timeout on each step.
+gDeck runs these, not the controller: it puts the controller into a "system mode", then moves it
+step by step, reading back when moves start and stop, probe / tool setter results and machine
+position, with a timeout on each step. Their tunable numbers (distances, speeds, timeouts) are in
+comm/params.py (Setup > Parameters).
 
 Use: machine.run_routine(Homing(settings, "all")); Machine.poll() steps it; when it finishes the
 machine emits routine_done(name, ok, message). `settings` is anything with get(key) using
 ui.settings.store keys (mm, mm/min).
 
 What they send: G-code wherever G-code has the step (machine.routine_gcode(): G53 moves, G91
-moves, G38.x probing, G10 L20, G43.1, M3/M4/M5). The backend runs it: grblHAL as is, stock through
-comm/controllers/rts/routine_gcode.py, which turns each line into the frames RTS-X sends. Only what has no G-code
-goes through other Machine calls: system mode (routine_mode), which probe input a G38 uses
-(select_probe), position / spindle / offset refreshes, spindle reference and tool diameter.
-Homing's switch handling (stock only; grblHAL homes with $H) still sends its own frames.
+moves, G38.x probing, G10 L20, G43.1, M3/M4/M5). The selected controller runs it its own way
+(as written, or translated: comm/controllers/<name>/). Only what has no G-code goes through other
+Machine calls: system mode (routine_mode), which probe input a G38 uses (select_probe), position /
+spindle / offset refreshes, spindle reference and tool diameter. Homing is the controller's own
+(Machine.homing_routine).
 
 ALL OF THESE MOVE THE MACHINE: air-cut test with the spindle unplugged before real use.
 """
@@ -92,8 +92,8 @@ class Routine:
             self.leave()
 
     def leave(self):
-        """What to send at the end. RTS-X: sysModeExit after every routine. Ours: the spindle
-        goes off first if a reverse spin is still on (failure, abort)."""
+        """What to send at the end: leave system mode; the spindle goes off first if a reverse
+        spin is still on (failure, abort)."""
         self.spin_stop()
         self.m.routine_mode(None)
 
@@ -195,11 +195,10 @@ class Routine:
         else:
             self.gcode("M%d S%s" % (4 if reverse else 3, _num(rpm)))
 
-    # ------------------------------------------------------------ reverse spin (ours, not RTS-X)
+    # ------------------------------------------------------------ reverse spin
     # "Spin the bit in reverse for X/Y probing": the bit turns backwards (so it can't cut) only
     # while it moves toward the face; the spindle-off goes out the moment the probe touches.
-    # Same opcodes as RTS-X's manual spindle (0x74 speed, 0x72 reverse, 0x73 off); RTS-X's tool
-    # change also drives the spindle in system mode. Speed check uses SPINDLE_CURRENT (0xD3).
+    # The speed check uses the spindle speed the controller reports.
 
     def spin_ready(self):
         """Call before an X/Y search move: True once the bit turns in reverse at speed (or no
@@ -247,13 +246,26 @@ class Routine:
     def cfg(self, key):
         return self.settings.get(key)
 
+    def travel(self, axis):
+        """(low end, high end) of `axis`'s travel in machine coordinates, whatever order the
+        min / max travel settings hold them in."""
+        a, b = self.cfg("axis_min_travel")[axis], self.cfg("axis_max_travel")[axis]
+        return min(a, b), max(a, b)
+
+    def z_top(self):
+        """Machine Z of the top of Z's travel (+Z is up, as in G-code)."""
+        return self.travel(2)[1]
+
+    def z_bottom(self):
+        return self.travel(2)[0]
+
     def param(self, key):
         """A Setup > Parameters value (comm.params), stored units."""
         return PARAMS.value(key, self.settings)
 
 
 def _num(v):
-    """Routine numbers: enough digits that the stock frames (float32) don't change."""
+    """Routine numbers: up to 6 decimals (as precise as a float32), never "-0"."""
     s = ("%.6f" % float(v)).rstrip("0").rstrip(".")
     return s if s not in ("", "-0") else "0"
 

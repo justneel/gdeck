@@ -1,4 +1,5 @@
-"""What the G-code layer produces. The machine executor (comm.controllers.rts.machine) carries these out.
+"""What the G-code layer produces. The selected controller's Machine (comm/controllers/<name>/)
+carries these out.
 
 The executor never looks at G-code text except to put a Line on the wire; all G-code
 knowledge stays in comm.gcode.
@@ -9,7 +10,7 @@ from typing import Callable, Union
 
 @dataclass(frozen=True)
 class Line:
-    """Native G-code: MDI (0x40) or streamed program line (0x41), exactly this text."""
+    """Native G-code: an MDI or streamed program line, exactly this text."""
     text: str
 
 

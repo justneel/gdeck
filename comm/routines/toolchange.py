@@ -1,7 +1,7 @@
 """Manual tool change, for an M6 in a program or from the Tools screen.
 
 Sequence:
-  Z up to machine 0 -> spindle off (wait until it stops) -> **user confirms the machine is clear**
+  Z up to the top of its travel -> spindle off (wait until it stops) -> **user confirms the machine is clear**
   -> XY to manual_toolchange_location, then down to its Z -> **user changes the tool, taps Done**
   -> tool setter measures it (when the tool setter is enabled) and sets the tool offset ->
   (in a program) Z up, back to where the program stopped, spindle back on at its speed (waits
@@ -13,11 +13,10 @@ machine will move rapidly, confirm it's clear", then "change the tool". `next_la
 the prompts call the tools (the UI passes tool names, or "the new bit" when it doesn't track
 tool numbers); `chosen_tool` is where the UI records which listed tool the user put in.
 
-Notes:
-  - Without a tool setter (toolset_enable off) the measurement is
-    skipped and `needs_z_reprobe` is set so the UI can tell the user to re-probe Z.
-  - Every step has a timeout, except the two user waits.
-TODO(hw): that the controller resumes the program on 0x0B after a TOOLCHANGE_REQUEST.
+Without a tool setter (toolset_enable off) the measurement is skipped and `needs_z_reprobe` is set
+so the UI can tell the user to re-probe Z. Every step has a timeout except the two user waits.
+TODO(hw): that the controller resumes the program when the routine leaves system mode after a
+tool change request.
 MOVES THE MACHINE: air-cut test with the spindle unplugged first.
 """
 from . import Routine
@@ -99,7 +98,7 @@ class ManualToolChange(Routine):
                 pass                           # already there: no raise, no warning
             elif mp[2] != 0:
                 self.status = "Raising tool."
-                self.move_to(mp[0], mp[1], 0.0, mp[3])
+                self.move_to(mp[0], mp[1], self.z_top(), mp[3])
             self.state = "SAFE_Z"
             self.set_timeout(5, "Failed to reach safe Z height")
         elif st == "SAFE_Z":
@@ -132,7 +131,7 @@ class ManualToolChange(Routine):
                 self.state = "WAIT_LOWER"
                 return
             if mp[0] != loc[0] or mp[1] != loc[1]:
-                self.move_to(loc[0], loc[1], 0.0, mp[3])
+                self.move_to(loc[0], loc[1], self.z_top(), mp[3])
             self.state = "WAIT_POS"
             self.set_timeout(10, "Failed to reach tool change position")
         elif st == "WAIT_POS":
@@ -184,7 +183,7 @@ class ManualToolChange(Routine):
             if self.need_pos():
                 return
             if mp[2] != 0:
-                self.move_to(mp[0], mp[1], 0.0, mp[3])
+                self.move_to(mp[0], mp[1], self.z_top(), mp[3])
             self.state = "RETURN_WAIT"
             self.set_timeout(5, "Failed to raise Z axis to safe position")
         elif st == "RETURN_WAIT":

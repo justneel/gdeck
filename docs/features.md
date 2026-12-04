@@ -93,6 +93,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 
 | Feature | Status |
 | --- | --- |
+| Own settings, separate from stock (2026-12-03): the first start copies stock RTS-X's settings (and tool offset, spindle reference, Onefinity presets) once; after that a change in either app stays in that app. Until the machine settings are confirmed (that copy, or Setup → Machine → "Settings are right") motion stays off | ⬜ |
 | Home all: option to keep the previous work zero | ⬜ |
 | Re-homing: X and Y travel home together, then each homes as usual (Setup → Machine; only when the machine is still homed) | ⬜ |
 | Exit → one card, Cancel / Shut down (green, right; no Reboot, no second question, owner 2026-12-03) | ⬜ |
@@ -155,7 +156,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 ## Not supported (use stock RTS-X for these)
 
 - **RapidChange / Easy ATC.** Jobs with tool changes are refused when the tool change mode is set
-  to RapidChange in RTS-X.
+  to RapidChange.
 - **Rotary (A) axis.**
 - **Start from line / jump to line** (hidden; modal state isn't restored yet), and **restoring a
   job** after a power loss or communication error.

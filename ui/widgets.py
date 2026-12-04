@@ -89,7 +89,7 @@ button.jog.compact { min-width: 150px; min-height: 92px; }
 button.jog.compact label { font-size: 38px; }
 button.stop { background-color: #b3362c; border-color: #b3362c; }
 button.stop label { font-size: 32px; font-weight: bold; }
-/* Setup: category rail, sections, rows, switches (gDeck's own look, not RTS-X's frames) */
+/* Setup: category rail, sections, rows, switches (gDeck's own look) */
 .rail { background-color: #1d2227; }
 button.railitem { background-color: #1d2227; border: none; border-left: 6px solid #1d2227;
                   border-radius: 0; min-height: 84px; padding: 0 18px; }
@@ -249,7 +249,7 @@ DRAG_SCROLL_PX = 14   # a finger that moves this far is scrolling, not tapping
 
 
 def drag_scroll(sw):
-    """One-finger scrolling for a Gtk.ScrolledWindow. The Redline's touchscreen reaches GTK as a
+    """One-finger scrolling for a Gtk.ScrolledWindow. A touchscreen may reach GTK as a
     mouse, so a finger drag is a mouse drag (no scrolling) and only a two-finger swipe scrolled
     (owner, 2026-11-24). Once a press moves DRAG_SCROLL_PX vertically the drag scrolls the page and
     is claimed, which cancels the press on the button underneath (no accidental tap)."""

@@ -362,7 +362,7 @@ class RunScreen(Gtk.Overlay):
             load = m.spindle.get("load")
             text = ("%d rpm" % rpm) if on else "off"
             if on and load is not None:
-                text += " · load %d %%" % round(load)       # RTS-X's torque bar, as a number
+                text += " · load %d %%" % round(load)       # spindle load, as a number
             self.spindle_lbl.set_text(text)
             W.set_class(self.spindle_lbl, "danger", bool(on and load is not None and load >= 90))
             self.feed_ov.set_text("%d %%" % m.overrides[0])

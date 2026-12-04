@@ -1,9 +1,9 @@
 """Job files, the USB stick and the trash, without GTK (unit-tested).
 
-Where things are (same places as RTS-X, so both UIs see the same files):
-  job files   ~/gcode               (RTS-X FileManagerWidget / WebSocketServer)
-  USB stick   /media/usb            (autofs on the Pi; other /media/* mounts are listed too)
-  trash       ~/.local/share/gdeck/trash  (ours; RTS-X has no trash and never looks here)
+Where things are:
+  job files   ~/gcode
+  USB stick   /media/usb            (other /media/* mounts are listed too)
+  trash       ~/.local/share/gdeck/trash
 GDECK_JOB_DIR / GDECK_USB_DIRS / GDECK_TRASH_DIR override them (tests, desktop runs).
 
 Files can also arrive while the screen is open (upload page, the Mac's network drive, ui/web/dav.py):

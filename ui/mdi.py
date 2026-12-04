@@ -101,7 +101,7 @@ class MdiModel:
         return None
 
     def stop(self):
-        """Abort the running line (0x03: the controller drops the move)."""
+        """Abort the running line (the controller drops the move)."""
         m = self.panel.machine
         if m is not None:
             m.abort()

@@ -48,7 +48,7 @@ class Rig:
         self.clock = Clock()
         self.events = []
         self.machine = Machine(self.fake, clock=self.clock, on_event=self._event)
-        self.store = Store(os.path.join(self.tmp, "cfg"), rtsx_conf="/nonexistent")
+        self.store = Store(os.path.join(self.tmp, "cfg"))
         for k, v in store.items():
             self.store.set(k, v)
         self.trash = F.Trash(os.path.join(self.tmp, "trash"), clock=lambda: 1000.0 + self.clock.t)

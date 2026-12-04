@@ -1,7 +1,6 @@
 """The Files screen: job files, USB stick and trash. GTK layout; file operations are logic.py.
 
-Owner's request: bigger text and more space between files than RTS-X (one finger covered two rows
-there). Rows here are 104 px tall, 34 px names, with a gap between them. Tap a row to select it:
+Owner's request: big text and space between files (one finger mustn't cover two rows). Rows here are 104 px tall, 34 px names, with a gap between them. Tap a row to select it:
 the card at the bottom shows its size, lines, run time and tools, and what you can do with it.
 
 The list follows the folder while it's shown (files dropped on the Mac's network drive or sent from

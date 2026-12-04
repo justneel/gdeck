@@ -121,7 +121,7 @@ class GcodeLayer:
 
     def _ngc(self, line):
         """A #parameter / expression / O-code line for firmware that runs NGC itself: sent as
-        written (comments and spaces kept; grblHAL parses them). Modal state isn't tracked through
+        written (comments and spaces kept; the firmware parses them). Modal state isn't tracked through
         it, so the preview may not show its moves."""
         text = line.strip()
         if len(text) > self.dialect.max_line:
@@ -135,9 +135,8 @@ class GcodeLayer:
         if len(block.clean) > self.dialect.max_line:
             raise GcodeError(f"line longer than {self.dialect.max_line} characters")
         state.apply(block)
-        if "M6" in block.codes and "T" in block.words and len(block.words) == 1 and \
-                len(block.codes) == 1:
-            # "T3 M6" on one line breaks RTS-X tool changes (forum); send T, then M6.
+        if self.dialect.split_t_m6 and "M6" in block.codes and "T" in block.words and \
+                len(block.words) == 1 and len(block.codes) == 1:
             return [actions.Line("T%d" % int(block.words["T"])), actions.Line("M6")]
         return [actions.Line(block.clean)]
 
@@ -173,10 +172,8 @@ class GcodeLayer:
                 prog.errors.append(GcodeError(label + e.msg, n, text) if label else e)
                 continue
             if acts:
-                if any(isinstance(a, actions.Line) and _has_m6(a.text) for a in acts) \
-                        and st.feed is not None:
-                    # RTS-X re-sends the last F word after an M6 line (the controller
-                    # forgets it over a tool change).
+                if self.dialect.feed_after_m6 and st.feed is not None and \
+                        any(isinstance(a, actions.Line) and _has_m6(a.text) for a in acts):
                     acts = acts + [actions.Line("F" + _fmt(st.feed))]
                 prog.steps.append((n, acts))
         prog.end_state = st

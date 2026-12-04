@@ -1,12 +1,12 @@
 """The Tools screen's behaviour, without GTK (unit-tested): current tool and its length, the tool
 setter, manual tool change, a small tool table, the spindle, and the 4 outputs.
 
-Tool length (as RTS-X): the spindle reference is measured once with no tool in the
-spindle; a tool's offset = reference + tool setter reading, sent with 0x52.
+Tool length: the spindle reference is measured once with no tool in the spindle; a tool's
+offset = reference + tool setter reading, sent to the controller.
 
 Which tool is in the spindle, names, diameters and the tool-change modes: ui/tooling.py.
 
-Outputs: the 4 controller outputs (0x30), with the labels from Setup > I/O. "On at start-up"
+Outputs: the 4 controller outputs, with the labels from Setup > I/O. "On at start-up"
 (Setup > I/O) switches an output on every time this UI connects to the controller, e.g. the
 power for a VFD. The E-stop doesn't touch the outputs (owner's wiring); neither do we.
 """

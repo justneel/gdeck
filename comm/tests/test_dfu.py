@@ -16,7 +16,7 @@ sys.path.insert(0, ROOT)
 
 from comm.controllers import dfu, firmware as F                  # noqa: E402
 from comm.controllers.rts.fake import FakeController                 # noqa: E402
-from comm.controllers.grblhal.fake import FakeGrbl                  # noqa: E402
+from comm.controllers.rtsce.fake import FakeRtsce as FakeGrbl  # noqa: E402
 
 BACKUP = os.path.join(ROOT, "work", "stock-flash.bin")
 APP = os.path.join(ROOT, "work", "1.6.3", "unpacked", "RTS1", "_internal", "fw", "RTS-1.bin")
@@ -152,7 +152,7 @@ class Restore(unittest.TestCase):
         grbl.close = lambda: None
         saved = (L.find_port, L.SerialLink, dfu.present, dfu.LibusbTransport)
         try:
-            L.find_port = lambda: "/dev/ttyACM0"
+            L.find_port = lambda *_: "/dev/ttyACM0"
             L.SerialLink = lambda port: grbl
             dfu.present = lambda: grbl.entered_dfu
             rom.close = lambda: None
@@ -176,7 +176,7 @@ class Restore(unittest.TestCase):
         ctl.close = lambda: None
         saved = (L.find_port, L.SerialLink, dfu.present)
         try:
-            L.find_port = lambda: "/dev/ttyACM0"
+            L.find_port = lambda *_: "/dev/ttyACM0"
             L.SerialLink = lambda port: ctl
             dfu.present = lambda: False
             msg = F.restore_stock(b"", sleep=lambda s: None)
@@ -355,7 +355,7 @@ class Install(unittest.TestCase):
 
         saved = (L.find_port, L.SerialLink, dfu.present, dfu.LibusbTransport)
         try:
-            L.find_port = lambda: None if present() else "/dev/ttyACM0"
+            L.find_port = lambda *_: None if present() else "/dev/ttyACM0"
             L.SerialLink = link
             dfu.present = present
             dfu.LibusbTransport = lambda: rom
@@ -382,7 +382,7 @@ class Install(unittest.TestCase):
         grbl.close = lambda: None
         saved = (L.find_port, L.SerialLink, dfu.present)
         try:
-            L.find_port = lambda: "/dev/ttyACM0"
+            L.find_port = lambda *_: "/dev/ttyACM0"
             L.SerialLink = lambda port: grbl
             dfu.present = lambda: False
             msg = F.install_grblhal(F.check_grblhal(fake_grbl_image()), fake_boot() + b"\xff" * 0x34000,

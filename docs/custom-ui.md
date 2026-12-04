@@ -17,7 +17,7 @@ ui/
   widgets.py          CSS, number pad, keyboard, message/confirm popups (overlays in the window)
   jogpad.py           the jog area (Step / Joystick) shared by Machine, Probe and tool change
   prompt.py           full-screen step card (tool change, spindle on/off, job complete, errors)
-  macros.py           12 macros, RTS-X's format (name + G-code file)
+  macros.py           12 macros (name + G-code file)
   gamepad.py          gamepad jogging via /dev/input/js* (Linux joystick API)
   machine/ logic.py   readiness, positions, zero/go/park, homing, jogging (no GTK)  screen.py
   run/     logic.py   load + preflight, start/hold/abort, progress, overrides, prompts  screen.py
@@ -25,7 +25,7 @@ ui/
   probe/   logic.py   probe choices + run (routines.Probing / HoleCenter)             screen.py
   files/   logic.py   job files, USB, trash (no GTK)                                  screen.py
   tools/   logic.py   tool, tool setter, tool change, tool table, spindle, outputs    screen.py
-  settings/ store.py, editor.py, rtsx_import.py, presets.py, network.py, screen.py
+  settings/ store.py, editor.py, connect.py, presets.py, network.py, screen.py
   web/     server.py  upload page (stdlib http.server, port 80 via a redirect to 8000)
            dav.py     job-files share for a Mac's Finder (WebDAV on the same server)
   tooling.py          tool in the spindle: tool-change modes, names, diameters, the tool-change card
@@ -45,8 +45,23 @@ The Pi-driven machine routines (homing, probing, tool setter, manual tool change
 **RapidChange ATC and the rotary (A) axis** are left out of the first version. `ui/features.py`
 (`ATC`, `ROTARY`) hides them: no RapidChange tool change mode or Easy ATC settings, no A axis in
 positions, jog, gamepad, homing (`Homing(..., rotary=False)`), Motor > A Axis, rotary probing
-settings or rotary presets. Settings imported from RTS-X are kept as they are (Stock RTS-X still
-uses them). A job with tool changes while Setup > Tool is RapidChange (set in RTS-X) is refused.
+settings or rotary presets. Stored settings are kept as they are. A job with tool changes while
+Setup > Tool is RapidChange is refused.
+
+## Machine and controller neutral (owner, 2026-12-03)
+
+`ui/` knows no controller and no machine: everything that differs comes from the selected
+controller package (`ui/controller.py` → `comm/controllers/<name>/`: port, connect plan, spindle
+choices, firmware labels, home ends, homing limits, traffic log) or from the computer's profile
+(`host/`: screen, touch panel and rotation, power-off, web ports). The one list of machines in
+`ui/` is Setup → Backup's presets (`ui/settings/presets.py`, files in `~/.config/gdeck/presets/`).
+
+gDeck's settings are its own (`~/.config/gdeck/settings.json`); it never reads another program's.
+An installer may write them once before gDeck's first start: the Redline installer's
+`launcher/import_stock.py` copies stock RTS-X's settings and Onefinity presets the first time, and
+never again. Until the machine settings are confirmed (store `machine_set_up`: that import, or
+Setup → Machine → **Settings are right**) nothing is pushed on connect and motion stays off
+(`ui/settings/connect.py`).
 
 ## Owner's wishlist (2026-11-15) and where it is
 
@@ -373,8 +388,8 @@ purpose: unit conversions, USB / poll timings and buffer sizes, protocol numbers
 colours and drawing sizes, and the A-axis homing values (rotary is out of this version). To add one:
 a `_p(...)` line in `comm/params.py` and `PARAMS.value(key, settings)` where the constant was.
 
-Controller-held settings are sent with `0x82` as they change (as RTS-X) and read back from the
-controller; Pi-side settings are ours (`~/.config/gdeck/settings.json`, seeded once from RTS-X.conf).
+Controller-held settings are sent as they change (`Machine.set_setting(key, value, axis)`) and read
+back from the controller; gDeck-side settings stay in `~/.config/gdeck/settings.json`.
 Setup → Tools → Tool setter → **Set up…** opens the tool setter setup (`ui/tools/setter_setup.py`
 logic, `setter_screen.py` layout). Homed and idle only. Steps: jog
 roughly over the setter → jog Z to a height the longest tool clears (saved as the start height) →
@@ -495,5 +510,6 @@ python3 ui/tests/test_settings.py
 ```
 
 Desktop run: `GDECK_JOB_DIR=/tmp/jobs python3.14 -m ui.app --fake --settings-dir /tmp/x` (add
-`--no-web` to skip the upload page; `GDECK_RTS1_DIR=work/1.6.3/unpacked/RTS1` for presets;
+`--no-web` to skip the upload page; `GDECK_PRESETS_DIR=work/1.6.3/unpacked/RTS1/_internal/defaults`
+for the Onefinity presets; `GDECK_HOST=redline-pi` for the Redline Pi's touch handling;
 `--scale 0.4` shrinks it into a window that fits a laptop screen, `ui/desktop_scale.py`).

@@ -1,6 +1,6 @@
 {
   "firmware": "1.6.3",
-  "note": "The G-codes RTS-X 1.6.3 accepts. G92 is accepted but the owner reports it doesn't work, so it is left out of native. Not yet checked code by code against the firmware.",
+  "note": "The G-codes RTS-X 1.6.3 accepts. G92 is accepted but the owner reports it doesn't work, so it is left out of native. Not yet checked code by code against the firmware. split_t_m6: \"T3 M6\" on one line breaks stock tool changes (forum). feed_after_m6: stock RTS-X re-sends the last F after M6 (the controller forgets it over a tool change).",
   "native": [
     "G0", "G1", "G2", "G3", "G4", "G17", "G18", "G19", "G20", "G21", "G28", "G40", "G53",
     "G54", "G55", "G56", "G57", "G58", "G59", "G90", "G91", "G93", "G94",
@@ -8,5 +8,7 @@
   ],
   "words": ["X", "Y", "Z", "A", "F", "S", "T", "P", "I", "J", "K", "R"],
   "max_line": 127,
+  "split_t_m6": true,
+  "feed_after_m6": true,
   "work_offsets": 6
 }

@@ -4,7 +4,7 @@ Run and Probe screens and the top bar, so the rules live in one place.
 Setup > Tools > Tool tracking (owner's design, 2026-11-24; no ATC in this version): three switches,
 any combination, all off = nothing tracked.
   Track tool number (tool_track_number): the program's T number says which tool goes in; an M6
-      for the tool already in is skipped (as RTS-X).
+      for the tool already in is skipped.
   Track tool name (tool_track_name): each tool has a name ("1/4 downcut"), shown instead of T3.
   Track tool diameter (tool_track_diameter): each tool has a diameter; "Use the diameter for
       probing" (tool_probe_diameter) lets X/Y probing use the loaded tool's.
@@ -255,7 +255,7 @@ class Tooling:
     # ------------------------------------------------------------ tool changes
 
     def skip_program_change(self, tool):
-        """A program's M6 Tn with Tn already in: skip it (RTS-X). Only when tracking tool numbers;
+        """A program's M6 Tn with Tn already in: skip it. Only when tracking tool numbers;
         otherwise every M6 runs the change."""
         return self.tracks_number() and tool == self.current_tool()
 

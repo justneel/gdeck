@@ -14,7 +14,7 @@ only. With the setting off: the diameter typed in on this screen (remembered whi
 and Hole center pass probe_reverse_rpm to the routine, which spins the bit backwards only while
 it moves toward the face and switches the spindle off on contact. Z never spins.
 
-Also a live "probe test": while the screen is open the probe input (0xB4) is read every 0.25 s,
+Also a live "probe test": while the screen is open the probe input is read every 0.25 s,
 so touching the block to the bit shows "Touching". Check it before every probe run.
 """
 from comm import state as P

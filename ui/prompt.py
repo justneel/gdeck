@@ -1,6 +1,6 @@
 """Full-screen step card: what the machine needs from the user right now (tool change, turn the
 spindle on, program complete, an error). Dims everything behind it and takes all touches, so it
-can't be missed (forum complaint: RTS-X's blue mid-screen confirm blends into the jog screen).
+can't be missed (forum complaint: a small mid-screen confirm blends into the jog screen).
 
 show(prompt) with a ui.run.logic.Prompt (title, text, buttons [(id, label, style)], steps
 [(text, 'done'|'now'|'todo')]); None hides it. Rebuilds only when the prompt changes.

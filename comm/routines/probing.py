@@ -2,19 +2,19 @@
 workpiece.
 
 Z: coarse search down at probe_coarse to the Z travel limit, back up 2 mm, fine search 2.5 mm at
-probe_fine, then 0x13 sets Z to the block thickness (workpiece: 0).
+probe_fine, then G10 L20 sets Z to the block thickness (workpiece: 0).
 X / Y (XYZ only): up 5, out 20 mm + tool radius, down `lower`, coarse search toward the block /
-workpiece face (to the travel limit), back 2, fine 2.5, 0x13 sets the axis so X0 / Y0 is the
+workpiece face (to the travel limit), back 2, fine 2.5, G10 L20 sets the axis so X0 / Y0 is the
 chosen corner of the workpiece; then the same for Y. Every run ends by raising Z to probe.safe_z (10 mm)
 above Z zero (never lowering it, and not past the travel limit; on a block it may already be higher).
 plan() holds the geometry.
 The distances above are the defaults of Setup > Parameters > Probing (comm.params, "probe.*").
 
-Ours: reverse_rpm > 0 spins the bit in reverse (so it can't cut) during each X / Y search move
+reverse_rpm > 0 spins the bit in reverse (so it can't cut) during each X / Y search move
 only, coarse and fine; the spindle goes off the moment the probe touches, and the routine waits
 for it to stop before returning to the start height. Never during the Z touch.
 
-Ours: mode "X" or "Y" probes one axis only (the bit is put beside the face, at the height to touch
+Mode "X" or "Y" probes one axis only (the bit is put beside the face, at the height to touch
 it): no Z touch, no raise / lower / out moves, just the coarse + fine search toward the face,
 the axis set, a 5 mm back-off, then the same raise to probe.safe_z. The side comes from the corner (its X or Y half).
 If Z isn't set (Z work offset 0 or unknown) it lifts probe.unset_z_raise (10 mm) from where it is instead.
@@ -65,7 +65,7 @@ class Probing(Routine):
         self.start_height = None
         self.z_zero = None                    # machine Z of work Z zero, once this run sets it
         self.shifts = {}                      # axis -> new work position minus the old, mm
-        self.results = {}                     # axis -> value set with 0x13
+        self.results = {}                     # axis -> value set (G10 L20)
 
     def on_event(self, kind, **info):
         if kind == "probe":
@@ -92,7 +92,7 @@ class Probing(Routine):
         return self.tool_diameter
 
     def limit(self, axis, d):
-        return self.cfg("axis_max_travel" if d > 0 else "axis_min_travel")[axis]
+        return self.travel(axis)[1 if d > 0 else 0]
 
     def arm(self):
         self.probe_result = None
@@ -106,8 +106,8 @@ class Probing(Routine):
 
     @staticmethod
     def fine_timeout(start, search, fine):
-        # never
-        # less than the real slow-touch travel time + 2 s.
+        # abs((start + search) / speed) + 2 (from the position, not the distance), and never less
+        # than the real slow-touch travel time + 2 s.
         return max(abs((start + search) / (fine / 60.0)), abs(search / (fine / 60.0))) + 2
 
     # ------------------------------------------------------------ state machine
@@ -138,7 +138,7 @@ class Probing(Routine):
             if self.need_pos():
                 return
             self.start_height = mp[2]
-            target = self.cfg("axis_max_travel")[2]
+            target = self.z_bottom()
             dia = self.td() if self.td() or self.mode != "Z" else self.param("probe.default_tool_diameter")
             self.m.set_tool_diameter(dia)
             self.arm()
@@ -344,7 +344,7 @@ class Probing(Routine):
                 z = mp[2] + self.param("probe.unset_z_raise")
             else:
                 z = max(mp[2], zero + self.param("probe.safe_z"))              # never lower the bit (it may be on a block)
-            z = min(z, self.cfg("axis_min_travel")[2])        # Z top limit
+            z = min(z, self.z_top())
             if z - mp[2] < 0.01:
                 self.finish(True, "Probing complete")
                 return

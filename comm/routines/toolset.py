@@ -1,13 +1,13 @@
 """Tool setter: measure the tool length, or the spindle reference.
 
-Sequence: Z up to machine 0, XY to toolset_location, Z down to its Z, then coarse search down at
-toolset_coarse (to the Z travel limit), back to 2 mm above the trip point, fine search at
-toolset_fine, Z up to 0 over the setter. The controller reports the trip as TOOLSET_RESULT
+Sequence: Z up to the top of its travel, XY to toolset_location, Z down to its Z, then coarse
+search down at toolset_coarse (to the Z travel limit), back to 2 mm above the trip point, fine
+search at toolset_fine, Z back up to the top over the setter. The controller reports the trip
 (machine Z, mm).
 
-purpose="tool":       tool offset (0x52) = spindle reference + reading
-purpose="reference":  spindle reference (0x77) = -reading, and Z is re-set (0x13) so the work Z
-                      doesn't jump. No tool in the spindle.
+purpose="tool":       tool offset = spindle reference + reading
+purpose="reference":  spindle reference = -reading, and Z is re-set so the work Z doesn't jump.
+                      No tool in the spindle.
 `results` holds what was measured and sent.
 
 MOVES THE MACHINE: air-cut test with the spindle unplugged first.
@@ -62,14 +62,14 @@ class ToolSetter(Routine):
             if self.need_pos():
                 return
             if mp[2] != 0:
-                self.move_to(mp[0], mp[1], 0.0, mp[3])
+                self.move_to(mp[0], mp[1], self.z_top(), mp[3])
             self.state = "WAIT_RAISE"
             self.set_timeout(5, "Failed to reach safe Z height.")
         elif st == "WAIT_RAISE":
             if self.steppers_running:
                 return
             if mp[0] != loc[0] or mp[1] != loc[1]:
-                self.move_to(loc[0], loc[1], 0.0, mp[3])
+                self.move_to(loc[0], loc[1], self.z_top(), mp[3])
             self.state = "WAIT_POS"
             self.set_timeout(20, "Failed to reach toolset position")
         elif st == "WAIT_POS":
@@ -93,7 +93,7 @@ class ToolSetter(Routine):
                 self.set_timeout(5, "Failed to retract for fine probe.")
             else:
                 self.status = "Failed"
-                self.move_to(loc[0], loc[1], 0.0, mp[3])
+                self.move_to(loc[0], loc[1], self.z_top(), mp[3])
                 self.state = "WAIT_SAFE"
                 self.set_timeout(5, "Failed to reach safe Z height.")
         elif st == "WAIT_RAISE_FINE":
@@ -105,7 +105,7 @@ class ToolSetter(Routine):
             if self.toolset_status is None:
                 return
             self.status = "Success" if self.toolset_status else "Failed"
-            self.move_to(loc[0], loc[1], 0.0, mp[3])
+            self.move_to(loc[0], loc[1], self.z_top(), mp[3])
             self.state = "WAIT_SAFE"
             self.set_timeout(5, "Failed to reach safe Z height.")
         elif st == "WAIT_SAFE":
@@ -126,7 +126,7 @@ class ToolSetter(Routine):
         self.toolset_status = None
         self.reading = None
         self.enter_mode()
-        bottom = self.cfg("axis_max_travel")[2]
+        bottom = self.z_bottom()
         z0 = self.mpos[2]
         self.probe_to(self.mpos[0], self.mpos[1], bottom, speed, input="toolsetter")
         self.set_timeout(abs(bottom - z0) / (speed / 60.0) + 2, "Failed to measure tool length. Timeout.")

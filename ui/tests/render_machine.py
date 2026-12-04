@@ -53,7 +53,7 @@ def settle(app, n=8):
 def main():
     win = Gtk.OffscreenWindow()
     win.set_size_request(1080, 1920)
-    app = App(fake=True, store_dir=tempfile.mkdtemp(), window=win, rtsx_conf="/nonexistent",
+    app = App(fake=True, store_dir=tempfile.mkdtemp(), window=win,
               web=False)
     app.start()
     pump()

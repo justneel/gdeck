@@ -58,7 +58,7 @@ PARAMS = (
     _p("probe.unset_z_raise", 10.0, "mm", 0.0, 100.0, "Probing", "Lift at the end if Z isn't set",
        "X or Y alone with no Z zero set: the bit lifts this far from where it is at the end."),
     _p("probe.default_tool_diameter", 6.35, "mm", 0.1, 50.0, "Probing", "Tool diameter if unknown",
-       "Z-only probing with no diameter set sends this (RTS-X: 1/4\")."),
+       "Z-only probing with no diameter set sends this (1/4\")."),
     _p("probe.move_timeout", 5.0, "s", 1.0, 120.0, "Probing", "Short move time limit",
        "Time allowed for each short positioning move of a probe run before it fails."),
     # ---------------------------------------------------------------- comm/routines/hole.py
@@ -73,12 +73,13 @@ PARAMS = (
        "The slow touch searches the back-off plus this."),
     _p("hole.move_timeout", 10.0, "s", 1.0, 120.0, "Hole center", "Return move time limit",
        "Time allowed to return to the start point / move to the center."),
-    # ---------------------------------------------------------------- comm/controllers/rts/homing.py
+    # ---------------------------------------------------------------- homing (controllers that home step by step)
     _p("home.overtravel_xy", 25.0, "mm", 0.0, 200.0, "Homing", "X / Y search past the travel",
        "The fast pass searches the whole travel plus this for the switch or stall."),
     _p("home.overtravel_z", 5.0, "mm", 0.0, 200.0, "Homing", "Z search past the travel", ""),
     _p("home.backoff_xy", 5.0, "mm", 0.5, 50.0, "Homing", "X / Y back-off after the fast pass",
-       "Also where parking near home stops, and grblHAL's pull-off ($27)."),
+       "Also where parking near home stops, and the homing pull-off on controllers that home "
+       "by themselves."),
     _p("home.backoff_z", 5.0, "mm", 0.5, 50.0, "Homing", "Z back-off after the fast pass", ""),
     _p("home.fine_xy", 15.0, "mm", 1.0, 100.0, "Homing", "X / Y slow pass distance",
        "How far the slow pass searches. Must be more than the back-off."),
@@ -94,9 +95,9 @@ PARAMS = (
        "After a parked shutdown (Setup > Preferences > Power): time to cancel before it homes.",
        integer=True),
     _p("home.auto_grbl_margin_s", 3.0, "s", 0.0, 60.0, "Homing",
-       "Automatic homing on grblHAL: extra time",
-       "grblHAL homes on its own, so gDeck stops it (soft reset) once it runs longer than the "
-       "slow passes should take plus this."),
+       "Automatic homing with a time limit: extra time",
+       "On controllers that home by themselves, gDeck stops automatic homing (soft reset) once it "
+       "runs longer than the slow passes should take plus this."),
     _p("home.auto_settle_s", 2.0, "s", 0.0, 60.0, "Homing", "Automatic homing: ready for",
        "The countdown starts once the machine has been ready (VFD answering) this long."),
     _p("home.timeout_margin", 10.0, "s", 1.0, 120.0, "Homing", "Extra time per move",

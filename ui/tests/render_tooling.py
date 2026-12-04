@@ -36,7 +36,7 @@ def main():
     os.makedirs(os.environ["GDECK_USB_DIRS"])
     win = Gtk.OffscreenWindow()
     win.set_size_request(1080, 1920)
-    app = App(fake=True, store_dir=tempfile.mkdtemp(), window=win, rtsx_conf="/nonexistent", web=False)
+    app = App(fake=True, store_dir=tempfile.mkdtemp(), window=win, web=False)
     st = app.store
     st.set("toolchange_mode", 1)
     st.set("toolset_enable", True)

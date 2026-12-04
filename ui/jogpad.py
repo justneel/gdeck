@@ -35,8 +35,7 @@ DIAG_HELP = "Jogs diagonally, one step in X and Y."
 
 class Stick(Gtk.DrawingArea):
     """Drag stick: a round XY pad (kind='xy') or a vertical slider (kind='z'/'a'). Reports deflection
-    -1..1 (up and right positive) while touched, and 0 on release; springs back to center
-    (RTS-X AnalogStickWidget / AnalogSliderWidget)."""
+    -1..1 (up and right positive) while touched, and 0 on release; springs back to center."""
 
     HANDLE = 0.22   # handle radius as a fraction of the short side
 
@@ -288,7 +287,7 @@ class JogPad(Gtk.Overlay):
             self.set_mode(self.panel.mode, remember=False)
         locked = bool(v.jog_locked)
         if locked and not getattr(self, "_was_locked", False):
-            # Once, when the lock starts (not on every refresh: a stream of 0x21 jog stops
+            # Once, when the lock starts (not on every refresh: a stream of jog stops
             # knocked the controller out of homing mode, 2026-11-23).
             self.stop()
         self._was_locked = locked

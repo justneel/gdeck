@@ -36,7 +36,7 @@ class Rig:
         self.panel_events = []
         self.machine = Machine(self.fake, clock=self.clock, on_event=self._event) if connected \
             else None
-        self.store = Store(tempfile.mkdtemp(prefix="gdeck-machine-"), rtsx_conf="/nonexistent")
+        self.store = Store(tempfile.mkdtemp(prefix="gdeck-machine-"))
         for k, v in store.items():
             self.store.set(k, v)
         self.panel = MachinePanel(lambda: self.machine, self.store)
@@ -298,7 +298,7 @@ class Positions(unittest.TestCase):
         rig.store.set("axis_home_coarse", flipped)
         self.assertEqual(rig.panel.park_targets(), rig.panel.park_targets())
         stock = rig.panel.park_targets()
-        rig.store.set("controller_firmware", "grblhal")
+        rig.store.set("controller_firmware", "rtsce")
         grbl = rig.panel.park_targets()
         self.assertNotEqual(stock[0], grbl[0])      # X now parks at the high end
         self.assertNotEqual(stock[2], grbl[2])      # Z at the low end

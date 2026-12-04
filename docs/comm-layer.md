@@ -11,15 +11,16 @@ comm/
   state.py          gDeck's machine states / modes / axis names (all controllers map onto these)
   params.py         Setup > Parameters: the routines' distances / speeds / time limits (defaults =
                     the old constants); value(key, settings), or the process-wide copy
-  link.py           USB serial transport
+  link.py           USB serial transport: find_port(usb_ids), SerialLink, TraceLink (debug log)
   gcode/            controller-neutral G-code: parse, modal state, preprocess, toolpath,
                     G-code -> G-code rewrites (drill cycles, G52) in extensions/
   routines/         probing, hole center, tool setter, tool change, retract: G-code only
   controllers/
     __init__.py     registry: get(name), gcode_layer(name); the face every controller has
+                    (USB_IDS / find_port, connect_plan, SPINDLE_MODES, home_ends, trace_lines, ...)
     rts/            stock RealTime firmware: machine, protocol, fake, settings, dialects/,
                     g10_offsets (G10 -> opcodes), routine_gcode (routine lines -> opcodes), homing
-    grblhal/        generic grblHAL: machine, protocol, fake, settings, dialects/
+    grblhal/        generic grblHAL: machine, protocol, fake, settings, trace, dialects/
     dfu.py, firmware.py   STM32 ROM DFU client; switching firmware (stock restore)
 ```
 
@@ -28,6 +29,13 @@ Every check of G-code goes through the selected controller's layer: the connecte
 `machine.gcode`, or `ui/controller.py` from the Setup > Preferences > Controller firmware setting
 when nothing is connected (file info, preview, macros, job G-code, the web page). So the same file
 can pass on grblHAL (native `#` variables, G38, G92) and fail on stock firmware.
+
+**Nothing outside `comm/controllers/` knows which controller or machine it is** (owner,
+2026-12-03). The UI, `comm/gcode/`, `comm/routines/` and `comm/state.py` use the registry's face
+only; firmware quirks are dialect flags (`split_t_m6`, `feed_after_m6`), and routines take Z's top
+and bottom from the travel settings (`Routine.z_top()`, +Z up). The computer gDeck runs on (screen,
+touch panel, power-off, web ports) is `host/` (`host/__init__.py`), chosen with `GDECK_HOST`; the
+Redline installer sets `redline-pi`.
 
 ## Two rules
 
@@ -107,8 +115,10 @@ expressions and O-word subroutines (needs a stage before `translate`; `parse` re
 
 ## Controller settings
 
-Not G-code (LinuxCNC keeps these in INI/HAL, not MDI either). `Machine.set_setting(num, axis, value)`
-sends `0x82` (refused while busy or moving); `Machine.request_settings()` sends `0x80` (also on
+Not G-code (LinuxCNC keeps these in INI/HAL, not MDI either). `Machine.set_setting(key, value,
+axis=None)` takes a gDeck store key and the store's value; each controller maps it (stock: `0x82`
+with `settings.KEY_NUM` / `to_wire`; grblHAL: the `$` lines that change). Refused while busy or
+moving. `Machine.stepper_drivers` says whether stepper-only settings apply. Stock: `Machine.request_settings()` sends `0x80` (also on
 `start()`); JSON `settings` replies land in `Machine.controller_settings` and as
 `on_event("setting", key=, value=)` with our store's key names. IDENT's hardware type goes to
 `Machine.hardware`. Numbers, enums and JSON names: `comm/controllers/rts/settings.py`. The Settings screen is the
@@ -196,7 +206,9 @@ system mode (`0x0B`). `Machine.abort()` aborts it. All of them move the machine:
 
 ## grblHAL backend (`comm/controllers/grblhal/`)
 
-`GrblMachine` has the same interface as `Machine` (the
+`comm/controllers/grblhal/` is grblHAL on any board and knows no board: no USB IDs, outputs from
+aux port 0, faulted motors from grblHAL's `$SDS` (`[MOTORFAULT:…]`). It isn't in the registry by
+itself (no generic board tried yet). `GrblMachine` has the same interface as `Machine` (the
 setting Setup → Preferences → Controller firmware picks one at connect). Text protocol with Grbl
 character-counting streaming, real-time bytes for hold / resume / overrides / jog cancel, and the
 grblHAL dialect (`controllers/grblhal/dialects/grblhal.json`), so G10 / G38 / G92 / drill cycles are native.

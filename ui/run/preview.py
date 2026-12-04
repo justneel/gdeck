@@ -1,12 +1,11 @@
 """3D toolpath preview with multi-touch: one finger orbits, two fingers pinch-zoom and pan,
 double-tap fits. Buttons for Top / Front / Iso / Fit.
 
-Pinch: GTK on the Redline only gets the touchscreen as a mouse (no touch events, so GtkGestureZoom
-never fires; 2026-11-24), so two-finger pinch / pan comes from ui/touch.py, which reads the panel's
-multi-touch device directly. The GTK zoom gesture stays for systems where touch does arrive.
+Pinch: GTK may only get the touchscreen as a mouse (no touch events, so GtkGestureZoom never
+fires), so two-finger pinch / pan comes from ui/touch.py, which reads the panel's multi-touch
+device directly. The GTK zoom gesture stays for systems where touch does arrive.
 
-RTS-X draws its preview with vispy (OpenGL) and a camera that only handles mouse events, picked
-by Rotate / Pan / Zoom mode buttons, so it can't do two-finger gestures. This one uses cairo
+Drawing uses cairo
 (already part of GTK, nothing to install) with GTK's touch gestures. Big files: while a finger is
 down only every n-th segment is drawn (at most INTERACTIVE_SEGMENTS), and the full path is drawn
 once the gesture ends; the full drawing is cached until the view changes.

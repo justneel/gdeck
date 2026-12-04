@@ -4,7 +4,8 @@ Needs PyGObject + GTK 3 (macOS: brew install gtk+3 pygobject3, then Homebrew's p
 
     python3.14 ui/tests/render_settings.py <out_dir>
 
-Uses the factory RTS-X.conf and RTS-X's presets from work/ when present (never committed).
+Uses RTS-X's Onefinity presets from work/ when present (never committed), as the Redline installer
+would copy them.
 Writes one PNG per tab and per popup, and checks a few taps end up in the store and on the wire.
 """
 import os
@@ -20,10 +21,8 @@ import time
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
 RTS1 = os.path.join(ROOT, "work", "1.6.3", "unpacked", "RTS1")
-CONF = os.path.join(ROOT, "work", "image-1.6.3", "fs", "home", "rtcnc", ".config", "RealTime CNC",
-                    "RTS-X.conf")
 if os.path.isdir(RTS1):
-    os.environ.setdefault("GDECK_RTS1_DIR", RTS1)
+    os.environ.setdefault("GDECK_PRESETS_DIR", os.path.join(RTS1, "_internal", "defaults"))
 
 import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
@@ -87,8 +86,7 @@ def cell(root, row_title, col=1):
 def main():
     win = Gtk.OffscreenWindow()
     win.set_size_request(1080, 1920)
-    app = App(fake=True, store_dir=tempfile.mkdtemp(), window=win,
-              rtsx_conf=CONF if os.path.exists(CONF) else "/nonexistent", web=False)
+    app = App(fake=True, store_dir=tempfile.mkdtemp(), window=win, web=False)
     app.start()
     pump()
     fake = app.conn.link

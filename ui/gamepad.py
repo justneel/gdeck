@@ -1,7 +1,6 @@
-"""Gamepad jogging (RTS-X Gamepad, which uses pygame; here the Linux joystick API /dev/input/js*,
-stdlib only). Without GTK; the app feeds it from a GLib fd watch.
+"""Gamepad jogging (the Linux joystick API /dev/input/js*, stdlib only). Without GTK; the app feeds it from a GLib fd watch.
 
-What the pad does (RTS-X's defaults, remappable in Setup > Joystick):
+What the pad does (defaults, remappable in Setup > Joystick):
   - left stick: X and Y; right stick up/down: Z (left/right: A with a rotary axis); speed is
     proportional to how far the stick is pushed, up to the joystick top speed (Slow/Medium/Fast);
   - L1 / R1: top speed down / up (the same remembered setting as the touchscreen joystick);

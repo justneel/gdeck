@@ -1,7 +1,7 @@
 """The controller gDeck is set up for (Setup > Preferences > Controller firmware), for code that
 checks or previews G-code without a connected machine. Everything that checks G-code goes through
-the selected controller's G-code layer (comm.controllers), so a file can pass on grblHAL and fail
-on stock firmware."""
+the selected controller's G-code layer (comm.controllers), so a file can pass on one controller and
+fail on another."""
 from comm import controllers
 
 _layers = {}
@@ -9,6 +9,11 @@ _layers = {}
 
 def name(store):
     return store.get("controller_firmware") or controllers.DEFAULT
+
+
+def package(store):
+    """The selected controller's package (comm.controllers.<name>): its labels, choices, limits."""
+    return controllers.get(name(store))
 
 
 def gcode_layer(store, machine=None):

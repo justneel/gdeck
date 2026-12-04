@@ -31,7 +31,7 @@ class RunScreenWidthTests(unittest.TestCase):
     def test_long_progress_line_does_not_widen_the_window(self):
         win = Gtk.OffscreenWindow()
         win.set_size_request(SCREEN_W, 1920)
-        app = App(fake=True, store_dir=tempfile.mkdtemp(), window=win, rtsx_conf="/nonexistent",
+        app = App(fake=True, store_dir=tempfile.mkdtemp(), window=win,
                   web=False)
         app.start()
         app.show("run")

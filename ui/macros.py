@@ -1,8 +1,7 @@
-"""Macros: RTS-X's model (MacroWidget / MacroEditDialog): 12 slots, each a name and a G-code
-file; running one streams the file like a short program. No GTK here.
+"""Macros: 12 slots, each a name and a G-code file; running one streams the file like a short
+program. No GTK here.
 
-RTS-X keeps them in its settings as [[name, path or None], ...]; ours use the same format (and
-are imported from RTS-X's config on first start). New macro files the user writes go to
+Kept in the settings as [[name, path or None], ...]. New macro files the user writes go to
 ~/gcode/macros/.
 """
 import os
