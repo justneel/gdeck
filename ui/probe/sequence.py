@@ -115,7 +115,7 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0, settings=None):
         return PARAMS.value(key, settings)
     SAFE_Z, side, clear = P("probe.safe_z"), P("probe.side_backoff"), P("probe.xy_clearance")
     ix, iy, _ = CORNERS[corner]
-    r = (tool_dia or P("probe.default_tool_diameter")) / 2.0
+    r = float(tool_dia or 0.0) / 2.0
     block = source == "block" and mode != "HOLE"
     p = plan(source, corner, dims, settings)
     dx, dy, lower = p["dx"], p["dy"], p["lower"]

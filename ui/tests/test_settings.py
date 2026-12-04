@@ -194,6 +194,25 @@ class ConnectPlan(unittest.TestCase):
         self.assertEqual(struct.unpack("<f", frames[-2][4:8])[0], struct.unpack("<f", struct.pack("<f", 35.29))[0])
         self.assertIn("39 settings", note)
 
+    def test_stock_pushes_the_loaded_tools_diameter(self):
+        """The controller forgets its tool diameter at power-off: push the loaded tool's (or an
+        unknown tool's entered one); nothing when there is none (0x51 with 0 is refused)."""
+        self.store.set("machine_set_up", True)
+        stock = self.controllers.get("stock")
+        frames, _, note = connect.plan(self.store, stock)
+        self.assertEqual(frames[-1][3], 0x77)                                  # no tool: nothing more
+        self.store.set("tools", [{"number": 2, "diameter": 6.35, "name": ""}])
+        self.store.set("current_tool", 2)
+        frames, _, note = connect.plan(self.store, stock)
+        self.assertEqual(frames[-1][3], 0x51)
+        self.assertAlmostEqual(struct.unpack("<f", frames[-1][4:8])[0], 6.35, 4)
+        self.assertIn("tool diameter 6.350", note)
+        self.store.set("current_tool", 0)
+        self.store.set("current_tool_unknown", True)
+        self.store.set("current_unknown_dia", 3.175)
+        frames, _, _ = connect.plan(self.store, stock)
+        self.assertAlmostEqual(struct.unpack("<f", frames[-1][4:8])[0], 3.175, 4)
+
     def test_grblhal_pushes_dollar_lines(self):
         self.store.set("machine_set_up", True)
         lines, block, note = connect.plan(self.store, self.controllers.get("rtsce"))

@@ -26,7 +26,7 @@ class Registry(unittest.TestCase):
 
     def test_defaults_are_the_old_numbers(self):
         old = {"probe.backoff": 2.0, "probe.fine_distance": 2.5, "probe.safe_z": 10.0,
-               "probe.default_tool_diameter": 6.35, "probe.block_depth": 10.0,
+               "probe.block_depth": 10.0,
                "probe.workpiece_depth": 8.0, "hole.min_gap": 3.0, "home.overtravel_xy": 25.0,
                "home.overtravel_z": 5.0, "home.backoff_xy": 5.0, "home.fine_xy": 15.0,
                "home.xy_clearance": 20.0, "retract.clearance": 5.0, "retract.feed": 300.0,

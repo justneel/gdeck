@@ -645,7 +645,9 @@ class ProbeToolsTests(unittest.TestCase):
         self.assertEqual((again.mode, again.source), ("Z", "workpiece"))
         rig.fake.mpos = [100.0, 100.0, -20.0, 0.0]
         rig.fake.contacts = {(2, -1): -30.0}
-        self.assertIsNone(rig.probe.start())
+        self.assertTrue(rig.probe.needs_diameter())         # never guessed: Start asks
+        self.assertIn("tool diameter", rig.probe.start())
+        self.assertIsNone(rig.probe.start(6.35))
         rig.until(lambda: rig.probe.result is not None)
         self.assertTrue(rig.probe.result[0], rig.probe.result)
         self.assertEqual([struct.unpack("<f", p[1:5])[0] for p in rig.fake.sent(0x13)], [0.0])
@@ -656,12 +658,13 @@ class ProbeToolsTests(unittest.TestCase):
         rig = Rig()
         rig.probe.set_mode("HOLE")
         self.assertEqual(ProbePanel(lambda: rig.machine, rig.store).mode, "HOLE")
-        self.assertFalse(rig.probe.needs_diameter())        # tool diameter optional for a hole
-        self.assertIn("hole diameter", rig.probe.start())   # not set yet
+        self.assertTrue(rig.probe.needs_diameter())         # the tool diameter is asked for too
+        self.assertIn("hole diameter", rig.probe.start(6.0))  # not set yet
         rig.probe.set_hole_diameter(30.0)
         rig.fake.mpos = [50.0, 60.0, -40.0, 0.0]
-        rig.fake.contacts = round_hole(52.0, 58.5, 30.0, 0.0)
-        self.assertIsNone(rig.probe.start())
+        rig.fake.contacts = round_hole(52.0, 58.5, 30.0, 6.0)
+        self.assertIn("tool diameter", rig.probe.start())
+        self.assertIsNone(rig.probe.start(6.0))
         rig.until(lambda: rig.probe.result is not None)
         self.assertTrue(rig.probe.result[0], rig.probe.result)
         self.assertIn("X 30.000 mm, Y 30.000 mm", rig.probe.result[1])
@@ -682,11 +685,11 @@ class ProbeToolsTests(unittest.TestCase):
         rig.probe.set_hole_diameter(30.0)
         self.assertIn("reverse at 7000 rpm", rig.probe.description())
         rig.store.set("spindle_mode", 0)                          # manual router: can't reverse
-        self.assertIn("VFD", rig.probe.start())
+        self.assertIn("VFD", rig.probe.start(6.0))
         rig.store.set("spindle_mode", 4)                          # Huanyang VFD
         rig.fake.mpos = [50.0, 60.0, -40.0, 0.0]
         rig.fake.contacts = round_hole(52.0, 58.5, 30.0, 0.0)
-        self.assertIsNone(rig.probe.start())
+        self.assertIsNone(rig.probe.start(6.0))
         rig.until(lambda: rig.probe.result is not None)
         self.assertTrue(rig.probe.result[0], rig.probe.result)
         self.assertEqual(len(rig.fake.sent(0x72)), 12)

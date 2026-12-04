@@ -113,14 +113,14 @@ class ProbePanel:
         return 0.0, "not set"
 
     def needs_diameter(self):
-        """X/Y probing with no known diameter: ask for one at Start."""
-        return self.mode in AXIS_MODES and self.tool_diameter()[0] <= 0
+        """Any probe with no known tool diameter: ask for one at Start (never guessed)."""
+        return self.tool_diameter()[0] <= 0
 
     def ask_diameter(self):
         """What to ask when the diameter is missing: (text, checkbox label or None)."""
         tl = self.tooling
         if not tl.probe_uses_diameter():
-            return "Diameter of the bit in the spindle (X/Y probing needs it).", None
+            return "Diameter of the bit in the spindle.", None
         if tl.can_save_diameter():
             what = tl.label(tl.current_tool())
             return ("%s has no diameter. Diameter of the bit in the spindle:" % what,
@@ -199,8 +199,8 @@ class ProbePanel:
                 msg = self.tooling.save_current_diameter(dia)
                 if msg:
                     return msg
-        if self.mode in AXIS_MODES and dia <= 0:
-            return "Enter the tool diameter (X/Y probing needs it)."
+        if dia <= 0:
+            return "Enter the tool diameter."
         rpm = self.reverse_rpm()
         if rpm and self.store.get("spindle_mode") not in REVERSIBLE:
             return ("Reverse spin while probing needs a VFD spindle: turn it off in Setup → "

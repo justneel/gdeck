@@ -17,5 +17,8 @@ def plan(store, ctl):
     ctl: the controller package (comm.controllers.get(name))."""
     if not store.get("machine_set_up"):
         return None, NOT_SET_UP, "%s not set up: machine settings not confirmed" % ctl.NAME
-    frames, note = ctl.connect_plan({k: store.get(k) for k in ctl.CONNECT_KEYS})
+    values = {k: store.get(k) for k in ctl.CONNECT_KEYS}
+    from ..tooling import Tooling
+    values["tool_diameter"] = Tooling(store).current_diameter() or 0.0    # mm; 0 = none loaded / unknown
+    frames, note = ctl.connect_plan(values)
     return frames, None, note

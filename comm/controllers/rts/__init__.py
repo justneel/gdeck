@@ -52,15 +52,21 @@ def find_port():
 
 def connect_plan(values):
     """What to send on every connect: the controller forgets its settings at power-off, so all of
-    them, then the tool length offset (0x52) and spindle reference (0x77). `values` maps
+    them, then the tool length offset (0x52) and spindle reference (0x77), then the loaded tool's
+    diameter (0x51) if values["tool_diameter"] (mm, not a CONNECT_KEY) is given. `values` maps
     CONNECT_KEYS to the store's values. -> (frames, note for the log)."""
     from . import protocol as P
     from . import settings as S
     frames = [P.modify_setting(n, a, v) for n, a, v in S.connect_settings(values)]
     tool, ref = float(values["tool_offset"]), float(values["spindle_reference"])
     frames += [P.set_tool_offset(tool), P.set_spindle_offset(ref)]
-    return frames, "controller set-up: %d settings, tool offset %.3f mm, spindle reference %.3f mm" % (
+    note = "controller set-up: %d settings, tool offset %.3f mm, spindle reference %.3f mm" % (
         len(frames) - 2, tool, ref)
+    dia = float(values.get("tool_diameter") or 0.0)      # optional extra: the loaded tool's diameter
+    if dia > 0:                                          # (0x51 with 0 is refused: "invalid diameter")
+        frames.append(P.set_tool_diameter(dia))
+        note += ", tool diameter %.3f mm" % dia
+    return frames, note
 
 
 def gcode_layer():

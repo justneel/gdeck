@@ -57,6 +57,8 @@ class Probing(Routine):
                  reverse_rpm=0):
         super().__init__(settings)
         self.reverse_rpm = int(reverse_rpm or 0)
+        if float(tool_diameter or 0.0) <= 0:
+            raise ValueError("Enter the tool diameter.")      # never guessed; the controller needs it
         self.mode = mode                      # 'Z' | 'XYZ' | 'X' | 'Y' (one axis only)
         self.source, self.corner = source, corner
         self.tool_diameter = float(tool_diameter or 0.0)
@@ -139,8 +141,7 @@ class Probing(Routine):
                 return
             self.start_height = mp[2]
             target = self.z_bottom()
-            dia = self.td() if self.td() or self.mode != "Z" else self.param("probe.default_tool_diameter")
-            self.m.set_tool_diameter(dia)
+            self.m.set_tool_diameter(self.td())
             self.arm()
             self.probe_to(mp[0], mp[1], target, coarse)
             self.set_timeout(abs((target - mp[2]) / (coarse / 60.0)) + 2, "Failed to detect probe block")

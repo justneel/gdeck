@@ -326,7 +326,7 @@ class ProbeTests(unittest.TestCase):
 
     def test_probe_z_sets_plate_thickness(self):
         self.fc.contacts = {(2, -1): -40.0}
-        self.m.run_routine(Probing(self.s, "Z"))
+        self.m.run_routine(Probing(self.s, "Z", tool_diameter=6.35))
         run(self.m, self.clock, lambda: self.m.routine is None)
         self.assertTrue(done(self.ev)[-1]["ok"], done(self.ev))
         sets = [(p[0], round(struct.unpack("<f", p[1:5])[0], 3)) for p in self.fc.sent(0x13)]
@@ -336,7 +336,7 @@ class ProbeTests(unittest.TestCase):
 
     def test_probe_fails_without_contact(self):
         self.fc.contacts = {(2, -1): -400.0}                 # below the travel limit
-        self.m.run_routine(Probing(self.s, "Z"))
+        self.m.run_routine(Probing(self.s, "Z", tool_diameter=6.35))
         run(self.m, self.clock, lambda: self.m.routine is None)
         self.assertFalse(done(self.ev)[-1]["ok"])
         self.assertEqual(self.fc.sent(0x13), [])
@@ -527,7 +527,7 @@ class ReverseSpinTests(unittest.TestCase):
         fc.homed = [True] * 4
         fc.mpos = [100.0, 100.0, -20.0, 0.0]
         fc.contacts = {(2, -1): -40.0}
-        m.run_routine(Probing(s, "Z", reverse_rpm=6000))
+        m.run_routine(Probing(s, "Z", tool_diameter=6.35, reverse_rpm=6000))
         run(m, clock, lambda: m.routine is None)
         self.assertTrue(done(ev)[-1]["ok"])
         self.assertEqual([op for op in fc.opcodes() if op in (0x71, 0x72, 0x73, 0x74)], [])
@@ -544,20 +544,26 @@ class ReverseSpinTests(unittest.TestCase):
         self.check(fc, log, searches=12)                    # 3 passes x 2 walls x coarse + fine
         self.assertAlmostEqual(fc.offset[0], 300.4, 2)
 
-    def test_hole_sends_a_valid_tool_diameter_first(self):
-        """After a power cycle the controller has no tool diameter and answers a probe with
-        "invalid diameter" (252): the hole routine sets one even when the tool's is unknown (0)."""
+    def test_probe_and_hole_refuse_an_unknown_tool_diameter(self):
+        """No default: the controller needs a diameter (0x51 with 0 -> "invalid diameter"), so the
+        UI asks and the routines won't start without one."""
+        m, fc, clock, ev, s = rig()
+        for make in (lambda: Probing(s, "Z"), lambda: Probing(s, "XYZ", "block", "FL", 0.0),
+                     lambda: HoleCenter(s, 25.0, 0.0)):
+            with self.assertRaises(ValueError):
+                make()
+
+    def test_hole_sends_the_tool_diameter_before_the_first_search(self):
         m, fc, clock, ev, s = rig()
         fc.homed = [True] * 4
-        fc.contacts = round_hole(300.4, 200.7, 25.0, 0.0)
+        fc.contacts = round_hole(300.4, 200.7, 25.0, 6.0)
         fc.mpos = [302.0, 199.0, -30.0, 0.0]
-        m.run_routine(HoleCenter(s, 25.0, 0.0))
+        m.run_routine(HoleCenter(s, 25.0, 6.0))
         run(m, clock, lambda: m.routine is None)
         self.assertTrue(done(ev)[-1]["ok"], done(ev))
         ops = fc.opcodes()
-        self.assertIn(0x51, ops)
         self.assertLess(ops.index(0x51), ops.index(0x60))
-        self.assertGreater(struct.unpack("<f", fc.sent(0x51)[0][-4:])[0], 0)
+        self.assertAlmostEqual(struct.unpack("<f", bytes(fc.sent(0x51)[0])[-4:])[0], 6.0, 3)
 
     def test_failure_switches_spindle_off(self):
         m, fc, clock, ev, s = rig()

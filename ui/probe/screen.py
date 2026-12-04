@@ -341,7 +341,7 @@ class ProbeScreen(Gtk.Box):
         if not self.probe.needs_diameter():
             self._confirm_start()
             return
-        # X/Y with no known diameter: ask (and maybe save it to the tool), then confirm
+        # no known diameter: ask (and maybe save it to the tool), then confirm
         imperial = self.panel.units() == "in"
         k = 25.4 if imperial else 1.0
         text, check = self.probe.ask_diameter()
@@ -359,7 +359,7 @@ class ProbeScreen(Gtk.Box):
         dia = diameter if diameter else p.tool_diameter()[0]
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         chips = Gtk.Box(spacing=12)
-        if p.mode != "Z" and dia:
+        if dia:
             tl = p.tooling
             unit = tl.tool_unit(tl.current_tool()) if p.uses_tool_diameter() and not diameter \
                 else ("in" if imperial else "mm")
@@ -404,8 +404,8 @@ class ProbeScreen(Gtk.Box):
         self.shift.set_text(txt)
         self.shift.set_visible(bool(txt))
         self.dia.set_text("Tool ⌀ %s" % fmt_tool_dia(d, unit, imperial) if d else "Tool ⌀ not set")
-        self.dia.set_visible(p.mode != "Z")
-        self.dia_btn.set_visible(not p.uses_tool_diameter() and p.mode != "Z")
+        self.dia.set_visible(True)
+        self.dia_btn.set_visible(not p.uses_tool_diameter())
         hole = p.mode == "HOLE"
         self.src_row.set_visible(not hole)
         self.hole_row.set_visible(hole)

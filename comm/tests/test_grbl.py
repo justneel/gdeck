@@ -348,7 +348,7 @@ class Routines(unittest.TestCase):
         m, fake, clock, events = connected()
         at(m, clock, fake, [100.0, 100.0, -20.0])
         fake.contacts = {2: -50.0}
-        m.run_routine(Probing(Settings(), mode="Z", source="block"))
+        m.run_routine(Probing(Settings(), mode="Z", source="block", tool_diameter=6.35))
         self.assertTrue(until(m, clock, lambda: self.done(events)))
         self.assertEqual(self.done(events)[0]["ok"], True, self.done(events))
         self.assertAlmostEqual(fake.g54[2], -65.0, places=3)     # Z work = 15 (block) at the top
@@ -375,7 +375,7 @@ class Routines(unittest.TestCase):
         m, fake, clock, events = connected()
         at(m, clock, fake, [100.0, 100.0, -20.0])
         fake.contacts = {}
-        m.run_routine(Probing(Settings(), mode="Z"))
+        m.run_routine(Probing(Settings(), mode="Z", tool_diameter=6.35))
         self.assertTrue(until(m, clock, lambda: self.done(events)))
         self.assertEqual(self.done(events)[0]["ok"], False)
         self.assertIn("probe block", self.done(events)[0]["message"])

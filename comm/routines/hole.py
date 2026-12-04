@@ -38,6 +38,8 @@ class HoleCenter(Routine):
         gap = self.hole_diameter - self.tool_diameter
         if self.hole_diameter <= 0:
             raise ValueError("Enter the approximate hole diameter.")
+        if self.tool_diameter <= 0:
+            raise ValueError("Enter the tool diameter.")
         min_gap = self.param("hole.min_gap")       # room to back off (Setup > Parameters)
         if gap < min_gap:
             raise ValueError("The hole must be at least %g mm wider than the bit." % min_gap)
@@ -115,9 +117,9 @@ class HoleCenter(Routine):
                 return
             if self.need_pos():
                 return
-            # The controller forgets its tool diameter at power-off and refuses to probe without
-            # one ("invalid diameter"); the hole's size doesn't depend on it, so any valid one will do.
-            self.m.set_tool_diameter(self.tool_diameter or self.param("probe.default_tool_diameter"))
+            # The controller forgets its tool diameter at power-off and refuses to probe without one
+            # ("invalid diameter"), so it is always sent (it is never guessed: the UI asks).
+            self.m.set_tool_diameter(self.tool_diameter)
             self.origin = list(mp)
             self.state = "COARSE"
         elif st == "COARSE":
