@@ -40,7 +40,7 @@ def _help(p, ident, style):
     if p.kind == "toolchange" and ident.startswith("tc_tool:"):
         return ("Tell the machine this is the bit you put in. Its length is then measured and "
                 "the job carries on." if ident != "tc_tool:0" else
-                "The bit you put in isn't one of your tools: it's recorded as unknown.")
+                "The bit you put in isn't one of your tools: it's recorded as an unknown tool.")
     if style == "abort":
         return "Stops what is running now."
     return None

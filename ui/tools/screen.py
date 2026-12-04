@@ -190,9 +190,23 @@ class ToolsScreen(Gtk.Overlay):
                 "Tool number", "Which tool is in the spindle now?",
                 lambda n: self._report(self.tools.set_current_tool(int(n))),
                 initial=str(self.tools.current_tool()), integer=True, negative=False)))
-        opts.append(("None / unknown", lambda: self._report(self.tools.set_current_tool(0))))
+        opts.append(("No tool", lambda: self._report(self.tools.set_current_tool(0))))
+        if tl.tracks_any():
+            opts.append(("Unknown tool", self._set_unknown))
         self.popups.choose("Tool in the spindle", "Which tool is in the spindle now? (Nothing "
                            "moves; the tool length offset stays as it is.)", opts)
+
+    def _set_unknown(self):
+        """A tool that isn't in the list is in the spindle (its diameter is optional)."""
+        tl = self.tools.tooling
+        if not tl.tracks_diameter():
+            tl.set_unknown()
+            self.refresh()
+            return
+        self.popups.diameter("Unknown tool", "Diameter of the bit in the spindle. You can skip this.",
+                             lambda mm, unit: (tl.set_unknown(mm, unit), self.refresh()),
+                             imperial=self._imperial(), allow_none=True, with_unit=True,
+                             none_label="Skip")
 
     def _measure(self):
         self.popups.confirm("Measure tool", "The machine moves to the tool setter and measures "
@@ -278,6 +292,13 @@ class ToolsScreen(Gtk.Overlay):
                             yes="Delete")
 
     def _press(self, ident):
+        tl = self.tools.tooling
+        if tl.asks_unknown_diameter(ident):
+            self.popups.diameter("New tool's diameter", "Diameter of the bit you put in. You can skip "
+                                 "this.", lambda mm, unit: self.tools.press(ident, mm, unit),
+                                 imperial=self._imperial(), allow_none=True, with_unit=True,
+                                 none_label="Skip")
+            return
         self.tools.press(ident)
 
     # ------------------------------------------------------------ refresh
@@ -288,7 +309,7 @@ class ToolsScreen(Gtk.Overlay):
         tracked = (tl.tracks_number(), tl.tracks_name(), tl.tracks_diameter())
         key = (tuple((t["number"], t.get("diameter"), t.get("name"), int((t.get("run_s") or 0) // 60))
                      for t in rows), imperial,
-               self.tools.current_tool(), tracked)
+               self.tools.current_tool(), tl.is_unknown(), tracked)
         if key == self._table_key:
             return
         self._table_key = key

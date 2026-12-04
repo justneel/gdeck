@@ -163,12 +163,12 @@ class ToolsPanel:
         if self.running() and hasattr(self.routine, "confirm"):
             self.routine.confirm()
 
-    def press(self, button):
+    def press(self, button, diameter=None, unit=None):
         """A tool-change card button: 'tc_ok', 'tc_tool:<id>' or 'abort'."""
         if button == "abort":
             self.stop()
         elif self.running() and isinstance(self.routine, ManualToolChange):
-            self.tooling.press(self.routine, button)
+            self.tooling.press(self.routine, button, diameter, unit)
 
     def toolchange_prompt(self, imperial):
         r = self.routine if self.running() else None

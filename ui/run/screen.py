@@ -282,6 +282,14 @@ class RunScreen(Gtk.Overlay):
         if ident == "abort":
             self.popups.confirm("Abort", "Stop the job now?", self.run.abort, yes="Abort")
             return
+        tl = self.run.tooling
+        if tl.asks_unknown_diameter(ident):
+            self.popups.diameter("New tool's diameter", "Diameter of the bit you put in. You can skip "
+                                 "this.", lambda mm, unit: (self.run.press(ident, mm, unit),
+                                                            self.refresh()),
+                                 imperial=self.panel.units() == "in", allow_none=True,
+                                 with_unit=True, none_label="Skip")
+            return
         self.run.press(ident)
         self.refresh()
 

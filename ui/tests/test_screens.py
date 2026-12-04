@@ -789,7 +789,7 @@ class ToolModeTests(unittest.TestCase):
         pr = self._job_change(rig, ["G21", "T1 M6", "G1 X20 F500", "M30"])
         self.assertEqual(pr.title, "Tool change")
         self.assertEqual([b[1] for b in pr.buttons],
-                         ["1/4 downcut  ·  ⌀6.35 mm", "no name  ·  ⌀3.175 mm", "Not in the list",
+                         ["1/4 downcut  ·  ⌀6.35 mm", "no name  ·  ⌀3.175 mm", "Unknown tool",
                           "Cancel"])
         rig.run_panel.press(pr.buttons[1][0])
         rig.until(lambda: rig.run_panel.last_result == "complete")
@@ -813,6 +813,36 @@ class ToolModeTests(unittest.TestCase):
         rig.until(lambda: rig.run_panel.last_result == "complete")
         self.assertEqual(rig.store.get("current_tool"), 0)
         self.assertIsNone(rig.tools.tooling.current_diameter())
+
+    def test_unknown_tool_text_and_optional_diameter(self):
+        rig = Rig(current_tool=1, **self.PICK, **self.TC)
+        tl = rig.tools.tooling
+        rig.tools.save_tool(1, 6.35, "a")
+        self.assertTrue(tl.asks_unknown_diameter("tc_tool:0"))
+        self.assertFalse(tl.asks_unknown_diameter("tc_tool:1"))
+        # skipped diameter: "Unknown tool", not "no tool"
+        self._job_change(rig, ["G21", "T5 M6", "G1 X20 F500", "M30"])
+        rig.run_panel.press("tc_tool:0")
+        rig.until(lambda: rig.run_panel.last_result == "complete")
+        self.assertEqual(tl.current_text(False), "Unknown tool")
+        # a diameter entered at the change: 'Unknown 1/4" tool', and probing can use it
+        self._job_change(rig, ["G21", "T5 M6", "G1 X20 F500", "M30"])
+        rig.run_panel.press("tc_tool:0", 6.35, "in")
+        rig.until(lambda: rig.run_panel.last_result == "complete")
+        self.assertEqual(tl.current_text(False), 'Unknown 1/4" tool')
+        self.assertEqual(tl.current_diameter(), 6.35)
+        self.assertEqual(tl.tool_unit(0), "in")
+        # a real tool clears it; "no tool" only when set so
+        tl.set_current_tool(1)
+        self.assertEqual(tl.current_text(False), "a")
+        tl.set_current_tool(0)
+        self.assertEqual(tl.current_text(False), "no tool")
+        self.assertIsNone(tl.current_diameter())
+        # diameters not tracked: never asks, plain text
+        rig.store.set("tool_track_diameter", False)
+        tl.set_unknown(6.35, "in")
+        self.assertFalse(tl.asks_unknown_diameter("tc_tool:0"))
+        self.assertEqual(tl.current_text(False), "Unknown tool")
 
     def test_labels_follow_the_switches(self):
         rig = Rig()

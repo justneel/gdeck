@@ -90,6 +90,9 @@ SCHEMA = {
     "spindle_reference": ("float", 0.0),          # mm, spindle nose to tool setter (minus the setter reading)
     "tool_offset": ("float", 0.0),                # mm, last tool length offset the controller had
     "current_tool": ("int", 0),
+    "current_tool_unknown": ("bool", False),      # a tool not in the list is in (current_tool is 0)
+    "current_unknown_dia": ("float", 0.0),        # mm, its diameter if the owner entered one (0 = not given)
+    "current_unknown_unit": ("str", ""),          # "in" / "mm" it was entered in
     "tools": ("json", []),                        # [{"number", "diameter", "name"}] (mm, 0 = not set)
     # tool tracking (ui/tooling.py): any combination, all off = nothing tracked
     "tool_track_number": ("bool", True),

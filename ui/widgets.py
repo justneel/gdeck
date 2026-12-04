@@ -568,7 +568,7 @@ class Popups:
     # ------------------------------------------------------------ diameter picker
 
     def diameter(self, title, prompt, on_mm, initial_mm=0.0, imperial=False, allow_none=True,
-                 check=None, with_unit=False):
+                 check=None, with_unit=False, none_label="None"):
         """Standard bit sizes (in or mm, switchable), Other... (number pad in the chosen unit) and
         optionally None (0 = not set). on_mm(mm) or, with `check` (checkbox label), on_mm(mm, on);
         with_unit: on_mm(mm, unit) with unit "in" or "mm", the one it was picked or typed in."""
@@ -619,11 +619,11 @@ class Popups:
                     for lbl, mm in T.standard_diameters(state["imperial"])]
             opts.append(("Other…", other, False))
             if allow_none:
-                opts.append(("None", lambda: done(0.0), not initial_mm))
+                opts.append((none_label, lambda: done(0.0), not initial_mm))
             for i, (text, fn, sel) in enumerate(opts):
                 b = button(text, fn, "big", help=(
                     "Another diameter: type it in." if text == "Other…" else
-                    "No diameter." if text == "None" else "Uses this diameter."))
+                    "No diameter." if text == none_label else "Uses this diameter."))
                 set_class(b, "selected", sel)
                 grid.attach(b, i % 3, i // 3, 1, 1)
             v.pack_start(grid, False, False, 0)

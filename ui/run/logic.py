@@ -654,10 +654,10 @@ class RunPanel:
     def current_prompt(self):
         return self.toolchange_prompt() or self.overload_prompt() or self.prompt
 
-    def press(self, button):
+    def press(self, button, diameter=None, unit=None):
         """Answer the current prompt."""
         m = self.machine
-        if self.toolchange and self.tooling.press(self.toolchange, button):
+        if self.toolchange and self.tooling.press(self.toolchange, button, diameter, unit):
             pass
         elif button == "load_resume":
             if self.retract is not None:

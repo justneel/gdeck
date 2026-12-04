@@ -214,16 +214,41 @@ class Tooling:
         """Diameter of the loaded tool in mm, or None if not known (or not tracked)."""
         if not self.tracks_diameter():
             return None
+        if not self.current_tool() and self.is_unknown():
+            d = float(self.store.get("current_unknown_dia") or 0.0)
+            return d if d > 0 else None
         t = self.tool(self.current_tool())
         d = float(t.get("diameter") or 0.0) if t else 0.0
         return d if d > 0 else None
+
+    def is_unknown(self):
+        """A tool that isn't in the list is in the spindle (picked "Not in the list" at a change, or
+        a change failed half-way), as opposed to no tool."""
+        return not self.current_tool() and bool(self.store.get("current_tool_unknown"))
+
+    def set_unknown(self, diameter=0.0, unit=None):
+        """An unknown tool is in the spindle; `diameter` (mm, 0 = not given) if the owner entered it."""
+        self.store.set("current_tool", 0)
+        self.store.set("current_tool_unknown", True)
+        self.store.set("current_unknown_dia", float(diameter or 0.0))
+        self.store.set("current_unknown_unit", unit if unit in ("in", "mm") and diameter else "")
+
+    def unknown_text(self, imperial=False):
+        """'Unknown tool', or 'Unknown 1/4" tool' when its diameter was entered (and is tracked)."""
+        d = float(self.store.get("current_unknown_dia") or 0.0)
+        if self.tracks_diameter() and d > 0:
+            return "Unknown %s tool" % fmt_tool_dia(d, self.store.get("current_unknown_unit") or None,
+                                                    imperial)
+        return "Unknown tool"
 
     def current_text(self, imperial):
         """For the top bar: '1/4 downcut', 'T3', '⌀6.35 mm', 'no tool', '' (nothing tracked)."""
         if not self.tracks_any():
             return ""
         n = self.current_tool()
-        return self.label(n, imperial) if n else "no tool"
+        if n:
+            return self.label(n, imperial)
+        return self.unknown_text(imperial) if self.is_unknown() else "no tool"
 
     def can_save_diameter(self):
         """Whether a diameter typed at probing time can be saved to the loaded tool."""
@@ -231,6 +256,8 @@ class Tooling:
 
     def tool_unit(self, n):
         """"in" / "mm" the tool's diameter was entered in, or None."""
+        if not n and self.is_unknown():
+            return self.store.get("current_unknown_unit") or None
         return (self.tool(n) or {}).get("unit")
 
     def save_current_diameter(self, mm):
@@ -244,12 +271,15 @@ class Tooling:
         return self.save_tool(n, mm, t.get("name", ""))
 
     def set_current_tool(self, n):
-        """Which tool is in the spindle (no motion). 0 = none / unknown."""
+        """Which tool is in the spindle (no motion). 0 = none (set_unknown for one not in the list)."""
         if n < 0 or n > 255:
             return "Tool number must be 0 (none) to 255."
         if n and not self.tracks_number() and self.tool(n) is None:
             return "That tool isn't in the list."
         self.store.set("current_tool", int(n))
+        self.store.set("current_tool_unknown", False)
+        self.store.set("current_unknown_dia", 0.0)
+        self.store.set("current_unknown_unit", "")
         return None
 
     # ------------------------------------------------------------ tool changes
@@ -272,11 +302,15 @@ class Tooling:
         if self.tracks_number():
             self.store.set("current_tool", int(tc.next_tool))
         else:
-            self.store.set("current_tool", int(getattr(tc, "chosen_tool", 0) or 0))
+            n = int(getattr(tc, "chosen_tool", 0) or 0)
+            if n or not self.tracks_any():
+                self.set_current_tool(n)
+            else:                                   # "Not in the list": an unknown tool
+                self.set_unknown(getattr(tc, "unknown_dia", 0.0), getattr(tc, "unknown_unit", None))
 
     def lost(self):
         """A tool change failed half-way: we don't know what's in the spindle."""
-        self.store.set("current_tool", 0)
+        self.set_unknown()
 
     def done_text(self, tc, imperial):
         if self.tracks_number():
@@ -284,6 +318,12 @@ class Tooling:
         chosen = getattr(tc, "chosen_tool", 0)
         if self.tracks_any() and chosen:
             return "%s is in." % self.full_label(chosen, imperial)
+        if self.tracks_any():
+            d = float(getattr(tc, "unknown_dia", 0.0) or 0.0)
+            if self.tracks_diameter() and d > 0:
+                return "Unknown %s tool is in." % fmt_tool_dia(d, getattr(tc, "unknown_unit", None),
+                                                               imperial)
+            return "An unknown tool is in."
         return "Tool changed."
 
     STEPS = ["Raise Z, spindle off", "Move to the change position", "Change the tool",
@@ -305,7 +345,7 @@ class Tooling:
                 text = "Put in the new bit, then tap which one it is."
                 buttons = [("tc_tool:%d" % t["number"], self.full_label(t["number"], imperial), "go")
                            for t in self.table()]
-                buttons.append(("tc_tool:0", "Not in the list", "go"))
+                buttons.append(("tc_tool:0", "Unknown tool", "go"))
             else:
                 buttons = [("tc_ok", "Done: new bit is in", "go")]
         buttons.append(("abort", abort_label, "abort"))
@@ -319,14 +359,22 @@ class Tooling:
                     for i, t in enumerate(order)]
         return Prompt("toolchange", title, text, buttons, rows)
 
-    def press(self, tc, button):
-        """A tool-change card button (not abort). Returns True if it was one of ours."""
+    def asks_unknown_diameter(self, button):
+        """Pressing "Not in the list" while diameters are tracked first asks (optionally) for the
+        new tool's diameter: the screen shows the picker, then press()es with the answer."""
+        return button == "tc_tool:0" and self.tracks_diameter()
+
+    def press(self, tc, button, diameter=None, unit=None):
+        """A tool-change card button (not abort). Returns True if it was one of ours.
+        diameter (mm) / unit: for "Not in the list", what the owner entered (None / 0 = skipped)."""
         if button == "tc_ok":
             tc.confirm()
             return True
         if button.startswith("tc_tool:"):
             if tc.waiting == "change":
                 tc.chosen_tool = int(button.split(":", 1)[1])
+                tc.unknown_dia = float(diameter or 0.0) if not tc.chosen_tool else 0.0
+                tc.unknown_unit = unit if tc.unknown_dia else None
             tc.confirm()
             return True
         return False

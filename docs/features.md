@@ -72,6 +72,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Tool tracking switches (number, name, diameter, any mix or none): tool entry asks only for what's tracked; without numbers every M6 asks which tool from your list went in | 🔶 |
 | Tool change asks once ("machine will move") and not at all when the gantry is already at the change position; there it asks which tool went in (one vertical list, in the Tools screen's order; a looping 3D animation of the old bit dropping out and the new one rising in sits at the top of the card), then measures it | ⬜ |
 | Tool names (shown everywhere instead of "T3") and diameters in the tool list | 🔶 |
+| Unknown tool: picking "Unknown tool" at a change (or Tools → Set current tool) shows "Unknown tool" in the top bar, not "no tool"; when diameters are tracked it first offers a diameter picker (skippable) and then shows e.g. "Unknown 1/4\" tool", which X/Y probing can use. A failed change also leaves "Unknown tool". Fake controller only | ⬜ |
 | Diameters from a picker of standard sizes (mm or inch fractions) or typed in; each tool shows its size in the unit it was entered in | 🔶 |
 | Without tool numbers: reorder the tool list Android-style (long-press or drag ≡: the row lifts, the gap follows the finger, edge scroll) | ✅ |
 | Cutting time per tool (job running, spindle on), shown in the tool list with Reset time for a new or sharpened bit | ⬜ |
