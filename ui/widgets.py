@@ -6,7 +6,8 @@ full-screen window, nothing for the window manager to misplace, and they work of
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+gi.require_version("Pango", "1.0")
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from .help import COMMON
 
@@ -726,17 +727,60 @@ class Keyboard(Gtk.Box):
         if caps:
             self.model.shift = "lock"
         self.on_change = on_change
+        self.show_cursor = display
         self.display = label(self.model.text or " ", xalign=0.0)
+        self.display.set_use_markup(True)
         if display:
             frame = style(Gtk.EventBox(), "display")
-            frame.add(self.display)
+            row = Gtk.Box(spacing=8)
+            self.display.set_hexpand(True)
+            row.pack_start(self.display, True, True, 0)
+            for text, d, tip in (("◀", -1, "Moves the cursor one character left."),
+                                 ("▶", 1, "Moves the cursor one character right.")):
+                row.pack_start(button(text, lambda d=d: self._move(d), "key", help=tip), False, False, 0)
+            frame.add(row)
+            frame.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+            frame.connect("button-press-event", self._tap)
             self.pack_start(frame, False, False, 0)
+            self._show()
+        else:
+            self.display.set_use_markup(False)
         self.grid = None
         self._build()
 
     @property
     def text(self):
         return self.model.text
+
+    CURSOR = "│"
+
+    def _show(self):
+        """The text with the cursor drawn in it (a thin bar, in the accent colour)."""
+        m = self.model
+        if not self.show_cursor:
+            self.display.set_text(m.text or " ")
+            return
+        esc = GLib.markup_escape_text
+        self.display.set_markup("%s<span foreground=\"#2bd49a\">%s</span>%s" % (
+            esc(m.text[:m.cursor]), self.CURSOR, esc(m.text[m.cursor:])))
+
+    def _move(self, d):
+        self.model.move(d)
+        self._show()
+
+    def _tap(self, _w, ev):
+        """A tap in the text puts the cursor at the nearest gap between characters."""
+        if ev.window is not None and ev.x is not None:
+            a = self.display.get_allocation()
+            lx, ly = self.display.get_layout_offsets()
+            x = (ev.x - a.x) * Pango.SCALE - lx * Pango.SCALE
+            _inside, idx, trailing = self.display.get_layout().xy_to_index(int(x), 0)
+            shown = self.model.text[:self.model.cursor] + self.CURSOR + self.model.text[self.model.cursor:]
+            ci = len(shown.encode()[:idx].decode(errors="ignore"))
+            pos = ci + trailing
+            self.model.set_cursor(pos if pos <= self.model.cursor else pos - 1)
+            self._show()
+        return True
 
     def _width(self, key):
         if key == "space":
@@ -765,6 +809,6 @@ class Keyboard(Gtk.Box):
     def press(self, k):
         if self.model.press(k):
             self._build()
-        self.display.set_text(self.model.text or " ")
+        self._show()
         if self.on_change:
             self.on_change(self.model.text)

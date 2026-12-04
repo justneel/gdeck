@@ -38,11 +38,31 @@ LABELS = {"shift": "⇧", "back": "⌫", "space": "Space", "page:?123": "?123", 
 
 
 class KeyboardModel:
+    """Text with a cursor: keys insert at it, ⌫ deletes before it. It starts at the end, and moves
+    with move() / set_cursor() (the on-screen keyboard's ◀ ▶ and a tap in the text). Setting
+    `text` from outside puts it at the end."""
+
     def __init__(self, initial="", max_len=None):
-        self.text = initial or ""
+        self._text = initial or ""
+        self.cursor = len(self._text)
         self.max_len = max_len
         self.page = "abc"
         self.shift = "off"            # off | once | lock
+
+    @property
+    def text(self):
+        return self._text
+
+    @text.setter
+    def text(self, value):
+        self._text = value
+        self.cursor = len(value)
+
+    def set_cursor(self, pos):
+        self.cursor = max(0, min(int(pos), len(self._text)))
+
+    def move(self, delta):
+        self.set_cursor(self.cursor + delta)
 
     def rows(self):
         return PAGES[self.page]
@@ -68,11 +88,16 @@ class KeyboardModel:
             self.page = key[5:]
             return True
         if key == "back":
-            self.text = self.text[:-1]
+            c = self.cursor
+            if c:
+                self._text = self._text[:c - 1] + self._text[c:]
+                self.cursor = c - 1
             return False
         ch = " " if key == "space" else self.label(key)
-        if self.max_len is None or len(self.text) < self.max_len:
-            self.text += ch
+        if self.max_len is None or len(self._text) < self.max_len:
+            c = self.cursor
+            self._text = self._text[:c] + ch + self._text[c:]
+            self.cursor = c + 1
         if self.shift == "once" and key.isalpha():
             self.shift = "off"
             return True

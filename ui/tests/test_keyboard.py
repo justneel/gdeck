@@ -22,6 +22,30 @@ class KeyboardTests(unittest.TestCase):
         typed(m, "1", "page:?123", "/", "4", '"', "page:abc", "space", *"downcut")
         self.assertEqual(m.text, '1/4" downcut')
 
+    def test_cursor_edits_in_the_middle(self):
+        """Owner: move the cursor to delete the first 3 characters of a tool name."""
+        m = KeyboardModel("old 1/4 downcut")
+        self.assertEqual(m.cursor, 15)                       # starts at the end
+        m.set_cursor(3)
+        typed(m, "back", "back", "back")
+        self.assertEqual((m.text, m.cursor), (" 1/4 downcut", 0))
+        typed(m, "back")                                     # nothing before the cursor
+        self.assertEqual(m.text, " 1/4 downcut")
+        typed(m, "x", "y")                                   # typing inserts at the cursor
+        self.assertEqual((m.text, m.cursor), ("xy 1/4 downcut", 2))
+        m.move(-5)
+        self.assertEqual(m.cursor, 0)
+        m.move(99)
+        self.assertEqual(m.cursor, len(m.text))
+        m.text = "new"                                       # set from outside: cursor at the end
+        self.assertEqual(m.cursor, 3)
+
+    def test_max_len_with_cursor(self):
+        m = KeyboardModel("abcd", max_len=4)
+        m.set_cursor(1)
+        typed(m, "x")
+        self.assertEqual(m.text, "abcd")
+
     def test_shift_is_one_shot_and_double_tap_locks(self):
         m = KeyboardModel()
         typed(m, "shift", "v", "a")
