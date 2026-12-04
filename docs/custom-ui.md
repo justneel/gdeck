@@ -10,7 +10,7 @@ fake controller only; **nothing has run on the Pi or the machine yet**.
 
 ```
 ui/
-  app.py              window, pages, Exit menu, controller connection (polls every 10 ms), routes
+  app.py              window, pages, Exit card, controller connection (polls every 10 ms), routes
                       machine events to every panel, switches to Run when a job needs the user
   navbar.py           bottom nav: Machine, Run, Probe, Files, Tools, Setup (cairo icons)
   topbar.py           state pill · WCS · units · tool · connection, on every screen
@@ -155,13 +155,17 @@ drops it down right below itself (`Popups.dropdown`), not a centred dialog.
   machine getting busy or another popup replacing it also cancels. Then the same command as
   Exit > Shut down runs (logged to launcher.log). It never parks, whatever the Exit checkbox
   says: nothing moves with nobody watching. The desktop fake only prints the command.
+- **Exit card (owner, 2026-12-03):** Exit (top bar) opens one "Shut down" card: text, the park
+  checkbox below, then Cancel (left) and a green Shut down (right) that runs at once; the card is
+  the confirmation. No Reboot (rare; power-cycling does it, and the selector shows at boot).
+  Stock RTS-X: power icon > RESTART / REBOOT / SHUTDOWN, then "Confirm Shutdown?" Yes / No.
 - **Park near home before power-off (owner, 2026-11-25):** Exit (top bar) has a "Park near home
   first" checkbox, remembered (`park_before_power_off`), greyed out with "Only available once the
-  machine is homed" while it isn't (the saved choice stays). With it on, Shut down / Reboot first
+  machine is homed" while it isn't (the saved choice stays). With it on, Shut down first
   sends `G53 G0` to 5 mm from each X/Y/Z home end (homing's coarse back-off, where its slow pass
   starts; Z lifts first, or lowers last when it's at the very top), then runs the command. If the
   park fails (controller error, motor error), a "Parking failed" note shows for 3 s and it shuts
-  down / reboots anyway, not remembered as parked (logged to launcher.log); Stop on the Parking
+  down anyway, not remembered as parked (logged to launcher.log); Stop on the Parking
   card stops the move and runs nothing. A finished park saves `parked_axes` = "XYZ": the next Home
   of those axes while they aren't homed (the controller was powered off) skips the coarse seek and
   runs the 15 mm slow pass

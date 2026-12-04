@@ -6,7 +6,7 @@
 
 Screens (bottom tabs): Machine (home), Run, Probe, Files, Tools, Setup. A web upload page runs on
 port 80 (ui/web/), and, if switched on in Setup > Network, the job files are shared with a
-Mac's Finder from the same server (ui/web/dav.py). Exit (top bar of every screen) offers Shut down and Reboot (the selector shows after a reboot),
+Mac's Finder from the same server (ui/web/dav.py). Exit (top bar of every screen) asks Cancel / Shut down (no Reboot: owner, 2026-12-03),
 with a remembered "Park near home first" checkbox (MachinePanel.park_near_home).
 After a while with nobody using it (Setup > Preferences > Power, on by default: 30 min) a 30 s
 countdown shows, then it shuts down unless Cancel is tapped (ui/idle.py; never parks).
@@ -278,12 +278,12 @@ class App:
     # ------------------------------------------------------------ pages
 
     def _system(self):
-        """Exit menu: shut down or reboot the touchscreen (reboot shows the startup selector)."""
+        """Exit: Cancel or Shut down (green, right); the card is the confirmation. No Reboot
+        (owner, 2026-12-03: rare, and power-cycling does it)."""
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
-        v.pack_start(W.label("Exit", "title"), False, False, 0)
-        v.pack_start(W.label("Shut the touchscreen down, or reboot it. The selector "
-                             "(Stock RTS-X / gDeck) shows after a reboot.", wrap=True),
-                     False, False, 0)
+        v.pack_start(W.label("Shut down", "title"), False, False, 0)
+        v.pack_start(W.label("Shut the touchscreen down now? Wait until the screen goes dark "
+                             "before switching the machine off.", wrap=True), False, False, 0)
         why = self.panel.park_unavailable()
         park = Gtk.CheckButton(label="Park near home first")
         park.set_active(bool(self.store.get("park_before_power_off")) and not why)
@@ -300,16 +300,11 @@ class App:
             hint = "Only available once the machine is homed%s. " % (
                 "" if why == "Home first" else " and idle (now: %s)" % why) + hint
         v.pack_start(W.label(hint, "hint", wrap=True), False, False, 0)
-        row = Gtk.Box(spacing=18, homogeneous=True)
-        row.pack_start(W.button("Shut down", self._shutdown, "big", help=(
-            "Shuts the touchscreen computer down safely. Wait until the screen goes dark before "
-            "switching the machine off.")), True, True, 0)
-        row.pack_start(W.button("Reboot", self._reboot, "big", help=(
-            "Restarts the touchscreen computer. The start-up selector shows when it's back, where "
-            "you can pick stock RTS-X or gDeck.")), True, True, 0)
-        v.pack_start(row, False, False, 0)
-        v.pack_start(W.button("Cancel", self.popups.close, "big", help=COMMON["cancel"]),
-                     False, False, 0)
+        v.pack_start(self.popups._buttons(
+            ("Cancel", self.popups.close, (), COMMON["cancel"]),
+            ("Shut down", self._shutdown, ("yes",),
+             "Shuts the touchscreen computer down safely (parking first if ticked). Wait until "
+             "the screen goes dark before switching the machine off.")), False, False, 0)
         self.popups._show(v)
 
     def _setter_setup(self):
@@ -499,27 +494,20 @@ class App:
         return bool(self.store.get("park_before_power_off")) and not self.panel.park_unavailable()
 
     def _shutdown(self):
-        """Same command as RTS-X's Shutdown (sudo nohup shutdown -h now, seen in the journal)."""
-        self.popups.confirm("Shut down", ("Park near home, then shut" if self._will_park() else
-                                          "Shut") +
-                            " the touchscreen down now? Wait until the screen goes dark before "
-                            "switching the machine off.",
-                            lambda: self._power_off("Shut down", ["sudo", "-n", "/usr/bin/nohup",
-                                                                  "/sbin/shutdown", "-h", "now"]),
-                            yes="Shut down")
+        """Exit > Shut down: same command as RTS-X's Shutdown (sudo nohup shutdown -h now, seen in
+        the journal), parking near home first when the Exit checkbox is on and the machine is
+        homed. A park that fails still shuts down (after a short note); it isn't remembered as
+        parked, so the next homing is the normal one. Stop on the Parking card stops the move and
+        shuts nothing down."""
+        self.popups.close()
+        verb = "Shut down"
+        cmd = ["sudo", "-n", "/usr/bin/nohup", "/sbin/shutdown", "-h", "now"]
 
-    def _reboot(self):
-        self.popups.confirm("Reboot", "Park near home, then reboot the touchscreen?"
-                            if self._will_park() else "Reboot the touchscreen now?",
-                            lambda: self._power_off("Reboot", ["sudo", "-n", "/sbin/reboot"]),
-                            yes="Reboot")
-
-    def _power_off(self, verb, cmd):
-        """Run `cmd` (shutdown / reboot), parking near home first when the Exit checkbox is on
-        and the machine is homed. A park that fails still runs `cmd` (after a short note); it isn't
-        remembered as parked, so the next homing is the normal one. Stop on the Parking card
-        stops the move and runs nothing."""
-        run = lambda: subprocess.call(cmd)          # noqa: E731
+        def run():
+            if self.fake:
+                print("(fake controller: not running %s)" % " ".join(cmd), flush=True)
+            else:
+                subprocess.call(cmd)
         if not self._will_park():
             return run()
         stopped = []
@@ -537,7 +525,7 @@ class App:
             v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
             v.pack_start(W.label("Parking failed", "title"), False, False, 0)
             v.pack_start(W.label("%s. %s anyway; the next homing will be the normal one." % (
-                message, "Shutting down" if verb == "Shut down" else "Rebooting"), wrap=True),
+                message, "Shutting down"), wrap=True),
                 False, False, 0)
             self.popups._show(v)
             GLib.timeout_add(POWER_OFF_NOTE_MS, lambda: run() and False)

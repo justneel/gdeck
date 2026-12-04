@@ -242,6 +242,32 @@ def main():
         settle(app, 8)                   # nobody cancelled
         checks.append(("shuts down after 30 s", calls and calls[-1][-3:] == ["/sbin/shutdown", "-h", "now"]
                        and app.popups.current is None))
+        # Exit: Cancel | Shut down (green, right), no Reboot, no second question (owner, 2026-12-03)
+        app.idle.cancel()
+        del calls[:]
+        app._system()
+        settle(app, 8)
+        snap(win, "96_exit")
+        card = app.popups.current
+        cancel, shut = button_labelled(card, "Cancel"), button_labelled(card, "Shut down")
+        checks.append(("exit: Cancel left, green Shut down right",
+                       cancel.get_allocation().x < shut.get_allocation().x
+                       and shut.get_style_context().has_class("yes")
+                       and not cancel.get_style_context().has_class("yes")))
+        checks.append(("exit: no Reboot", not find(card, lambda w: isinstance(w, Gtk.Button)
+                                                    and w.get_label() == "Reboot")))
+        checks.append(("exit: park checkbox kept", bool(find(
+            card, lambda w: isinstance(w, Gtk.CheckButton)
+            and w.get_label() == "Park near home first"))))
+        cancel.clicked()
+        settle(app, 8)
+        checks.append(("exit: Cancel does nothing", app.popups.current is None and not calls))
+        app._system()
+        settle(app, 8)
+        button_labelled(app.popups.current, "Shut down").clicked()
+        settle(app, 8)
+        checks.append(("exit: Shut down at once", calls and calls[-1][-3:] ==
+                       ["/sbin/shutdown", "-h", "now"] and app.popups.current is None))
     finally:
         A.subprocess.call = real_call
         app.fake = True
