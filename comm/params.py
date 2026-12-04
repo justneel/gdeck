@@ -39,10 +39,11 @@ PARAMS = (
     # ---------------------------------------------------------------- comm/routines/probing.py
     _p("probe.backoff", 2.0, "mm", 0.2, 20.0, "Probing", "Back-off before the slow touch",
        "After the fast touch the bit backs off this far, then touches again slowly (X, Y and Z)."),
-    _p("probe.backoff_speed", 0.0, "mm/min", 0.0, 5000.0, "Probing", "Back-off speed",
-       "How fast the bit backs off after the fast touch (X, Y, Z and hole center), as a normal "
-       "feed move. 0 = the controller's rapid rate (the old behaviour). It never changes the "
-       "controller's rapid rate."),
+    _p("probe.backoff_speed", 0.0, "mm/min", 0.0, 5000.0, "Probing", "Speed away from the surface",
+       "How fast the bit moves away from a surface after a touch, as a normal feed move: the "
+       "back-off before the slow touch (X, Y, Z, hole), the back-off after X / Y is set, and in "
+       "a hole the moves back to the start and to the center. 0 = the controller's rapid rate "
+       "(the old behaviour). It never changes the controller's rapid rate."),
     _p("probe.min_backoff", 0.2, "mm", 0.05, 2.0, "Probing", "Smallest back-off",
        "The back-off is the lesser of the back-off setting and how far the bit travelled before "
        "it touched, but never less than this (so a touch right at the start still backs off)."),

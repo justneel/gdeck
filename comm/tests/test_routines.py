@@ -614,8 +614,8 @@ class ReverseSpinTests(unittest.TestCase):
         rapid = self._back_off_feeds({})
         self.assertNotIn(120.0, rapid)
         slow = self._back_off_feeds({"probe.backoff_speed": 120.0})
-        self.assertEqual(slow.count(120.0), 6)               # one back-off per wall touch
-        # the same moves, but the back-offs (feed 0 before) now carry the speed; searches unchanged
+        self.assertEqual(slow.count(120.0), 12)              # per pass: 2 back-offs, the return to the start, the move to the center
+        # the same moves, but those (feed 0 before) now carry the speed; searches unchanged
         self.assertEqual([0.0 if f == 120.0 else f for f in slow], rapid)
 
     def test_failure_switches_spindle_off(self):

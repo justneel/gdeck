@@ -179,10 +179,12 @@ class HoleCenter(Routine):
             self.touch[d] = mp[ax]
             if d > 0:                       # back to the pass's start, then the other wall
                 self.direction = -1
-                self.move_to(*self.at(self.origin, 2, mp[2]))
+                self.backoff_move(*self.at(self.origin, 2, mp[2]))     # still next to the wall: slow
                 self.stale_pos()
                 self.state = "COARSE"
-                self.set_timeout(self.param("hole.move_timeout"), "Failed to return to the start point")
+                self.set_timeout(self.backoff_timeout(mp[ax] - self.origin[ax],
+                                                      self.param("hole.move_timeout")),
+                                 "Failed to return to the start point")
                 return
             span = self.touch[+1] - self.touch[-1]
             if span <= 0:
@@ -191,9 +193,10 @@ class HoleCenter(Routine):
             mid = (self.touch[+1] + self.touch[-1]) / 2
             self.diameters[name] = round(span + self.tool_diameter, 3)
             self.origin = self.at(self.origin, ax, mid)
-            self.move_to(*self.at(self.origin, 2, mp[2]))
+            self.backoff_move(*self.at(self.origin, 2, mp[2]))
             self.stale_pos()
-            self.set_timeout(self.param("hole.move_timeout"), "Failed to move to the %s center" % name)
+            self.set_timeout(self.backoff_timeout(mp[ax] - mid, self.param("hole.move_timeout")),
+                             "Failed to move to the %s center" % name)
             self.pass_i += 1
             self.direction = +1
             self.touch = {}
