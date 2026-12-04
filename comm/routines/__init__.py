@@ -265,13 +265,15 @@ class Routine:
         and never less than probe.min_backoff."""
         return max(min(float(want), abs(float(moved))), self.param("probe.min_backoff"))
 
-    def backoff_move(self, x, y, z, a=None):
-        """The short move away from the surface after a touch: at probe.backoff_speed (0 = rapid)."""
-        self.move_to(x, y, z, a, feed=self.param("probe.backoff_speed"))
+    def backoff_move(self, x, y, z, a=None, key="probe.backoff_speed"):
+        """A move away from the surface after a touch, as a feed move at the parameter `key`
+        (0 = rapid): probe.backoff_speed for the short back-off before the slow touch,
+        probe.return_speed for the longer moves after it."""
+        self.move_to(x, y, z, a, feed=self.param(key))
 
-    def backoff_timeout(self, dist, base):
-        """Time limit for that move: `base`, or longer when the back-off speed is slow."""
-        feed = self.param("probe.backoff_speed")
+    def backoff_timeout(self, dist, base, key="probe.backoff_speed"):
+        """Time limit for such a move: `base`, or longer when the speed is slow."""
+        feed = self.param(key)
         return max(base, abs(dist) / (feed / 60.0) + 2) if feed else base
 
     def param(self, key):

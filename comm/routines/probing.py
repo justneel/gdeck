@@ -260,9 +260,9 @@ class Probing(Routine):
             if self.need_pos():
                 return
             self.set_axis(0, -dx * (p["x_dim"] + self.td() / 2))
-            self.backoff_move(mp[0] - dx * side_back, mp[1], mp[2], mp[3])
+            self.backoff_move(mp[0] - dx * side_back, mp[1], mp[2], mp[3], key="probe.return_speed")
             self.state = "START_COMPLETE" if self.mode == "X" else "RAISE_Y"
-            self.set_timeout(self.backoff_timeout(side_back, 2), "Failed to back off X axis")
+            self.set_timeout(self.backoff_timeout(side_back, 2, "probe.return_speed"), "Failed to back off X axis")
 
         # ---------------------------------------------------------------- Y
         elif st == "RAISE_Y":
@@ -333,9 +333,9 @@ class Probing(Routine):
             if self.need_pos():
                 return
             self.set_axis(1, -dy * (p["y_dim"] + self.td() / 2))
-            self.backoff_move(mp[0], mp[1] - dy * side_back, mp[2], mp[3])
+            self.backoff_move(mp[0], mp[1] - dy * side_back, mp[2], mp[3], key="probe.return_speed")
             self.state = "START_COMPLETE"
-            self.set_timeout(self.backoff_timeout(side_back, 2), "Failed to back off Y axis")
+            self.set_timeout(self.backoff_timeout(side_back, 2, "probe.return_speed"), "Failed to back off Y axis")
 
         # ---------------------------------------------------------------- finish
         elif st == "START_COMPLETE":

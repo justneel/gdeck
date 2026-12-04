@@ -608,15 +608,19 @@ class ReverseSpinTests(unittest.TestCase):
         x = [struct.unpack("<5f", bytes(p)[:20])[0] for p in fc.sent(0x25)]
         self.assertAlmostEqual(x[1], 309.9 - 0.8, 2)           # not 2 mm (the setting)
 
-    def test_backoff_speed_param(self):
-        """probe.backoff_speed: 0 = the controller's rapid (feed 0, the old behaviour); otherwise
-        the back-offs are feed moves at that speed. Only the back-offs: the rest stay rapid."""
+    def test_backoff_and_return_speed_params(self):
+        """probe.backoff_speed: the 6 back-offs before the slow touches; probe.return_speed: the
+        return-to-start and move-to-center moves (2 per pass, 6 in all). 0 = the
+        controller's rapid (feed 0, the old behaviour), and they are independent."""
         rapid = self._back_off_feeds({})
         self.assertNotIn(120.0, rapid)
-        slow = self._back_off_feeds({"probe.backoff_speed": 120.0})
-        self.assertEqual(slow.count(120.0), 12)              # per pass: 2 back-offs, the return to the start, the move to the center
-        # the same moves, but those (feed 0 before) now carry the speed; searches unchanged
-        self.assertEqual([0.0 if f == 120.0 else f for f in slow], rapid)
+        self.assertNotIn(700.0, rapid)
+        both = self._back_off_feeds({"probe.backoff_speed": 120.0, "probe.return_speed": 700.0})
+        self.assertEqual(both.count(120.0), 6)               # one back-off per wall touch
+        self.assertEqual(both.count(700.0), 6)               # per pass: the return and the move to the center
+        self.assertEqual([0.0 if f in (120.0, 700.0) else f for f in both], rapid)
+        only_back = self._back_off_feeds({"probe.backoff_speed": 120.0})
+        self.assertEqual((only_back.count(120.0), only_back.count(0.0)), (6, rapid.count(0.0) - 6))
 
     def test_failure_switches_spindle_off(self):
         m, fc, clock, ev, s = rig()
