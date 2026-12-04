@@ -43,6 +43,9 @@ PARAMS = (
        "How fast the bit backs off after the fast touch (X, Y, Z and hole center), as a normal "
        "feed move. 0 = the controller's rapid rate (the old behaviour). It never changes the "
        "controller's rapid rate."),
+    _p("probe.min_backoff", 0.2, "mm", 0.05, 2.0, "Probing", "Smallest back-off",
+       "The back-off is the lesser of the back-off setting and how far the bit travelled before "
+       "it touched, but never less than this (so a touch right at the start still backs off)."),
     _p("probe.fine_distance", 2.5, "mm", 0.3, 25.0, "Probing", "Slow touch search distance",
        "How far the slow touch searches. Must be more than the back-off."),
     _p("probe.xy_raise", 5.0, "mm", 0.0, 50.0, "Probing", "Lift before moving out",

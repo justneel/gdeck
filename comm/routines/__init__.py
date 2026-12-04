@@ -259,6 +259,12 @@ class Routine:
     def z_bottom(self):
         return self.travel(2)[0]
 
+    def backoff_for(self, want, moved):
+        """How far to back off after a touch: `want` (the setting), but no more than the bit
+        travelled to get there (`moved`: it can't be sure there is more room behind than that),
+        and never less than probe.min_backoff."""
+        return max(min(float(want), abs(float(moved))), self.param("probe.min_backoff"))
+
     def backoff_move(self, x, y, z, a=None):
         """The short move away from the surface after a touch: at probe.backoff_speed (0 = rapid)."""
         self.move_to(x, y, z, a, feed=self.param("probe.backoff_speed"))

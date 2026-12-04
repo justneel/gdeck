@@ -47,6 +47,8 @@ class HoleCenter(Routine):
                         else self.param("hole.small_backoff"))
         self.search = self.hole_diameter
         self.probe_result = None
+        self.coarse_start = 0.0               # where the current coarse search began (axis position)
+        self.back = self.backoff              # the back-off actually used (never more than the search moved)
         self.shifts = {}                      # axis -> new work position minus the old, mm
         self.results = {}                # axis letter -> value set (G10 L20)
         self.diameters = {}              # axis letter -> measured diameter, mm
@@ -130,6 +132,7 @@ class HoleCenter(Routine):
             if (target - mp[ax]) * d <= 0:
                 self.fail("At the %s travel limit: can't search for the wall" % name)
                 return
+            self.coarse_start = mp[ax]
             self.arm()
             self.probe_to(*self.at(mp, ax, target)[:3], coarse)
             self.set_timeout(abs(target - mp[ax]) / (coarse / 60.0) + 2,
@@ -147,15 +150,16 @@ class HoleCenter(Routine):
         elif st == "BACK":
             if self.need_pos():
                 return
-            self.backoff_move(*self.at(mp, ax, mp[ax] - d * self.backoff))
+            self.back = self.backoff_for(self.backoff, mp[ax] - self.coarse_start)
+            self.backoff_move(*self.at(mp, ax, mp[ax] - d * self.back))
             self.stale_pos()
             self.state = "FINE"
-            self.set_timeout(self.backoff_timeout(self.backoff, self.param("probe.move_timeout")),
+            self.set_timeout(self.backoff_timeout(self.back, self.param("probe.move_timeout")),
                              "Failed to back off the %s wall" % name)
         elif st == "FINE":
             if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
-            dist = self.backoff + self.param("hole.fine_extra")
+            dist = self.back + self.param("hole.fine_extra")
             self.arm()
             self.probe_to(*self.at(mp, ax, mp[ax] + d * dist)[:3], fine)
             self.set_timeout(dist / (fine / 60.0) + 2, "Failed to touch the %s wall" % name)

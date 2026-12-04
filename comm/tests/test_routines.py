@@ -576,6 +576,38 @@ class ReverseSpinTests(unittest.TestCase):
         self.assertTrue(done(ev)[-1]["ok"], done(ev))
         return [struct.unpack("<5f", bytes(p)[:20])[4] for p in fc.sent(0x25)]
 
+    def _z_backoff(self, start_above_top, params=None):
+        """Z probe from `start_above_top` mm above the touch: how far up the back-off goes."""
+        m, fc, clock, ev, s = rig(params=params or {}, probe_dimensions=[54.0, 50.0, 15.0])
+        fc.homed = [True] * 4
+        top = -40.0
+        fc.contacts = {(2, -1): top}
+        fc.mpos = [100.0, 100.0, top + start_above_top, 0.0]
+        m.run_routine(Probing(s, "Z", "workpiece", "FL", 6.0))
+        run(m, clock, lambda: m.routine is None, limit=20000)
+        self.assertTrue(done(ev)[-1]["ok"], done(ev))
+        z = [struct.unpack("<5f", bytes(p)[:20])[2] for p in fc.sent(0x25)]
+        return z[1] - top                       # 0x25 #1 is the coarse search, #2 the back-off
+
+    def test_backoff_never_exceeds_the_distance_travelled(self):
+        """The back-off (2 mm) is cut to how far the bit moved to touch: 1 mm of travel -> 1 mm
+        back; a long search still backs off 2 mm; a touch at the very start gets the minimum."""
+        self.assertAlmostEqual(self._z_backoff(1.0), 1.0, 2)
+        self.assertAlmostEqual(self._z_backoff(20.0), 2.0, 2)
+        self.assertAlmostEqual(self._z_backoff(0.05), 0.2, 2)
+        self.assertAlmostEqual(self._z_backoff(0.05, {"probe.min_backoff": 0.5}), 0.5, 2)
+
+    def test_hole_backoff_is_cut_to_the_distance_travelled(self):
+        m, fc, clock, ev, s = rig()
+        fc.homed = [True] * 4
+        fc.contacts = round_hole(300.4, 200.7, 25.0, 6.0)      # +X wall touches at x = 309.9
+        fc.mpos = [309.1, 200.7, -30.0, 0.0]                   # 0.8 mm from it
+        m.run_routine(HoleCenter(s, 25.0, 6.0))
+        run(m, clock, lambda: m.routine is None, limit=20000)
+        self.assertTrue(done(ev)[-1]["ok"], done(ev))
+        x = [struct.unpack("<5f", bytes(p)[:20])[0] for p in fc.sent(0x25)]
+        self.assertAlmostEqual(x[1], 309.9 - 0.8, 2)           # not 2 mm (the setting)
+
     def test_backoff_speed_param(self):
         """probe.backoff_speed: 0 = the controller's rapid (feed 0, the old behaviour); otherwise
         the back-offs are feed moves at that speed. Only the back-offs: the rest stay rapid."""

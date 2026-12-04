@@ -65,6 +65,7 @@ class Probing(Routine):
         self.p = plan(source, corner, settings.get("probe_dimensions"), settings)
         self.probe_result = None
         self.start_height = None
+        self.coarse_start = 0.0               # where the current coarse search began (axis position)
         self.z_zero = None                    # machine Z of work Z zero, once this run sets it
         self.shifts = {}                      # axis -> new work position minus the old, mm
         self.results = {}                     # axis -> value set (G10 L20)
@@ -140,6 +141,7 @@ class Probing(Routine):
             if self.need_pos():
                 return
             self.start_height = mp[2]
+            self.coarse_start = mp[2]
             target = self.z_bottom()
             self.m.set_tool_diameter(self.td())
             self.arm()
@@ -158,6 +160,7 @@ class Probing(Routine):
         elif st == "RAISE_FINE_Z":
             if self.need_pos():
                 return
+            back = self.backoff_for(back, mp[2] - self.coarse_start)
             self.backoff_move(mp[0], mp[1], mp[2] + back, mp[3])
             self.stale_pos()
             self.state = "WAIT_RAISE_FINE_Z"
@@ -216,6 +219,7 @@ class Probing(Routine):
             if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
             target = self.limit(0, dx)
+            self.coarse_start = mp[0]
             self.arm()
             self.probe_to(target, mp[1], mp[2], coarse)
             self.set_timeout(abs((target - mp[0]) / (coarse / 60.0)) + 2, "Failed to detect probe block")
@@ -231,6 +235,7 @@ class Probing(Routine):
         elif st == "POSITION_FINE_X":
             if self.need_pos():
                 return
+            back = self.backoff_for(back, mp[0] - self.coarse_start)
             self.backoff_move(mp[0] - dx * back, mp[1], mp[2], mp[3])
             self.stale_pos()
             self.state = "WAIT_POSITION_FINE_X"
@@ -287,6 +292,7 @@ class Probing(Routine):
             if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
             target = self.limit(1, dy)
+            self.coarse_start = mp[1]
             self.arm()
             self.probe_to(mp[0], target, mp[2], coarse)
             self.set_timeout(abs((target - mp[1]) / (coarse / 60.0)) + 2, "Failed to detect probe block")
@@ -302,6 +308,7 @@ class Probing(Routine):
         elif st == "POSITION_FINE_Y":
             if self.need_pos():
                 return
+            back = self.backoff_for(back, mp[1] - self.coarse_start)
             self.backoff_move(mp[0], mp[1] - dy * back, mp[2], mp[3])
             self.stale_pos()
             self.state = "WAIT_POSITION_FINE_Y"
