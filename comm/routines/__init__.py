@@ -259,6 +259,15 @@ class Routine:
     def z_bottom(self):
         return self.travel(2)[0]
 
+    def backoff_move(self, x, y, z, a=None):
+        """The short move away from the surface after a touch: at probe.backoff_speed (0 = rapid)."""
+        self.move_to(x, y, z, a, feed=self.param("probe.backoff_speed"))
+
+    def backoff_timeout(self, dist, base):
+        """Time limit for that move: `base`, or longer when the back-off speed is slow."""
+        feed = self.param("probe.backoff_speed")
+        return max(base, abs(dist) / (feed / 60.0) + 2) if feed else base
+
     def param(self, key):
         """A Setup > Parameters value (comm.params), stored units."""
         return PARAMS.value(key, self.settings)

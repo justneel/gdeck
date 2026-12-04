@@ -147,10 +147,11 @@ class HoleCenter(Routine):
         elif st == "BACK":
             if self.need_pos():
                 return
-            self.move_to(*self.at(mp, ax, mp[ax] - d * self.backoff))
+            self.backoff_move(*self.at(mp, ax, mp[ax] - d * self.backoff))
             self.stale_pos()
             self.state = "FINE"
-            self.set_timeout(self.param("probe.move_timeout"), "Failed to back off the %s wall" % name)
+            self.set_timeout(self.backoff_timeout(self.backoff, self.param("probe.move_timeout")),
+                             "Failed to back off the %s wall" % name)
         elif st == "FINE":
             if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return

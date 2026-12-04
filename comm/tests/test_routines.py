@@ -565,6 +565,27 @@ class ReverseSpinTests(unittest.TestCase):
         self.assertLess(ops.index(0x51), ops.index(0x60))
         self.assertAlmostEqual(struct.unpack("<f", bytes(fc.sent(0x51)[0])[-4:])[0], 6.0, 3)
 
+    def _back_off_feeds(self, params):
+        """Feed of every 0x25 move sent during a hole-center run."""
+        m, fc, clock, ev, s = rig(params=params)
+        fc.homed = [True] * 4
+        fc.contacts = round_hole(300.4, 200.7, 25.0, 6.0)
+        fc.mpos = [302.0, 199.0, -30.0, 0.0]
+        m.run_routine(HoleCenter(s, 25.0, 6.0))
+        run(m, clock, lambda: m.routine is None, limit=20000)
+        self.assertTrue(done(ev)[-1]["ok"], done(ev))
+        return [struct.unpack("<5f", bytes(p)[:20])[4] for p in fc.sent(0x25)]
+
+    def test_backoff_speed_param(self):
+        """probe.backoff_speed: 0 = the controller's rapid (feed 0, the old behaviour); otherwise
+        the back-offs are feed moves at that speed. Only the back-offs: the rest stay rapid."""
+        rapid = self._back_off_feeds({})
+        self.assertNotIn(120.0, rapid)
+        slow = self._back_off_feeds({"probe.backoff_speed": 120.0})
+        self.assertEqual(slow.count(120.0), 6)               # one back-off per wall touch
+        # the same moves, but the back-offs (feed 0 before) now carry the speed; searches unchanged
+        self.assertEqual([0.0 if f == 120.0 else f for f in slow], rapid)
+
     def test_failure_switches_spindle_off(self):
         m, fc, clock, ev, s = rig()
         fc.homed = [True] * 4

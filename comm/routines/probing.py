@@ -158,10 +158,10 @@ class Probing(Routine):
         elif st == "RAISE_FINE_Z":
             if self.need_pos():
                 return
-            self.move_to(mp[0], mp[1], mp[2] + back, mp[3])
+            self.backoff_move(mp[0], mp[1], mp[2] + back, mp[3])
             self.stale_pos()
             self.state = "WAIT_RAISE_FINE_Z"
-            self.set_timeout(move_s, "Failed to back off Z probe")
+            self.set_timeout(self.backoff_timeout(back, move_s), "Failed to back off Z probe")
         elif st == "WAIT_RAISE_FINE_Z":
             if self.steppers_running or self.need_pos():
                 return
@@ -231,10 +231,10 @@ class Probing(Routine):
         elif st == "POSITION_FINE_X":
             if self.need_pos():
                 return
-            self.move_to(mp[0] - dx * back, mp[1], mp[2], mp[3])
+            self.backoff_move(mp[0] - dx * back, mp[1], mp[2], mp[3])
             self.stale_pos()
             self.state = "WAIT_POSITION_FINE_X"
-            self.set_timeout(move_s, "Failed to back off X probe")
+            self.set_timeout(self.backoff_timeout(back, move_s), "Failed to back off X probe")
         elif st == "WAIT_POSITION_FINE_X":
             if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return
@@ -302,10 +302,10 @@ class Probing(Routine):
         elif st == "POSITION_FINE_Y":
             if self.need_pos():
                 return
-            self.move_to(mp[0], mp[1] - dy * back, mp[2], mp[3])
+            self.backoff_move(mp[0], mp[1] - dy * back, mp[2], mp[3])
             self.stale_pos()
             self.state = "WAIT_POSITION_FINE_Y"
-            self.set_timeout(move_s, "Failed to back off Y probe")
+            self.set_timeout(self.backoff_timeout(back, move_s), "Failed to back off Y probe")
         elif st == "WAIT_POSITION_FINE_Y":
             if self.steppers_running or self.need_pos() or not self.spin_ready():
                 return

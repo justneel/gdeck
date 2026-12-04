@@ -62,6 +62,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | X, Y and Z / X only / Y only picked from a drop-down right under the button | ⬜ |
 | Probe (was Start probing) shows a 3D animation of the route: tool diameter, the touch-down ring, where each touch happens (block or workpiece); its Probe button starts probing | ⬜ |
 | Hole center: touches the walls of a hole, sets X0 Y0 at its center and reports the diameter | ⬜ |
+| Setup → Parameters → Probing → "Back-off speed": how fast the bit backs off after the fast touch (Z, X, Y, hole center) as a feed move; 0 (default) = the controller's rapid, as before. Never changes the controller's rapid rate. Fake controller only | ⬜ |
 | Probing never guesses the tool diameter: every probe (Z, X, Y, XYZ, hole) asks for it at Start when the loaded tool has none; the loaded tool's diameter (or an unknown tool's entered one) is also sent to the controller at every connect, because it forgets it at power-off and answers "invalid diameter". Fake controller only | ⬜ |
 | Spin the bit in reverse during X/Y probe moves only (VFD spindles), off the instant it touches (hidden for now, `ui/features.py` PROBE_SPIN) | ⬜ |
 | Use the loaded tool's diameter for probing; asks for it if missing | ⬜ |
