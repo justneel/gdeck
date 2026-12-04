@@ -544,6 +544,21 @@ class ReverseSpinTests(unittest.TestCase):
         self.check(fc, log, searches=12)                    # 3 passes x 2 walls x coarse + fine
         self.assertAlmostEqual(fc.offset[0], 300.4, 2)
 
+    def test_hole_sends_a_valid_tool_diameter_first(self):
+        """After a power cycle the controller has no tool diameter and answers a probe with
+        "invalid diameter" (252): the hole routine sets one even when the tool's is unknown (0)."""
+        m, fc, clock, ev, s = rig()
+        fc.homed = [True] * 4
+        fc.contacts = round_hole(300.4, 200.7, 25.0, 0.0)
+        fc.mpos = [302.0, 199.0, -30.0, 0.0]
+        m.run_routine(HoleCenter(s, 25.0, 0.0))
+        run(m, clock, lambda: m.routine is None)
+        self.assertTrue(done(ev)[-1]["ok"], done(ev))
+        ops = fc.opcodes()
+        self.assertIn(0x51, ops)
+        self.assertLess(ops.index(0x51), ops.index(0x60))
+        self.assertGreater(struct.unpack("<f", fc.sent(0x51)[0][-4:])[0], 0)
+
     def test_failure_switches_spindle_off(self):
         m, fc, clock, ev, s = rig()
         fc.homed = [True] * 4

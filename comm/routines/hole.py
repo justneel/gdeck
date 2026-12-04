@@ -115,6 +115,9 @@ class HoleCenter(Routine):
                 return
             if self.need_pos():
                 return
+            # The controller forgets its tool diameter at power-off and refuses to probe without
+            # one ("invalid diameter"); the hole's size doesn't depend on it, so any valid one will do.
+            self.m.set_tool_diameter(self.tool_diameter or self.param("probe.default_tool_diameter"))
             self.origin = list(mp)
             self.state = "COARSE"
         elif st == "COARSE":
