@@ -324,14 +324,11 @@ class ProbeScreen(Gtk.Box):
                              initial_mm=d or 0.0, imperial=imperial, allow_none=False)
 
     def _hole_diameter(self):
-        d = self.probe.hole_diameter()
-        imperial = self.panel.units() == "in"
-        k = 25.4 if imperial else 1.0
-        self.popups.number("Hole diameter", "Approximate diameter of the hole (%s). Each search "
-                           "goes at most this far, so don't enter much more than it is."
-                           % ("in" if imperial else "mm"),
-                           lambda v: (self.probe.set_hole_diameter(v * k), self.refresh()),
-                           initial=("%g" % round(d / k, 4)) if d else "", negative=False)
+        self.popups.diameter("Hole diameter", "Approximate diameter of the hole. Each search goes at "
+                             "most this far, so don't enter much more than it is.",
+                             lambda mm: (self.probe.set_hole_diameter(mm), self.refresh()),
+                             initial_mm=self.probe.hole_diameter() or 0.0,
+                             imperial=self.panel.units() == "in", allow_none=False)
 
     def _start(self):
         ok, why = self.probe.can_start()
