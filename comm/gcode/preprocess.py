@@ -18,7 +18,8 @@ drill cycles need (start height, current X/Y).
 """
 from dataclasses import dataclass, field
 
-from .block import Block, GcodeError, parse
+from . import ngc
+from .block import Block, GcodeError, _code, parse
 from .state import WCS_CODES
 
 MOTION = ("G0", "G1", "G2", "G3")
@@ -37,6 +38,7 @@ class Src:
     where: str = None          # None = the file's own line; else e.g. "Start G-code line 2"
     block: Block = None        # parsed `text` (None if it doesn't parse: translate reports it)
     error: str = None          # a rewriting extension refused the line
+    deferred: object = None    # ngc.Deferred: #parameters only known while running (stock only)
 
 
 @dataclass
@@ -140,16 +142,72 @@ def _parse(text, n):
         return None
 
 
-def expand(lines, rewriters=None, dialect=None, macros=None):
+def _codes_of(text):
+    """G/M codes of a #parameter line written as plain numbers (for job G-code around M6 / M30)."""
+    try:
+        line = ngc.parse_line(text)
+    except GcodeError:
+        return ()
+    return [_code(it[1], it[2][1]) for it in line.items
+            if it[0] == "word" and it[1] in "GM" and it[2][0] == "num"]
+
+
+def expand(lines, rewriters=None, dialect=None, macros=None, start=None):
     """lines: the program's text lines. rewriters: {code: extension module with REWRITE}.
-    macros: {"start" | "tool_before" | "tool_after" | "end": [lines]} (job G-code). -> [Src]"""
+    macros: {"start" | "tool_before" | "tool_after" | "end": [lines]} (job G-code). -> [Src]
+    start: the modal state the program starts in (ModalState), default mm / G90 / G54.
+    For firmware without NGC (dialect.ngc false) #parameters / [expressions] are worked out here
+    (comm/gcode/ngc.py); a line only known while running becomes a Src with `deferred`."""
     rewriters = rewriters or {}
     mods = list({id(m): m for m in rewriters.values()}.values())
     posts = [m for m in mods if hasattr(m, "post")]
     modal = [m for m in mods if hasattr(m, "continues")]
     macros = {k: [t for t in (macros or {}).get(k) or [] if t.strip()] for k in MACRO_KEYS}
     tr = Track()
+    if start is not None:
+        tr.units, tr.distance, tr.plane = start.units, start.distance, start.plane
+        tr.wcs, tr.feed = start.wcs, start.feed
+    ev = ngc.Evaluator() if dialect is not None and not dialect.ngc else None
     out = []
+
+    def run_time(n, text, where, d):
+        """A line worked out while running: no rewriting; the tracked position forgets the
+        axes whose value isn't known yet."""
+        codes = [_code(letter, v) for letter, v in d.words if letter in "GM"]
+        known = {letter: v for letter, v in d.words
+                 if letter not in "GMN" and v is not ngc.UNKNOWN}
+        later = [letter for letter, v in d.words if v is ngc.UNKNOWN]
+        claimed = [c for c in codes if c in rewriters]
+        err = None
+        if claimed:
+            err = "%s can't use values only known while the job runs" % " ".join(claimed)
+        elif tr.cycle is not None and any(a in later for a in "XYZR"):
+            err = "a drill cycle can't use values only known while the job runs"
+        elif any(tr.local) and any(a in later or a in known for a in "XYZ"):
+            err = "values only known while the job runs can't be used while a G52 offset is set"
+        shape = Block(source=text, codes=codes, words=known)
+        if err:
+            out.append(Src(n, text, where, shape, error=err))
+            return
+        tr.update(shape)
+        for i, a in enumerate("XYZ"):
+            if a in later:
+                tr.pos[i] = None
+        out.append(Src(n, text, where, None, deferred=d))
+
+    def evaluate(n, text, where):
+        """-> the plain line, or None once handled here (error / run-time line)."""
+        if ev is None or not ngc.uses_ngc(text):
+            return text
+        try:
+            plain, d = ev.line(text, tr, n)
+        except GcodeError as e:
+            out.append(Src(n, text, where, error=e.msg))
+            return None
+        if d is not None:
+            run_time(n, text, where, d)
+            return None
+        return plain
 
     def emit(n, text, where, b=None):
         b = b if b is not None else _parse(text, n)
@@ -201,7 +259,10 @@ def expand(lines, rewriters=None, dialect=None, macros=None):
             return
         before = tr.modes()
         for k, t in enumerate(macros[key], 1):
-            feed(n, t, "%s line %d" % (MACRO_NAMES[key], k))
+            where = "%s line %d" % (MACRO_NAMES[key], k)
+            t = evaluate(n, t, where)
+            if t is not None:
+                feed(n, t, where)
         back = _restore(before, tr.modes())
         if back:
             emit(n, back, "%s (modes put back)" % MACRO_NAMES[key])
@@ -212,14 +273,17 @@ def expand(lines, rewriters=None, dialect=None, macros=None):
     for n, text in enumerate(lines, 1):
         text = text.rstrip("\r\n")
         b = _parse(text, n)
-        codes = b.codes if b is not None else ()
+        codes = b.codes if b is not None else \
+            (_codes_of(text) if ev is not None and ngc.uses_ngc(text) else ())
         if not ended and any(c in ("M2", "M30") for c in codes):
             block_of("end", n)
             ended = True
         m6 = "M6" in codes
         if m6:
             block_of("tool_before", n)
-        feed(n, text, None)
+        text = evaluate(n, text, None)
+        if text is not None:
+            feed(n, text, None)
         if m6:
             block_of("tool_after", n)
     if lines and not ended:

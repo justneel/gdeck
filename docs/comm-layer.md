@@ -110,8 +110,18 @@ Each produced line keeps its file line number (`N` on the wire), and errors in j
 block and line. Rewriting extensions refuse MDI. Now: `canned_cycles` (G73 G81 G82 G83 G85 G89, G80,
 G98 / G99) and `g52_local_offset` (G52).
 
-Planned: G92 / G92.1 (owner reports firmware G92 doesn't work), G38.2 probing (Pi-driven), G43 tool length, then a program-level preprocessor for `#` parameters,
-expressions and O-word subroutines (needs a stage before `translate`; `parse` rejects them for now).
+`#` parameters and `[expressions]` (2026-12-05, `comm/gcode/ngc.py`, firmware without NGC only:
+grblHAL gets them as written): `expand` works each line out in order before rewriting, so the
+preview, drill cycles and G10 see plain numbers. A line that reads the machine (current position,
+active work offset) becomes a Src with `deferred`; `translate_program` preflights it with 0 for the
+unknown values and emits `actions.Deferred`. The executor, on reaching it, waits until everything
+before has finished (`sync`), asks for WCS_OFFSETS_LITE + STATUS_LITE again, then resolves and
+translates the line with the modal state of that point and splices the result into the queue. A
+line that only reads parameters set by earlier run-time lines resolves without waiting. Run-time
+lines can't be drill cycles or run under G52. A resolve error stops the job (cycle stop + abort,
+`error` event with `code=None`). MDI keeps its own parameters (`GcodeLayer.mdi_params`).
+
+Planned: G92 / G92.1 (owner reports firmware G92 doesn't work), G38.2 probing (Pi-driven), G43 tool length, O-word subroutines / loops / if (`ngc.py` refuses them).
 
 ## Controller settings
 
@@ -133,6 +143,8 @@ only user: `docs/custom-ui.md`.
   or before a Sync; STARVED mid-stream → buffer again, Cycle Start again (as RTS-X).
 - `Sync` (before an offset change): Cycle Start if needed, then wait for two consecutive IDLE/STARVED
   reports; then the opcode commands run; streaming resumes.
+- `Deferred` (a `#` parameter line that reads the machine): like Sync, then fresh position +
+  offset replies (2 s limit), then resolved into lines / commands.
 - A controller error code stops sending and reports the line.
 
 ## Status the UI reads

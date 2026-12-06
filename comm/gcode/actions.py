@@ -32,4 +32,16 @@ class Command:
         return self.frame(runtime) if callable(self.frame) else self.frame
 
 
-Action = Union[Line, Sync, Command]
+@dataclass(frozen=True)
+class Deferred:
+    """A line only known while the job runs (#parameters reading the machine, comm/gcode/ngc.py).
+    When the queue reaches it: if `sync`, wait until everything before has finished and read the
+    controller afresh (position, active work offset); then resolve(runtime) -> [Action] (raises
+    GcodeError), which replace it in the queue. runtime needs machine_mm, work_offset_mm and
+    tool_offset_mm (mm, from the controller)."""
+    describe: str
+    resolve: Callable
+    sync: bool = True
+
+
+Action = Union[Line, Sync, Command, Deferred]

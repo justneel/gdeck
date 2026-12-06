@@ -588,7 +588,8 @@ class RunPanel:
             self.ended_at = self.clock()
             self.last_result = "error"
             line = info.get("line")
-            self.prompt = Prompt("error", "Controller error",
+            self.prompt = Prompt("error", "Controller error" if info.get("code") is not None
+                                 else "G-code error",
                                  "%s%s\n\nThe job stopped." % (info.get("text", "error"),
                                                                " (line %s)" % line if line else ""),
                                  [("ok", "OK", "value")])

@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from . import protocol as P
 from . import settings as S
 from ...gcode import GcodeError, ModalState
-from ...gcode.actions import Command, Line, Sync
+from ...gcode.actions import Command, Deferred, Line, Sync
 from ...state import MANUAL_OK
 from . import routine_gcode as routine_gcode_mod
 from .dialect import gcode_layer
@@ -39,6 +39,7 @@ IO_POLL_S = 1.0       # outputs, inputs, spindle connection
 PREBUFFER_MAX = 200
 NACK_RETRY_S = 0.05
 DRAINED = (P.MachState.IDLE, P.MachState.STARVED)
+FRESH_TIMEOUT_S = 2.0   # a run-time #parameter line waits this long for position + offset replies
 DRAINED_REPORTS = 2   # TODO(hw): consecutive idle/starved reports that mean "all motion done"
 # Manual motion is allowed in comm.state.MANUAL_OK.
 # TODO(hw): that the controller accepts motion commands in SPINDLE_ERROR and STARVED.
@@ -61,6 +62,8 @@ class Runtime:
     mpos_mm: tuple
     wcs: int
     tool_offset_mm: float = 0.0   # the controller's work Z = machine Z - WCS Z - this
+    machine_mm: tuple = None      # status MPOS as reported (mm), for #parameters (gcode/ngc.py)
+    work_offset_mm: tuple = None  # active work offset, mm (WCS_OFFSETS_LITE)
 
 
 @dataclass
@@ -77,6 +80,7 @@ class _Job:
     total: int = 0                              # program: source line count
     messages: dict = field(default_factory=dict)  # line -> M0 message
     m0_sent: deque = field(default_factory=deque)  # M0 lines sent and not yet resumed past
+    fresh: tuple = None                         # Deferred: (offset replies, status replies, since)
 
 
 class Machine:
@@ -112,6 +116,8 @@ class Machine:
         self.held = False
         self.listeners = []
         self._drained = 0
+        self._offset_replies = 0           # WCS_OFFSETS_LITE / STATUS_LITE replies seen (Deferred)
+        self._status_replies = 0
         self._setup = None                 # frames to send on IDENT (set_up_on_connect)
         self.motion_block = None           # reason motion is refused (e.g. settings not loaded)
         self._probe_input = "probe"
@@ -569,7 +575,8 @@ class Machine:
 
     def _runtime(self):
         mpos = tuple(self.modal.to_mm(a, v) for a, v in zip(P.AXES, self.status["mpos"]))
-        return Runtime(mpos_mm=mpos, wcs=self.modal.wcs, tool_offset_mm=self.tool_offset or 0.0)   # TODO(hw): MPOS units in G20
+        return Runtime(mpos_mm=mpos, wcs=self.modal.wcs, tool_offset_mm=self.tool_offset or 0.0,   # TODO(hw): MPOS units in G20
+                       machine_mm=tuple(self.status["mpos"]), work_offset_mm=self.work_offset)
 
     def _advance(self, now):
         job = self.job
@@ -608,6 +615,19 @@ class Machine:
                     self._wait_drain(job)
                     return
                 continue
+            if isinstance(act, Deferred):
+                if act.sync and not self._fresh(job, now):
+                    return
+                job.queue.popleft()
+                try:
+                    acts = act.resolve(self._runtime())
+                except GcodeError as e:
+                    self._fail_job("line %s: %s (%s)" % (line_no, e.msg, act.describe), line_no)
+                    return
+                job.queue.extendleft((line_no, a) for a in reversed(acts))
+                self._emit("run_time_line", line=line_no, source=act.describe,
+                           sent=[getattr(a, "text", getattr(a, "describe", "")) for a in acts])
+                continue
             if isinstance(act, Command):
                 job.queue.popleft()
                 self.link.write(act.build(self._runtime()))
@@ -624,6 +644,36 @@ class Machine:
             return
         self.job = None
         self._emit("done", job=job.kind)
+
+    def _fresh(self, job, now):
+        """A run-time line that reads the machine: everything before it has finished and the
+        position and work offset were read again since. False = still waiting."""
+        if job.pending_motion:
+            self._kick(job)
+            self._wait_drain(job)
+            return False
+        if job.fresh is None:
+            job.fresh = (self._offset_replies, self._status_replies, now)
+            self.link.write(P.request_wcs_offsets())
+            self.link.write(P.request_status_lite())
+            return False
+        offs, stats, since = job.fresh
+        if self._offset_replies > offs and self._status_replies > stats:
+            job.fresh = None
+            return True
+        if now - since > FRESH_TIMEOUT_S:
+            job.fresh = None
+            self._fail_job("the controller didn't report its position in time", job.line_no)
+        return False
+
+    def _fail_job(self, text, line):
+        """Stop a job gDeck can't carry on with (a run-time line can't be worked out)."""
+        self.held = False
+        self.m0_pause = None
+        self.link.write(P.cycle_stop())
+        self.link.write(P.abort())
+        self.job = None
+        self._emit("error", code=None, text=text, line=line)
 
     def _kick(self, job):
         if self.held:
@@ -657,6 +707,7 @@ class Machine:
             if st:
                 prev = self.status.get("state")
                 self.status.update(st)
+                self._status_replies += 1
                 self._drained = self._drained + 1 if st["state"] in DRAINED else 0
                 job = self.job
                 if st["state"] != P.MachState.STARVED:
@@ -705,6 +756,8 @@ class Machine:
                 self.job = None          # stop sending; the controller decides what it stops
         elif kind == R.WCS_OFFSETS_LITE:
             off = P.decode_wcs_offsets(data)
+            if off is not None:
+                self._offset_replies += 1
             if off is not None and off != self.work_offset:
                 self.work_offset = off
                 self._emit("offsets", offset=off)

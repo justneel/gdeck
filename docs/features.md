@@ -122,6 +122,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | G52 local offset (repeat a part at several places in one file) | ⬜ |
 | M0 pause with its message on a full-screen card (`M0 (MSG, Flip the board)` or a comment line just above) | ⬜ |
 | Comments with brackets inside them, like Fusion's `(ROUGHING (3))` | ⬜ |
+| Variables and maths on stock firmware: LinuxCNC-style `#1`, `#<depth>`, `[expressions]`, functions (`SIN`, `SQRT`, `ROUND`, ...), in files, job G-code and MDI. Worked out before the job when possible; a line that reads the machine's current position (`#<_z>`, `#5420`-`#5423`, `#<_abs_x>`) or the active work offset waits for the moves before it, reads the controller, then runs (the job pauses briefly there). Values don't carry over between programs. No O-codes (subroutines, loops, if) yet | ⬜ |
 
 ## Controller firmware (grblHAL, in progress)
 
