@@ -20,10 +20,11 @@ import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 from ... import state as P
 from ...gcode import GcodeError, ModalState
-from ...gcode.actions import Line
+from ...gcode.actions import Deferred, Line
 from . import protocol as G
 from .dialect import gcode_layer
 from . import settings as GS
@@ -41,6 +42,8 @@ MANUAL_OK = (P.MachState.IDLE, None)
 _M0 = re.compile(r"M0*0(?![\d.])|M0*1(?![\d.])")
 _M6 = re.compile(r"M0*6(?![\d.])")
 _T = re.compile(r"T(\d+)")
+_P_WORD = re.compile(r"P\s*[-+\d.#\[]")
+PROBE_TOOLSETTER = 1             # grblHAL's probe id for the tool setter (G38.x ... P1)
 
 
 @dataclass
@@ -54,13 +57,14 @@ class _Sent:
 @dataclass
 class _Job:
     kind: str                                    # 'mdi' or 'program'
-    queue: deque = field(default_factory=deque)  # (line_no, text) not sent yet
+    queue: deque = field(default_factory=deque)  # (line_no, text or Deferred) not sent yet
     total: int = 0
     messages: dict = field(default_factory=dict)
     line_no: int = None
     acked_all: bool = False                      # every line sent and acknowledged
     m0_acked: deque = field(default_factory=deque)
     tc_wait: bool = False                        # stopped at an M6: the UI's tool change runs
+    sync_idle: int = 0                           # Idle reports since a run-time line has waited
 
 
 
@@ -140,6 +144,8 @@ class GrblMachine:
         self.ident = None                  # welcome line, then [VER:...]
         self.hardware = None
         self.options = None                # [OPT:...] fields
+        self.probes = None                 # [NEWOPT:PROBES=n]: bit 0 probe, 1 tool setter, 2 probe 2
+        self.plugins = {}                  # [PLUGIN:name vX.Y.Z] from $I: name -> version
         self.controller_settings = {}      # $N -> value (text)
         self.outputs = [False] * 4         # OUT0..3 as last commanded (grblHAL doesn't report them)
         self.inputs = None
@@ -212,6 +218,7 @@ class GrblMachine:
         motion = "G38" in upper or any(re.search(r"G0*%d(?![\d.])" % g, upper) for g in (0, 1))
         if "G38" in upper:
             self.rt.armed = self.rt.input
+            text = self._probe_select(text, upper)
         if motion:
             self.rt.moving = True
             self._emit("steppers", running=True)
@@ -236,9 +243,18 @@ class GrblMachine:
             self._toolchange_released()
 
     def select_probe(self, which):
-        """'probe' | 'toolsetter'. grblHAL probes with whatever input the board gives G38, so this
-        only says which event (probe / toolset) the result is."""
+        """'probe' | 'toolsetter': which event (probe / toolset) the next G38's result is, and on
+        a board with a separate tool-setter probe (_probe_select) which input it uses."""
         self.rt.input = which
+
+    def _probe_select(self, text, upper):
+        """A tool-setter G38 gets P1 when the board has a separate tool-setter probe ($I said
+        PROBES= with bit 1): without it grblHAL probes with the default (plate) input and the tool
+        setter's touch would never stop the move. Boards without probe selection (no PROBES=)
+        get the line unchanged."""
+        if self.rt.input != "toolsetter" or not (self.probes or 0) & 2 or _P_WORD.search(upper):
+            return text
+        return "%s P%d" % (text, PROBE_TOOLSETTER)
 
     def request_position(self):
         self.rt.mpos_wanted = True
@@ -374,7 +390,8 @@ class GrblMachine:
         for n, acts in prog.steps:
             if n >= start_line:
                 # N<source line>: grblHAL reports it back as Ln: in status.
-                q.extend((n, "N%d%s" % (n, t)) for t in self._lines(acts))
+                q.extend((n, t if isinstance(t, Deferred) else "N%d%s" % (n, t))
+                         for t in self._lines(acts))
         self.job = _Job("program", q, total=len(lines), messages=dict(prog.messages))
         self.held = False
         self.m0_pause = None
@@ -386,12 +403,45 @@ class GrblMachine:
 
     @staticmethod
     def _lines(acts):
+        """Actions -> line texts, and Deferred (#parameter lines worked out while running, on a
+        dialect without ngc) kept as they are for _pump."""
         out = []
         for a in acts:
-            if not isinstance(a, Line):
+            if isinstance(a, Deferred):
+                out.append(a)
+            elif isinstance(a, Line):
+                out.append(a.text)
+            else:
                 raise GcodeError("needs a controller command grblHAL doesn't have (%s)" % (a,))
-            out.append(a.text)
         return out
+
+    def _runtime(self):
+        """What a Deferred line reads (comm.gcode.ngc.machine_reader): grblHAL reports mm ($13=0)."""
+        mpos = tuple(self.status["mpos"])
+        return SimpleNamespace(mpos_mm=mpos, machine_mm=mpos, wcs=self.modal.wcs,
+                               tool_offset_mm=self.tool_offset or 0.0,
+                               work_offset_mm=self.work_offset)
+
+    def _resolve_deferred(self):
+        """The job's next item is a Deferred: work it out now and put its lines in its place.
+        False (and the job stopped) when it can't be worked out."""
+        job = self.job
+        n, act = job.queue.popleft()
+        try:
+            texts = self._lines(act.resolve(self._runtime()))
+        except GcodeError as e:
+            self.job = None
+            if job.kind == "program":
+                self.link.write(G.HOLD)
+                self.held = True
+            self._emit("error", code=None, text="line %s: %s (%s)" % (n, e.msg, act.describe),
+                       line=n, jog=False, sent=act.describe)
+            return False
+        job.queue.extendleft(reversed([(n, t if isinstance(t, Deferred) or n is None
+                                         else "N%d%s" % (n, t)) for t in texts]))
+        self._emit("run_time_line", line=n, source=act.describe,
+                   sent=[t if isinstance(t, str) else t.describe for t in texts])
+        return True
 
     # ------------------------------------------------------------ real-time controls
 
@@ -747,6 +797,12 @@ class GrblMachine:
             return
         while job.queue:
             n, text = job.queue[0]
+            if isinstance(text, Deferred):
+                if text.sync:
+                    return          # reads the machine: _job_progress once everything has run
+                if not self._resolve_deferred():
+                    return
+                continue
             if job.kind == "program" and _M6.search(text):
                 return              # held back: _job_progress starts the tool change when drained
             if len(text) + 1 > self._room() and self._inflight:
@@ -846,6 +902,8 @@ class GrblMachine:
                 self._emit("controller_setup", frames=0)
         elif s.kind == "seek_restore":
             self._seek_restore = None
+        elif s.kind == "query" and s.text == "$I":
+            self._ident_done()
         elif s.kind in ("cmd", "home") and s.text.startswith("$H"):
             self.homed = (True,) * 4
             self._emit("homed", homed=self.homed)
@@ -863,6 +921,17 @@ class GrblMachine:
                 job.acked_all = True
                 self._idle_reports = 0
         self._pump()
+
+    def _ident_done(self):
+        """$I has been answered ([VER] [OPT] [NEWOPT] [PLUGIN] read). Board packages check here
+        that the controller runs the firmware they are for."""
+
+    def _wrong_firmware(self, text, expected):
+        """Refuse motion with `text` (a grblHAL controller, but not the build this package is
+        for)."""
+        if self.motion_block != text:
+            self.motion_block = text
+            self._emit("wrong_firmware", expected=expected)
 
     def _on_error(self, code):
         s = self._inflight.popleft() if self._inflight else None
@@ -904,6 +973,19 @@ class GrblMachine:
                     self.rx_size = max(64, int(parts[2]) - 1)
                 except ValueError:
                     pass
+        elif tag == "NEWOPT":
+            for part in body.split(","):
+                if part.startswith("PROBES="):
+                    try:
+                        self.probes = int(part[7:])
+                    except ValueError:
+                        pass
+        elif tag == "PLUGIN":
+            name, _, ver = body.rpartition(" v")
+            if name:
+                self.plugins[name] = ver
+            else:
+                self.plugins[body] = ""
         elif tag == "GC":
             self._emit("modal", text=body)
         elif tag == "PRB":
@@ -1026,7 +1108,21 @@ class GrblMachine:
             self.held = True
             self._emit("m0_pause", line=line, message=self.m0_pause[1])
             return
+        if job.queue and isinstance(job.queue[0][1], Deferred):
+            # A line that reads the machine: once everything before it has been acknowledged and
+            # DONE_REPORTS Idle reports in a row say it has run, read the position and offsets.
+            if name == "Idle" and not self._pending(job.kind) and self.m0_pause is None \
+                    and not job.tc_wait:
+                job.sync_idle += 1
+                if job.sync_idle >= DONE_REPORTS:
+                    job.sync_idle = 0
+                    if self._resolve_deferred():
+                        self._pump()
+            else:
+                job.sync_idle = 0
+            return
         if (job.kind == "program" and not job.tc_wait and job.queue and name == "Idle"
+                and isinstance(job.queue[0][1], str)
                 and _M6.search(job.queue[0][1]) and not self._pending(job.kind)):
             # Every line before the M6 has run: drop the M6 (grblHAL needn't see it) and let the
             # UI change the tool, as stock's TOOLCHANGE_REQUEST does. Leaving system mode (0x0B)

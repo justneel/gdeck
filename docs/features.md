@@ -128,8 +128,8 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 
 | Feature | Status |
 | --- | --- |
-| Setting to choose the controller firmware: stock or grblHAL (Setup → Preferences → Controller); takes effect at the next connect | ⬜ |
-| gDeck on grblHAL: everything gDeck does on stock (jog, MDI, jobs, homing, probing incl. hole center, tool setter, M6 tool changes, load retract via parking, outputs, spindle, E-stop and servo alarms, settings), plus `#` variables, expressions and O-codes in files | ⬜ |
+| Setting to choose the controller firmware: stock or RTS-CE (Setup → Preferences → Controller); takes effect at the next connect | ⬜ |
+| **RealTime's RTS-CE** (their open-source grblHAL, 1.0.0): everything gDeck does on grblHAL, with the tool setter as its own probe input (`G38 … P1`), outputs OUT0–OUT3, `#` variables and expressions worked out by gDeck as on stock (RTS-CE has none; lines reading the machine wait for the moves before them), and a check that the controller really runs RTS-CE. No servo alarms (RTS-CE 1.0.0 doesn't read them); M7, M67, M68 refused. Written from RTS-CE's source, fake controller only | ⬜ |
 | Starting stock RTS-X with grblHAL on the controller puts RealTime's bootloader and firmware back first (over USB, no button; needs the stock flash backup on the Pi) | ⬜ |
 | Installing grblHAL on the controller without the button: a tiny image flashed through RealTime's bootloader jumps to the chip's USB bootloader, grblHAL is written there (asked for with a flag file; needs the stock backup on the Pi) | ⬜ |
 

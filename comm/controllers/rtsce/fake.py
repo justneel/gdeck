@@ -1,0 +1,52 @@
+"""FakeGrbl as RTS-CE 1.0.0: $I with [NEWOPT:...PROBES=3] and [PLUGIN:RTS-CE v1.0.0], a tool
+setter that only a G38 with P1 can touch (toolsetter_contacts), $RTS, $DFU. Not taken from a
+controller: the replies follow RTS-CE's source (board/board.c, board/rts_io.c, grbl/report.c)."""
+import re
+
+from ..grblhal.fake import FakeGrbl
+
+_P1 = re.compile(r"P\s*1(?![\d.])")
+
+
+class FakeRtsce(FakeGrbl):
+    OUTPUT_PORT_BASE = 0
+
+    def __init__(self, *a, **kw):
+        self.entered_dfu = False
+        self.toolsetter_contacts = {}        # like contacts, for G38 ... P1 only
+        self.plugin = "RTS-CE v1.0.0"
+        super().__init__(*a, **kw)
+
+    def _dollar(self, line):
+        if line != "$I":
+            return super()._dollar(line)
+        self._say("[VER:1.1f.20261127:]")
+        self._say("[OPT:VNMSL,35,%d,3,0]" % self.rx_size)
+        self._say("[NEWOPT:ENUMS,RT+,HOME,PROBES=3]")
+        if self.plugin:
+            self._say("[PLUGIN:%s]" % self.plugin)
+        self._say("ok")
+
+    def _board_dollar(self, line):
+        if line == "$DFU":
+            self.entered_dfu = True
+        elif line == "$RTS":
+            self._say("[RTS:board=RTS-2,image=rts-ce-rts2,board_ok=1]")
+            self._say("[RTS:expander=found,read=ok,in=0x0000,cache=0x0000,out=0x%04X,probe=0,"
+                      "caps=3,vm=%d,vm_ok=%d]" % (sum(1 << b for b, on in zip((12, 13, 14, 11),
+                                                                              self.outputs) if on),
+                                                   0 if self.estop else 2890, 0 if self.estop else 1))
+            self._say("[RTS:tca=0x0000,0x0000,0x03FF,0x07FF]")
+        else:
+            return False
+        return True
+
+    def _gcode(self, body):
+        up = body.upper()
+        if "G38" in up and _P1.search(up):
+            plate, self.contacts = self.contacts, self.toolsetter_contacts
+            try:
+                return super()._gcode(_P1.sub("", up))
+            finally:
+                self.contacts = plate
+        return super()._gcode(body)

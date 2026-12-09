@@ -216,11 +216,14 @@ system mode (`0x0B`). `Machine.abort()` aborts it. All of them move the machine:
   so `Machine.modal` starts as G21 / G54 instead of reading the controller.
 - `start_line > 1` doesn't yet replay modal state (units, WCS, feed, spindle) before the first line.
 
-## grblHAL backend (`comm/controllers/grblhal/`)
+## grblHAL backend (`comm/controllers/grblhal/`, `comm/controllers/rtsce/`)
 
 `comm/controllers/grblhal/` is grblHAL on any board and knows no board: no USB IDs, outputs from
 aux port 0, faulted motors from grblHAL's `$SDS` (`[MOTORFAULT:…]`). It isn't in the registry by
-itself (no generic board tried yet). `GrblMachine` has the same interface as `Machine` (the
+itself (no generic board tried yet). `comm/controllers/rtsce/`
+(setting value `rtsce`) is RealTime's RTS-CE: its dialect without NGC (gDeck works out `#` lines, as
+on stock), the tool setter as grblHAL probe `P1` (from `$I`'s `PROBES=`, generic), outputs from aux
+port 0, a `$I` check for `[PLUGIN:RTS-CE …]` and its `$RTS` report. `GrblMachine` has the same interface as `Machine` (the
 setting Setup → Preferences → Controller firmware picks one at connect). Text protocol with Grbl
 character-counting streaming, real-time bytes for hold / resume / overrides / jog cancel, and the
 grblHAL dialect (`controllers/grblhal/dialects/grblhal.json`), so G10 / G38 / G92 / drill cycles are native.
@@ -233,6 +236,10 @@ python3 comm/tests/test_comm.py
 
 ```bash
 python3 comm/tests/test_grbl.py
+```
+
+```bash
+python3 comm/tests/test_rtsce.py
 ```
 
 ```bash
