@@ -982,6 +982,9 @@ class SettingsScreen(Gtk.Box):
         confirm.append(self.check('"Deeper final pass" button', lambda: st.get("final_pass_enabled"),
                                   lambda on: st.set("final_pass_enabled", bool(on)) and None,
                                   hint="Run screen: makes a file that repeats the lowest pass deeper"))
+        confirm.append(self.check('"Restore rapid moves" box', lambda: st.get("rapids_enabled"),
+                                  lambda on: st.set("rapids_enabled", bool(on)) and None,
+                                  hint="Files: turns feed moves that can't cut back into rapids"))
         units = self.row("Units at power up", self.choice(
             [("mm", False), ("in", True)], lambda: bool(st.get("imperial_units")),
             ed.set_powerup_imperial, segmented=True))

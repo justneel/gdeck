@@ -61,7 +61,7 @@ class FilesScreen(Gtk.Box):
         install_css()
         W.style(self, "screen")
         self.store, self.popups, self.panel, self.trash = store, popups, panel, trash
-        self.on_load = on_load            # on_load(path) -> None or message
+        self.on_load = on_load            # on_load(path, rapids) -> None or message
         self.tool_text = tool_text or (lambda: "")
         self.busy = busy or (lambda: set())   # real paths the network share is still writing
         self.share_urls = share_urls or (lambda: [])   # Finder addresses while the share is on
@@ -140,6 +140,14 @@ class FilesScreen(Gtk.Box):
         self.card.pack_start(self.card_title, False, False, 0)
         self.card_info = W.label("", "small", wrap=True)
         self.card.pack_start(self.card_info, False, False, 0)
+        # Restore rapid moves (Setup > Preferences can hide it): starts at the last choice.
+        self.rapids_box = Gtk.CheckButton(label="Restore rapid moves")
+        self.rapids_box.set_tooltip_text(
+            "For files whose rapids were written as slow feed moves (Fusion 360 for Personal "
+            "Use): moves that can't be cutting run as rapids (G0). The Run screen shows, "
+            "previews and runs the changed version; the file itself isn't changed.")
+        self.rapids_box.set_no_show_all(True)
+        self.card.pack_start(self.rapids_box, False, False, 0)
         self.actions = Gtk.Box(spacing=12, homogeneous=True)
         self.card.pack_start(self.actions, False, False, 0)
         self.card_box = W.section(self.card)
@@ -269,6 +277,11 @@ class FilesScreen(Gtk.Box):
         for c in self.actions.get_children():
             self.actions.remove(c)
         d = self.selected
+        loadable = self.source != "trash" and d is not None and d.path not in self._copying
+        show = loadable and bool(self.store.get("rapids_enabled"))
+        if show and not self.rapids_box.get_visible():
+            self.rapids_box.set_active(bool(self.store.get("rapids_last")))
+        self.rapids_box.set_visible(show)
         if self.source == "trash":
             if d is None:
                 self.card_title.set_text("Trash")
@@ -359,7 +372,8 @@ class FilesScreen(Gtk.Box):
             self.popups.message("Can't load", "%s is still being copied." % e.name)
             self.reload()
             return
-        msg = self.on_load(e.path)
+        rapids = self.rapids_box.get_active() if self.store.get("rapids_enabled") else False
+        msg = self.on_load(e.path, rapids)
         if msg:
             self.popups.message("Can't load", msg)
 

@@ -342,8 +342,8 @@ class App:
             self.files_screen.reload()
         self._refresh()
 
-    def _load_file(self, path):
-        msg = self.run.load(path)
+    def _load_file(self, path, rapids=None):
+        msg = self.run.load(path, rapids=rapids)
         if msg is None:
             self.show("run")
         return msg

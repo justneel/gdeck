@@ -140,6 +140,9 @@ PARAMS = (
        "G83 rapids back down to this far above the last depth; G73 backs off this much."),
     _p("gcode.final_pass_min_flat", 50.0, "%", 1.0, 100.0, "G-code", "Deeper final pass: flat share",
        "A cut gets the deeper final pass only if this share of its XY travel is at its lowest Z."),
+    _p("gcode.rapid_margin", 1.0, "mm", 0.0, 50.0, "G-code", "Restore rapids: height above cuts",
+       "Restoring rapid moves: across moves turn into G0 only this far or more above the "
+       "program's highest cut and plunge start. Straight-up moves always do."),
     # ---------------------------------------------------------------- ui
     _p("idle.countdown_s", 30.0, "s", 5.0, 600.0, "Screens and files", "Power-off countdown",
        "Auto power-off counts down this long before shutting down.", integer=True),

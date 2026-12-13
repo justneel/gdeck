@@ -22,6 +22,7 @@ SCHEMA = {
     "start_prompt": ("bool", True),               # "Start job?" popup on the Run screen (ours, 2026-12-01)
     "imperial_units": ("bool", False),            # default power-up units
     "final_pass_enabled": ("bool", True),         # Run screen "Deeper final pass" button (ours, 2026-12-01)
+    "rapids_enabled": ("bool", True),             # Files "Restore rapid moves" box (ours, 2026-12-13)
     # General > Probe
     "probe_speed": ("float", 1000.0),             # pushed to the controller on connect
     "probe_coarse": ("float", 1000.0),
@@ -75,6 +76,7 @@ SCHEMA = {
     # ---- more gDeck settings ----
     "program_end_popup": ("bool", True),          # show "Program complete" when a job ends
     "delete_after_run": ("bool", False),          # Run screen checkbox, remembered
+    "rapids_last": ("bool", False),               # Files "Restore rapid moves" box, last choice
     "trash_days": ("int", 7),                     # empty the trash after this many days (0 = never)
     "file_share": ("bool", False),                # job files as a network drive (ui/web/dav.py)
     "output_startup": ("bools", [False, False, False, False]),   # outputs to switch on at start-up

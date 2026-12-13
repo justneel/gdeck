@@ -27,6 +27,7 @@ from comm.gcode import GcodeError
 from ui.controller import gcode_layer
 from comm.gcode.final_pass import FinalPassError, final_pass, lowest_z
 from comm.gcode.operations import operation_at, operations
+from comm.gcode.rapids import RapidsError, restore_rapids
 from comm.gcode.toolpath import build, fmt_duration
 from comm.routines import LoadRetract, ManualToolChange
 from comm.state import ToolChangeMode
@@ -66,6 +67,9 @@ class Loaded:
     errors: list
     tools: list
     ops: list = None                   # [(line, operation name)] from CAM comments
+    rapids: bool = False               # loaded with "Restore rapid moves" (lines are the result)
+    rapids_result: object = None       # comm.gcode.rapids.Rapids, or None
+    rapids_error: str = None           # why rapids couldn't be restored
 
 
 class RunPanel:
@@ -109,8 +113,19 @@ class RunPanel:
 
     # ------------------------------------------------------------ file
 
-    def load(self, path):
-        """Load a G-code file. Returns None or a message. Refused while a job runs."""
+    def rapids_enabled(self):
+        """Setup > Preferences: the Files screen's "Restore rapid moves" box."""
+        return bool(self.store.get("rapids_enabled"))
+
+    def rapids_default(self):
+        """The box's starting state: the last choice, off while the feature is turned off."""
+        return self.rapids_enabled() and bool(self.store.get("rapids_last"))
+
+    def load(self, path, rapids=None):
+        """Load a G-code file. Returns None or a message. Refused while a job runs.
+        rapids: restore rapid moves (comm/gcode/rapids.py) in what is shown and run; the file on
+        disk is untouched. True / False is remembered as the next default; None = that default
+        (web uploads, reloading a changed file)."""
         if self.running():
             return "A program is running. Stop it before loading another file."
         try:
@@ -118,7 +133,22 @@ class RunPanel:
                 lines = f.read().splitlines()
         except OSError as e:
             return "Can't read %s: %s" % (os.path.basename(path), e)
+        if rapids is None:
+            rapids = self.rapids_default()
+        else:
+            rapids = bool(rapids) and self.rapids_enabled()
+            if self.rapids_enabled():
+                self.store.set("rapids_last", rapids)
+        result = error = None
+        if rapids:
+            vel = self.store.get("axis_velocity")
+            try:
+                result = restore_rapids(lines, rapid_mm_min=min(vel[0], vel[1]))
+                lines = result.lines
+            except RapidsError as e:
+                error = str(e)
         self.file = self._check(path, lines)
+        self.file.rapids, self.file.rapids_result, self.file.rapids_error = rapids, result, error
         self._file_sig = self._asked_sig = self._seen_sig = _signature(path)
         self.clear_load_history()
         self.last_result = None
@@ -192,10 +222,33 @@ class RunPanel:
                                                   sy / k, 3 if imperial else 1, sz / k, u))
             out.append("Lowest Z %.*f %s" % (3 if imperial else 2, tp.lo[2] / k, u))
         out.append("About %s" % fmt_duration(tp.seconds))
+        r = self.rapids_text()
+        if r:
+            out.append(r)
         if f.tools:
             names = self.tooling.label if self.tooling.tracks_number() else (lambda t: "T%d" % t)
             out.append("Tools: " + ", ".join(names(t) for t in f.tools))
         return out
+
+    def rapids_text(self):
+        """File card line for "Restore rapid moves", or "" when it wasn't asked for."""
+        f = self.file
+        if f is None or not f.rapids:
+            return ""
+        if f.rapids_error:
+            return "Rapids not restored: " + f.rapids_error
+        r = f.rapids_result
+        if not r.count:
+            return "Rapids: none to restore"
+        safe = [s for s in r.safe_z_mm if s is not None]
+        imperial = self._units() == "in"
+        k, u = (MM_PER_IN, "in") if imperial else (1.0, "mm")
+        text = "Rapids restored: %d moves" % r.count
+        if safe:
+            text += " (above Z %.*f %s)" % (3 if imperial else 2, min(safe) / k, u)
+        if r.seconds_saved >= 1:
+            text += ", %s faster" % fmt_duration(r.seconds_saved)
+        return text
 
     # ------------------------------------------------------------ deeper final pass
 
@@ -680,7 +733,7 @@ class RunPanel:
         elif button == "reload_yes":
             self.prompt = None
             if self.file is not None:
-                self.load(self.file.path)
+                self.load(self.file.path, rapids=self.file.rapids)
         else:                                      # incl. "reload_no": keep the loaded version
             self.prompt = None
 

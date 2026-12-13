@@ -1423,5 +1423,57 @@ class FolderWatchTests(unittest.TestCase):
         self.assertFalse(F.copying(e, now=e.mtime - 3600))   # Pi clock behind: not "copying"
 
 
+class RestoreRapidsTests(unittest.TestCase):
+    # Personal Use style: no G0, rapids written as G1
+    SLOW = ["G21 G90", "G1 X0 Y0 F1000", "Z5", "Z1 F300", "Z-1", "X40 F1000", "Y20", "Z5",
+            "X10 Y10", "Z1", "Z-1 F300", "X30 F1000", "Z5", "M30"]
+
+    def test_load_with_rapids_shows_and_runs_the_changed_lines(self):
+        rig = Rig()
+        rp = rig.run_panel
+        path = rig.write("slow.nc", self.SLOW)
+        self.assertFalse(rp.rapids_default())                    # off the first time
+        self.assertIsNone(rp.load(path, rapids=True))
+        self.assertTrue(rig.store.get("rapids_last"))            # remembered
+        self.assertEqual(len(rp.file.lines), len(self.SLOW))     # line for line
+        self.assertEqual(rp.file.lines[8], "G0X10Y10")
+        self.assertTrue(any(t.startswith("Rapids restored: ") for t in rp.info()))
+        self.assertGreater(rp.file.toolpath.rapid_mm, 0)          # the preview draws them as rapids
+        with open(path) as f:
+            self.assertEqual(f.read().splitlines(), self.SLOW)   # file untouched
+        # without: as written
+        rp.load(path, rapids=False)
+        self.assertEqual(rp.file.lines, self.SLOW)
+        self.assertFalse(rig.store.get("rapids_last"))
+
+    def test_uploads_and_reloads_use_the_last_choice(self):
+        rig = Rig()
+        rp = rig.run_panel
+        path = rig.write("slow.nc", self.SLOW)
+        rp.load(path, rapids=True)
+        loaded, _ = rp.upload(rig.write("up.nc", self.SLOW), True)
+        self.assertTrue(loaded and rp.file.rapids)
+        rp.press("reload_yes")
+        self.assertTrue(rp.file.rapids)
+
+    def test_setting_turns_it_off(self):
+        rig = Rig(rapids_last=True)
+        rp = rig.run_panel
+        rig.store.set("rapids_enabled", False)
+        self.assertFalse(rp.rapids_default())
+        rp.load(rig.write("slow.nc", self.SLOW), rapids=True)
+        self.assertEqual(rp.file.lines, self.SLOW)
+        self.assertEqual(rp.rapids_text(), "")
+        self.assertTrue(rig.store.get("rapids_last"))            # choice kept for when it's back on
+
+    def test_program_it_cant_read_is_loaded_as_written(self):
+        rig = Rig()
+        rp = rig.run_panel
+        lines = ["G21 G90", "#1 = 5", "G1 Z#1 F100", "M30"]
+        rp.load(rig.write("vars.ngc", lines), rapids=True)
+        self.assertEqual(rp.file.lines, lines)
+        self.assertTrue(rp.rapids_text().startswith("Rapids not restored: "))
+
+
 if __name__ == "__main__":
     unittest.main()
