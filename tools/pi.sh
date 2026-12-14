@@ -1,11 +1,11 @@
 #!/bin/bash
 # Test-session helper, run on the Mac: deploy gDeck to the Redline's Pi and drive it over SSH.
 #
-#   tools/pi.sh deploy            stage ui/ comm/ host/ launcher/, compile-check, install into ~/gdeck,
+#   tools/pi.sh deploy            stage ui/ comm/ host/ launcher/, compile-check, install into ~/rtcnc/gdeck,
 #                                 turn remote control on, restart gDeck if the machine is idle
 #   tools/pi.sh r <cmd> [k=v ...] gDeck remote control (ui/remote.py), e.g. r status, r raw line='$$'
 #   tools/pi.sh shot [out.png]    screenshot of the touchscreen, copied back (default work/pi-screen.png)
-#   tools/pi.sh log [n]           last n lines of gdeck/launcher.log
+#   tools/pi.sh log [n]           last n lines of ~/rtcnc/gdeck/launcher.log
 #   tools/pi.sh fw-stage <bin>    copy a firmware image to ~/.config/gdeck/firmware/grblhal.bin and the
 #                                 stock flash backup (from work/) if missing
 #   tools/pi.sh fw-install        flag install_grblhal and restart gDeck: launch.sh flashes before the
@@ -22,13 +22,13 @@ SSH=(ssh -o ConnectTimeout=8 -o BatchMode=yes "$PI")
 remote() {   # quote each argument for the remote shell
     local q=() a
     for a in "$@"; do q+=("$(printf '%q' "$a")"); done
-    "${SSH[@]}" "cd ~/gdeck && python3 -m ui.remote ${q[*]}"
+    "${SSH[@]}" "cd ~/rtcnc/gdeck && python3 -m ui.remote ${q[*]}"
 }
 
 # Idle check before a restart: remote control if it's on, else the launcher log (see the
 # restart-after-deploy rule: never restart during homing, a job or a jog).
 idle_or_stopped() {
-    "${SSH[@]}" 'cd ~/gdeck
+    "${SSH[@]}" 'cd ~/rtcnc/gdeck
         if ! pgrep -f "^/usr/bin/python3 -m [u]i.app" >/dev/null; then echo stopped; exit 0; fi
         if [ -S ~/.config/gdeck/remote.sock ]; then
             python3 -m ui.remote status 2>/dev/null | python3 -c "import json,sys
@@ -36,7 +36,7 @@ d=json.load(sys.stdin); st=(d.get(\"status\") or {}).get(\"state\")
 print(\"idle\" if (not d.get(\"busy\") and not d.get(\"job_running\") and st in (\"IDLE\",\"SPINDLE_ERROR\",\"ALARM\",\"ESTOP\",None)) else \"busy:%s\" % st)"
             exit 0
         fi
-        log=gdeck/launcher.log; [ -f "$log" ] || log=~/gdeck/launcher.log
+        log=~/rtcnc/gdeck/launcher.log
         awk "/launch: starting custom UI/{s=\"\";a=0;b=0} /routine_start/{a++} /routine_done/{b++} /gdeck: state/{s=\$0} END{print (a==b && (s ~ /state=1( |$)/ || s ~ /state=20( |$)/ || s==\"\")) ? \"idle\" : \"busy:log\"}" "$log"'
 }
 
@@ -61,10 +61,11 @@ case "${1:-}" in
             for f in launcher/*.sh ui/run.sh; do bash -n \$f; done
             /usr/bin/python3 -m compileall -q ui comm host launcher >/dev/null
             /usr/bin/python3 -c 'import comm.controllers.rtsce.machine, ui.remote, comm.controllers.firmware'
-            cd ~; for d in ui comm host launcher; do rm -rf gdeck/\$d.old; [ -d gdeck/\$d ] && mv gdeck/\$d gdeck/\$d.old; mv $stage/\$d gdeck/\$d; done
-            rm -rf gdeck/*.old $stage
+            cd ~; G=rtcnc/gdeck; for d in ui comm host launcher; do rm -rf \$G/\$d.old; [ -d \$G/\$d ] && mv \$G/\$d \$G/\$d.old; mv $stage/\$d \$G/\$d; done
+            rm -rf \$G/*.old $stage
+            echo \"\$(date +%F) $(git -C "$ROOT" rev-parse --short HEAD) (tools/pi.sh)\" > \$G/VERSION
             mkdir -p ~/.config/gdeck && touch ~/.config/gdeck/remote_control"
-        echo "installed in ~/gdeck; remote control flag set"
+        echo "installed in ~/rtcnc/gdeck; remote control flag set"
         restart_gdeck ;;
     restart) restart_gdeck ;;
     r) shift; remote "$@" ;;
@@ -73,7 +74,7 @@ case "${1:-}" in
         remote screenshot path=/tmp/gdeck-screen.png >/dev/null
         scp -q -o BatchMode=yes "$PI:/tmp/gdeck-screen.png" "$out"
         echo "$out" ;;
-    log) "${SSH[@]}" "tail -n ${2:-60} ~/gdeck/launcher.log" ;;
+    log) "${SSH[@]}" "tail -n ${2:-60} ~/rtcnc/gdeck/launcher.log" ;;
     fw-stage)
         bin=${2:?firmware .bin}
         "${SSH[@]}" 'mkdir -p ~/.config/gdeck/firmware'
@@ -82,7 +83,7 @@ case "${1:-}" in
             scp -q -o BatchMode=yes "$ROOT/work/stock-flash.bin" "$PI:.config/gdeck/firmware/stock-flash.bin"
             echo "stock flash backup copied"
         fi
-        "${SSH[@]}" 'cd ~/gdeck && python3 -c "
+        "${SSH[@]}" 'cd ~/rtcnc/gdeck && python3 -c "
 import sys; sys.path.insert(0, \".\")
 from comm.controllers import firmware as F
 F.check_bootloader(open(F.STOCK_BACKUP, \"rb\").read())
