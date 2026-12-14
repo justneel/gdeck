@@ -189,6 +189,9 @@ class GrblMachine:
         self._unlock_after_reset = False   # we reset a homing cycle: $X once it has restarted
         self._unknown_alarm_tried = False  # an Alarm with no ALARM:N heard: reset + $X tried once
         self._unlocked_at = None           # clock() when a $X was last answered ok
+        self._sds_next = 0.0               # motor error with no axis known: next $SDS (clock)
+        self._setup_retry = False          # the push was cut short (reset, refused in an alarm):
+                                           # sent again once the controller is out of the alarm
         self.rt = _RoutineIO(self)
         self.on_event = on_event or (lambda kind, **info: None)
 
@@ -331,7 +334,7 @@ class GrblMachine:
 
     @property
     def setup_pending(self):
-        return self._setup is not None or self._setup_left > 0
+        return self._setup is not None or self._setup_left > 0 or self._setup_retry
 
     def _send_setup(self):
         lines, self._setup = self._setup, None
@@ -538,6 +541,9 @@ class GrblMachine:
 
     def _reset(self):
         self._reset_when_stopped = False
+        if self._setup_left > 0 or self._setup is not None:
+            self._setup_retry = True           # lines in flight are dropped below
+            self._setup, self._setup_left = None, 0
         self._expect_welcome = True
         self.link.write(G.RESET)
         self._inflight.clear()
@@ -1009,8 +1015,10 @@ class GrblMachine:
         if s and s.kind == "output" and code != G.ERROR_LOCKED:
             self._outputs_wanted.pop(s.line_no, None)   # refused for good: stays as it was
         if s and s.kind == "setup":
+            if code in (G.ERROR_LOCKED, 79):
+                self._setup_retry = True       # refused in an alarm (2026-12-14: $122, error 9)
             self._setup_left -= 1
-            if self._setup_left == 0:
+            if self._setup_left == 0 and not self._setup_retry:
                 self._emit("controller_setup", frames=0)
         if jog:
             self._cjog = None
@@ -1080,6 +1088,11 @@ class GrblMachine:
         if name != "Alarm":
             self.alarm = None
             self._unknown_alarm_tried = False
+            if self._setup_retry and self._setup_lines and self._setup is None and \
+                    self._setup_left == 0 and name in ("Idle", "Check"):
+                self._setup_retry = False
+                self._setup = list(self._setup_lines)
+                self._send_setup()
             if self._outputs_wanted:
                 self._resend_outputs()
         elif self.alarm is None and st.get("substate") and not self._unlock_coming():
@@ -1125,6 +1138,12 @@ class GrblMachine:
             if homed != self.homed:
                 self.homed = homed
                 self._emit("homed", homed=homed)
+        if state == P.MachState.MOTOR_ERROR and state == prev_state and \
+                not any(self.motor_errors or ()) and self.clock() >= self._sds_next:
+            # $SDS answered with no axis: it can race the alarm (RTS-CE, 2026-12-14). Ask again.
+            self._sds_next = self.clock() + 1.0
+            if not any(x.text == "$SDS" for x in list(self._inflight) + list(self._out)):
+                self.query_motor_faults()
         if state != prev_state:
             self._emit("state", state=state, previous=prev_state)
             if state == P.MachState.ESTOP:
@@ -1134,6 +1153,7 @@ class GrblMachine:
                 self._emit("estop")
             elif state == P.MachState.MOTOR_ERROR:
                 self.query_motor_faults()          # which driver(s)
+                self._sds_next = self.clock() + 1.0
                 if self.routine is not None:
                     self._stop_routine("%s stopped: a servo driver reported an alarm." %
                                        self.routine.NAME.capitalize())

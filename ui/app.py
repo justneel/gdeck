@@ -468,9 +468,11 @@ class App:
         return getattr(self, "_motor_popup", None) is not None and \
             self.popups.current is self._motor_popup
 
-    def _motor_errors_popup(self, errors):
-        """Which motor is in error, a Reset per motor, Dismiss. Rebuilt on every change, so
-        it turns into "cleared" once the controller reports all motors ready."""
+    def _motor_errors_popup(self, errors, reset_sent=False):
+        """Which motor is in error, a Reset per motor, Reset all, Dismiss. Rebuilt on every change,
+        so it turns into "cleared" once the controller reports all motors ready; rebuilt with a
+        note when a reset is tapped (the list itself may not change: a driver still faulted comes
+        straight back, 2026-12-14)."""
         m = self.conn.machine
         rows = motor_error_rows(errors, features.ROTARY)
         bad = any(err for _n, _i, err in rows)
@@ -486,18 +488,27 @@ class App:
             row.pack_start(W.label("%s axis: %s" % (name, "Error" if err else "Ready"),
                                    "title" if err else ""), True, True, 0)
             if err and m is not None:
-                row.pack_start(W.button("Reset %s" % name, lambda i=i: m.reset_motor(i), "big",
+                row.pack_start(W.button("Reset %s" % name, lambda i=i: reset([i]), "big",
                                         "value", help=(
                                             "Clears this motor's error (closed-loop drive) so it "
                                             "can move again. Check the axis is free first. You'll "
                                             "need to home again.")), False, False, 0)
             v.pack_start(row, False, False, 0)
+        if reset_sent and bad:
+            v.pack_start(W.label(
+                "Reset sent at %s. A motor still shown in error a few seconds later has a "
+                "driver that still reports a fault: check the axis is free and not blocked."
+                % time.strftime("%H:%M:%S"), wrap=True), False, False, 0)
+
+        def reset(drivers):
+            m.reset_motors(drivers) if len(drivers) > 1 else m.reset_motor(drivers[0])
+            self._motor_errors_popup(m.motor_errors, reset_sent=True)
         dismiss = ("Dismiss", self.popups.close, (),
                    "Closes this. Anything still in error stays in error.")
         failed = [i for _n, i, err in rows if err]
         if failed and m is not None:
             v.pack_start(self.popups._buttons(dismiss, (
-                "Reset all", lambda: m.reset_motors(failed), ("yes",),
+                "Reset all", lambda: reset(failed), ("yes",),
                 "Clears every motor's error at once. Check the axes are free first. You'll need "
                 "to home again.")), False, False, 0)
         else:

@@ -342,6 +342,40 @@ class Controls(unittest.TestCase):
         self.assertEqual(m.status["state"], P.MachState.IDLE)
         self.assertEqual(m.motor_errors, (False,) * 5)
 
+    def test_motor_fault_with_empty_sds_asks_again(self):
+        m, fake, clock, events = connected()
+        real = fake._dollar
+        answers = []
+
+        def first_empty(line):
+            if line == "$SDS" and not answers:
+                answers.append(1)
+                fake._say("ok")                  # raced the alarm: no axis yet
+                return
+            return real(line)
+        fake._dollar = first_empty
+        fake.trigger_motor_fault(0b0001)
+        run(m, clock, 30)
+        self.assertEqual(m.motor_errors, (True, False, False, False, False))
+
+    def test_setting_push_during_motor_fault_finishes_after_reset(self):
+        # gDeck started with alarm 17 active: grblHAL refused settings (error 9) and Reset all's
+        # soft reset dropped the rest; the push never finished (2026-12-14).
+        fake = FakeGrbl()
+        fake.alarm_before_connect(17)
+        fake.faults = 0b1
+        fake.out.clear()
+        clock = Clock()
+        m = GrblMachine(fake, clock=clock)
+        m.set_up_on_connect(GS.setup_lines(Routines.VALUES))
+        m.start()
+        run(m, clock, 20)
+        self.assertTrue(m.setup_pending)
+        fake.faults = 0
+        m.reset_motors([0])
+        self.assertTrue(until(m, clock, lambda: not m.setup_pending))
+        self.assertEqual(fake.settings[122], "100")
+
     def test_reset_all_motors_is_one_soft_reset(self):
         # all four drivers faulted after an E-stop release (RTS-2, 2026-12-14)
         m, fake, clock, events = connected()

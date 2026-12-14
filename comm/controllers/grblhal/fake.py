@@ -196,6 +196,9 @@ class FakeGrbl:
             self.motion.append(("jog", line[3:]))
         elif re.match(r"\$\d+=", line):
             k, v = line[1:].split("=", 1)
+            if self.state == "Alarm" and 100 <= int(k) < 140:
+                self._say("error:9")             # as RTS-CE on the RTS-2 ($122, 2026-12-14)
+                return
             self.settings[int(k)] = v
         elif line == "$DRVRESET":
             pass
