@@ -77,8 +77,9 @@ class Connection:
     GLib timer polls every POLL_MS on the GTK thread, as before."""
 
     def __init__(self, on_change, on_event, fake=False, setup=None, trace=None, firmware=None,
-                 threaded=False):
+                 threaded=False, tap=None):
         self.on_change, self.on_event, self.fake = on_change, on_event, fake
+        self.tap = tap                  # ui.remote.Server: keeps the traffic for remote control
         self.threaded = threaded
         self.lock = None                # mainlock.MachineLock when threaded
         self.poller = None
@@ -130,6 +131,8 @@ class Connection:
                 self.link = L.SerialLink(port)
                 if self.trace is not None:
                     self.link = L.TraceLink(self.link, self.trace, ctl.trace_lines)
+            if self.tap is not None:
+                self.link = self.tap.wrap_link(self.link, ctl.trace_lines)
             self.machine = ctl.machine_class()(self.link, on_event=self._event)
             if self.setup is not None:
                 frames, block, note = self.setup(ctl)
@@ -170,9 +173,13 @@ class Connection:
 
 class App:
     def __init__(self, fake=False, store_dir=None, window=None, web=True,
-                 threaded=False):
+                 threaded=False, remote=False):
         W.install_css()
         self.store = Store(store_dir)
+        self.remote = None               # ui/remote.py: control over SSH for test sessions
+        if remote:
+            from . import remote as R
+            self.remote = R.Server(self, R.sock_path(self.store.dir))
         # Setup > Parameters: the process-wide copy for code with no store (G-code layer, web)
         PARAMS.configure(self.store.get("params"))
         self.store.listen(lambda key, _v: key in ("params", None)
@@ -182,7 +189,7 @@ class App:
                                setup=self._controller_setup,
                                trace=lambda: self.store.get("debug_trace"),
                                firmware=lambda: self.store.get("controller_firmware"),
-                               threaded=threaded)
+                               threaded=threaded, tap=self.remote)
         self.exit_code = 0
         self.quitting = False            # threaded main loop: ends when this turns True
         self.fake = fake
@@ -409,6 +416,8 @@ class App:
             print("%s gdeck: %s %s" % (time.strftime("%F %T"), kind,
                                        " ".join("%s=%s" % kv for kv in sorted(info.items()))),
                   flush=True)
+        if self.remote is not None:
+            self.remote.on_event(kind, info)
         in_job = self.run.running()
         self.panel.on_event(kind, **info)
         self.run.on_event(kind, **info)
@@ -552,6 +561,8 @@ class App:
             from .touch import RotationWatchdog
             RotationWatchdog.start()      # re-rotates touch input if the panel reconnects
         self.show("machine")
+        if self.remote is not None:
+            self.remote.start()
         self.conn.start()
         GLib.timeout_add(REFRESH_MS, self._refresh)
         self._empty_trash()
@@ -738,6 +749,8 @@ class App:
         self.exit_code = code
         if self.web is not None:
             self.web.stop()
+        if self.remote is not None:
+            self.remote.stop()
         self.quitting = True
         self.conn.stop()
         if not self.conn.threaded:
@@ -749,13 +762,18 @@ def main(argv=None):
     ap.add_argument("--fake", action="store_true", help="use the fake controller (desktop)")
     ap.add_argument("--settings-dir", help="instead of ~/.config/gdeck")
     ap.add_argument("--no-web", action="store_true", help="don't start the upload page")
+    ap.add_argument("--remote", action="store_true",
+                    help="remote control on a Unix socket (ui/remote.py); also on when "
+                         "~/.config/gdeck/remote_control exists")
     ap.add_argument("--scale", type=float, default=1.0,
                     help="desktop preview: shrink the 1080x1920 layout (e.g. 0.4 on a laptop)")
     a = ap.parse_args(argv)
     if a.scale != 1.0:
         from . import desktop_scale
         desktop_scale.apply(a.scale)
-    app = App(fake=a.fake, store_dir=a.settings_dir, web=not a.no_web, threaded=True)
+    from . import remote
+    app = App(fake=a.fake, store_dir=a.settings_dir, web=not a.no_web, threaded=True,
+              remote=a.remote or remote.enabled(a.settings_dir))
     app.start()
     from . import mainlock
     mainlock.run_main_loop(app.conn.lock, lambda: app.quitting)   # Gtk.main(), with the machine lock

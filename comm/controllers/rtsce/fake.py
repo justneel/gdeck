@@ -1,4 +1,4 @@
-"""FakeGrbl as RTS-CE 1.0.0: $I with [NEWOPT:...PROBES=3] and [PLUGIN:RTS-CE v1.0.0], a tool
+"""FakeGrbl as RTS-CE 1.0.0 (or the owner's 1.0.0-gdeck1, gdeck_build=True): $I with [NEWOPT:...PROBES=3] and [PLUGIN:RTS-CE v1.0.0], a tool
 setter that only a G38 with P1 can touch (toolsetter_contacts), $RTS, $DFU. Not taken from a
 controller: the replies follow RTS-CE's source (board/board.c, board/rts_io.c, grbl/report.c)."""
 import re
@@ -11,18 +11,23 @@ _P1 = re.compile(r"P\s*1(?![\d.])")
 class FakeRtsce(FakeGrbl):
     OUTPUT_PORT_BASE = 0
 
-    def __init__(self, *a, **kw):
+    def __init__(self, *a, gdeck_build=False, **kw):
+        """gdeck_build: the owner's 1.0.0-gdeck1 (EXPR in [NEWOPT:], servo alarms, $SDS)."""
         self.entered_dfu = False
         self.toolsetter_contacts = {}        # like contacts, for G38 ... P1 only
-        self.plugin = "RTS-CE v1.0.0"
+        self.gdeck_build = gdeck_build
+        self.plugin = "RTS-CE v1.0.0-gdeck1" if gdeck_build else "RTS-CE v1.0.0"
         super().__init__(*a, **kw)
 
     def _dollar(self, line):
+        if line == "$SDS" and not self.gdeck_build:
+            self._say("error:3")                 # RealTime's 1.0.0: no driver status
+            return
         if line != "$I":
             return super()._dollar(line)
         self._say("[VER:1.1f.20261127:]")
         self._say("[OPT:VNMSL,35,%d,3,0]" % self.rx_size)
-        self._say("[NEWOPT:ENUMS,RT+,HOME,PROBES=3]")
+        self._say("[NEWOPT:ENUMS,RT+,HOME,%sPROBES=3]" % ("EXPR," if self.gdeck_build else ""))
         if self.plugin:
             self._say("[PLUGIN:%s]" % self.plugin)
         self._say("ok")
@@ -37,6 +42,10 @@ class FakeRtsce(FakeGrbl):
                                                                               self.outputs) if on),
                                                    0 if self.estop else 2890, 0 if self.estop else 1))
             self._say("[RTS:tca=0x0000,0x0000,0x03FF,0x07FF]")
+            if self.gdeck_build:
+                # bits: driver 1 X, 2 Y1, 3 Y2, 4 Z, 5 A; the generic fake's faults are X, Y, Y2, Z
+                drv = self.faults & 0x0F
+                self._say("[RTS:driver_fault_in=0x%02X,driver_faults=0x%02X]" % (drv, drv))
         else:
             return False
         return True

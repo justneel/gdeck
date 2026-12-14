@@ -57,6 +57,61 @@ class Package(unittest.TestCase):
             m.home()
 
 
+class GdeckBuild(unittest.TestCase):
+    """The owner's build (github.com/justneel/rts-ce, 1.0.0-gdeck1): NGC expressions and servo
+    driver alarms."""
+
+    def test_expr_switches_to_controller_ngc(self):
+        m, _fake, _clock, events = connected(_gdeck_fake())
+        self.assertEqual(m.version, "1.0.0-gdeck1")
+        self.assertTrue(m.expressions)
+        self.assertTrue(m.gcode.dialect.ngc)
+        self.assertIsNone(m.motion_block)
+        self.assertTrue(m.driver_faults)
+
+    def test_parameters_sent_as_written(self):
+        m, fake, clock, events = connected(_gdeck_fake())
+        m.home()
+        run(m, clock, 5)
+        m.run(["#<depth> = -2", "G1 Z#<depth> F100"])
+        self.assertTrue(until(m, clock, lambda: m.job is None))
+        sent = [ln.replace(" ", "") for ln in fake.rx if ln.startswith("N")]
+        self.assertTrue(any("#<depth>=-2" in ln for ln in sent), sent)
+        self.assertTrue(any("Z#<depth>" in ln for ln in sent), sent)
+
+    def test_realtime_build_keeps_gdeck_ngc(self):
+        m, _fake, _clock, _e = connected()
+        self.assertFalse(m.expressions)
+        self.assertFalse(m.gcode.dialect.ngc)
+        self.assertFalse(m.driver_faults)
+
+    def test_servo_alarm_names_the_driver(self):
+        from comm import state as P
+        m, fake, clock, events = connected(_gdeck_fake())
+        fake.trigger_motor_fault(0b0100)                    # Y2
+        run(m, clock, 5)
+        self.assertEqual(m.status["state"], P.MachState.MOTOR_ERROR)
+        self.assertIn("$SDS", fake.rx)
+        self.assertEqual(m.motor_errors, (False, False, True, False, False))
+        fake.faults = 0                                     # the firmware's EN pulse cleared it
+        m.reset_motor(2)
+        run(m, clock, 5)
+        self.assertEqual(m.status["state"], P.MachState.IDLE)
+        self.assertEqual(m.motor_errors, (False,) * 5)
+
+    def test_rts_report_has_driver_faults(self):
+        m, fake, clock, _e = connected(_gdeck_fake())
+        fake.faults = 0b1000                                # Z
+        m.query_board()
+        run(m, clock, 5)
+        self.assertEqual(m.board["driver_faults"], "0x08")
+
+
+def _gdeck_fake():
+    from comm.controllers.rtsce.fake import FakeRtsce
+    return FakeRtsce(gdeck_build=True)
+
+
 class Gcode(unittest.TestCase):
     def setUp(self):
         self.layer = R.gcode_layer()

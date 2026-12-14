@@ -176,9 +176,9 @@ def jump_image():
 
 
 def check_grblhal(image):
-    """A grblHAL build as written at 0x08000000.
-    Sector 1 (its settings) is set to 0xFF: on stock it holds the old bootloader's code, and the
-    PlatformIO build pads it with zeros."""
+    """A grblHAL build as written at 0x08000000. One that keeps
+    its settings in flash: sector 1 (its settings) is set to 0xFF: on stock it holds the old bootloader's code, and the
+    PlatformIO build pads it with zeros. RTS-CE (rts-ce-rts2.bin): unchanged, its settings are in the EEPROM and sector 1 is code."""
     if not 0x8000 < len(image) <= dfu.FLASH_SIZE:
         raise FirmwareError("the grblHAL image has an odd size (%d bytes)" % len(image))
     sp, reset = struct.unpack_from("<II", image, 0)
@@ -188,6 +188,11 @@ def check_grblhal(image):
         raise FirmwareError("that is RealTime's flash, not a grblHAL image")
     if b"[FIRMWARE:grblHAL]" not in image:
         raise FirmwareError("the image isn't a grblHAL build")
+    if b"rts-ce-rts1" in image and b"rts-ce-rts2" not in image:
+        raise FirmwareError("that is RTS-CE for the RTS-1; this controller needs rts-ce-rts2.bin")
+    if b"rts-ce-rts2" in image:
+        # RTS-CE keeps its settings in the I2C EEPROM and has program code in sector 1: as built.
+        return image
     a, b = SECTOR1
     return image[:a] + b"\xFF" * (b - a) + image[b:]
 

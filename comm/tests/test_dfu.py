@@ -292,6 +292,15 @@ class Install(unittest.TestCase):
         self.assertEqual(sp, 0x20010000)
         self.assertTrue(reset & 1 and 0x0800C400 <= reset < 0x0800C400 + len(F.dfu_jump.CODE))
 
+    def test_rtsce_image_kept_as_built(self):
+        img = bytearray(fake_grbl_image())
+        img[0x4000:0x4010] = b"\x01" * 16                  # RTS-CE has code in sector 1
+        img += b"[RTS:board=RTS-2,image=rts-ce-rts2,board_ok="
+        self.assertEqual(F.check_grblhal(bytes(img)), bytes(img))
+        rts1 = bytes(img).replace(b"rts-ce-rts2", b"rts-ce-rts1")
+        with self.assertRaises(F.FirmwareError):
+            F.check_grblhal(rts1)
+
     def test_grblhal_image_checks_and_clears_the_settings_sector(self):
         img = F.check_grblhal(fake_grbl_image())
         self.assertEqual(set(img[0x4000:0x8000]), {0xFF})

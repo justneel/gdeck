@@ -3,10 +3,12 @@
 (comm/controllers/grblhal/) plus what this firmware does its own way:
 
   - its dialect: no #parameters / expressions on the controller (built without NGC), so gDeck
-    works them out as on stock; no M7, M67, M68
+    works them out as on stock; no M7, M67, M68. A build reporting EXPR (the owner's
+    1.0.0-gdeck1, github.com/justneel/rts-ce) runs them itself: the layer switches at connect
   - the tool setter is its own grblHAL probe: G38 ... P1 (GrblMachine picks it from $I's PROBES=)
   - OUT0-OUT3 are aux outputs P0-P3
-  - $RTS board report; no servo driver alarms in 1.0.0 (so no motor errors to show)
+  - $RTS board report; no servo driver alarms in RealTime's 1.0.0 (so no motor errors to show);
+    the -gdeck builds raise alarm 17 and answer $SDS like generic grblHAL
   - $I carries [PLUGIN:RTS-CE vX.Y.Z]: anything else on the port blocks motion
 
 Built from the source only: nothing here has run against a controller with RTS-CE.
@@ -36,8 +38,10 @@ def machine_class():
 
 
 def fake_link():
+    """RealTime's 1.0.0; GDECK_FAKE_RTSCE=gdeck: the owner's 1.0.0-gdeck1 (NGC, servo alarms)."""
+    import os
     from .fake import FakeRtsce
-    return FakeRtsce()
+    return FakeRtsce(gdeck_build=os.environ.get("GDECK_FAKE_RTSCE") == "gdeck")
 
 
 def find_port():
