@@ -64,8 +64,9 @@ PARAMS = (
        "After X, the bit moves this far (plus the tool diameter) along X so it touches the Y face."),
     _p("probe.side_backoff", 5.0, "mm", 0.5, 50.0, "Probing", "Back-off after setting X / Y",
        "After X or Y is set, the bit moves this far away from the face."),
-    _p("probe.safe_z", 10.0, "mm", 0.0, 100.0, "Probing", "Height above Z zero at the end",
-       "Every probe run ends with the bit at least this far above Z zero (never lowered)."),
+    _p("probe.safe_z", 10.0, "mm", 0.0, 100.0, "Probing", "Height above the touched surface at the end",
+       "Every probe run ends with the bit at least this far above what it touched: Z zero on a "
+       "workpiece, the top of the probe block on a block (never lowered)."),
     _p("probe.unset_z_raise", 10.0, "mm", 0.0, 100.0, "Probing", "Lift at the end if Z isn't set",
        "X or Y alone with no Z zero set: the bit lifts this far from where it is at the end."),
     _p("probe.move_timeout", 5.0, "s", 1.0, 120.0, "Probing", "Short move time limit",

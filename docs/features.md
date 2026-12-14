@@ -57,7 +57,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | --- | --- |
 | Probe X/Y/Z from any of the four corners | ⬜ |
 | After a probe, the Probe screen shows how far each probed axis's position moved (Z only: just Z) | ⬜ |
-| Every probe run ends with Z raised to 10 mm above Z zero (never lowered, not past the top limit) | ⬜ |
+| Every probe run ends with Z raised to 10 mm (Setup → Parameters) above the touched surface: Z zero on a workpiece, the top of the probe block on a block (before 2026-12-14 a block thicker than 10 mm got no lift); never lowered, not past the top limit | ⬜ |
 | X only / Y only with Z not set (Z work offset 0): ends with Z lifted 10 mm from where the bit is, not to the top | ⬜ |
 | Probe directly on a conductive workpiece (no probe block) | ⬜ |
 | Probe one axis only (X only / Y only): bit placed beside the edge (or the block), no Z touch, only that axis is set | ⬜ |

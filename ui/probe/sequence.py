@@ -176,7 +176,7 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0, settings=None):
             (seq.block.y0 + seq.block.y1) / 2 if block else iy * 30.0
         b.start((sx, sy, top + START_HEIGHT))
         b.go("Z", (sx, sy, top), (sx, sy, top))
-        b.go("Z", (sx, sy, max(top, SAFE_Z)))
+        b.go("Z", (sx, sy, max(top, top + SAFE_Z)))
         seq.targets.append((sx, sy, top, r))
         seq.steps = [("Z", "top")]
         seq.origin = None
@@ -200,7 +200,7 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0, settings=None):
         b.go("Y", (px, py, zl))
         b.go("Y", (px, ctr_y, zl), (px, face_y, zl))
         b.go("Y", (px, ctr_y - dy * side, zl))
-        b.go("Z", (px, ctr_y - dy * side, max(zl, SAFE_Z)))
+        b.go("Z", (px, ctr_y - dy * side, max(zl, top + SAFE_Z)))
         seq.steps = [("Z", "top"), ("X", "face"), ("Y", "face")]
         seq.origin = (0.0, 0.0, top)
     else:
@@ -210,13 +210,13 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0, settings=None):
             b.start((ctr_x - dx * 16, ypos, zl))
             b.go("X", (ctr_x, ypos, zl), (face_x, ypos, zl))
             b.go("X", (ctr_x - dx * side, ypos, zl))
-            b.go("X", (ctr_x - dx * side, ypos, max(zl, SAFE_Z)))
+            b.go("X", (ctr_x - dx * side, ypos, max(zl, top + SAFE_Z)))
         else:
             xpos = ix * (xd / 2.0 if block else 25.0)
             b.start((xpos, ctr_y - dy * 16, zl))
             b.go("Y", (xpos, ctr_y, zl), (xpos, face_y, zl))
             b.go("Y", (xpos, ctr_y - dy * side, zl))
-            b.go("Y", (xpos, ctr_y - dy * side, max(zl, SAFE_Z)))
+            b.go("Y", (xpos, ctr_y - dy * side, max(zl, top + SAFE_Z)))
         seq.steps = [(mode, "face")]
         seq.origin = None
     _timeline(seq)

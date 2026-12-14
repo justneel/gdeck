@@ -6,7 +6,9 @@ probe_fine, then G10 L20 sets Z to the block thickness (workpiece: 0).
 X / Y (XYZ only): up 5, out 20 mm + tool radius, down `lower`, coarse search toward the block /
 workpiece face (to the travel limit), back 2, fine 2.5, G10 L20 sets the axis so X0 / Y0 is the
 chosen corner of the workpiece; then the same for Y. Every run ends by raising Z to probe.safe_z (10 mm)
-above Z zero (never lowering it, and not past the travel limit; on a block it may already be higher).
+above the top of what was touched: Z zero on a workpiece, the block's top on a block (owner,
+2026-12-14: a 15 mm block put Z zero + 10 below the bit, so nothing lifted). Never lowering it, and
+not past the travel limit.
 plan() holds the geometry.
 The distances above are the defaults of Setup > Parameters > Probing (comm.params, "probe.*").
 
@@ -351,7 +353,9 @@ class Probing(Routine):
             if zero is None:                               # no Z zero: just lift from here
                 z = mp[2] + self.param("probe.unset_z_raise")
             else:
-                z = max(mp[2], zero + self.param("probe.safe_z"))              # never lower the bit (it may be on a block)
+                # safe_z above the top of what was touched: the workpiece (z_set 0) or the block's
+                # top (z_set = its thickness). Never lower the bit.
+                z = max(mp[2], zero + p["z_set"] + self.param("probe.safe_z"))
             z = min(z, self.z_top())
             if z - mp[2] < 0.01:
                 self.finish(True, "Probing complete")

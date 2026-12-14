@@ -476,7 +476,7 @@ class Routines(unittest.TestCase):
         self.assertTrue(until(m, clock, lambda: self.done(events)))
         self.assertEqual(self.done(events)[0]["ok"], True, self.done(events))
         self.assertAlmostEqual(fake.g54[2], -65.0, places=3)     # Z work = 15 (block) at the top
-        self.assertAlmostEqual(fake.pos[2], -50.0, places=3)     # stays at the touch height (above Z0 + safe_z)
+        self.assertAlmostEqual(fake.pos[2], -40.0, places=3)     # 10 mm (safe_z) above the block's top
         self.assertTrue(any("G38.3" in ln for ln in fake.rx))
         self.assertIsNone(m.routine)
 

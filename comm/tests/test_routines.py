@@ -331,7 +331,7 @@ class ProbeTests(unittest.TestCase):
         self.assertTrue(done(self.ev)[-1]["ok"], done(self.ev))
         sets = [(p[0], round(struct.unpack("<f", p[1:5])[0], 3)) for p in self.fc.sent(0x13)]
         self.assertEqual(sets, [(2, 15.0)])
-        self.assertAlmostEqual(self.fc.mpos[2], -40.0)       # on a 15 mm block: already above zero + 10, stays
+        self.assertAlmostEqual(self.fc.mpos[2], -30.0)       # on a 15 mm block: 10 mm above the block's top
         self.assertEqual(self.fc.sent(0x51), [struct.pack("<f", 6.35)])
 
     def test_probe_fails_without_contact(self):
@@ -404,8 +404,8 @@ class ProbeTests(unittest.TestCase):
                     self.assertEqual([p[0] for p in fc.sent(0x13)], [ax])
 
     def test_run_ends_10_mm_above_z_zero(self):
-        """Every probe run raises Z to 10 mm above work Z zero (the top of the workpiece), never
-        lowering it."""
+        """Every probe run raises Z to 10 mm above the touched surface (work Z zero on a workpiece,
+        the block's top on a 15 mm block: a Z-only block probe used to stay put), never lowering."""
         from comm.routines.probing import CORNERS
         cx, cy, top, td = 200.0, 150.0, -40.0, 6.0
         for mode in ("Z", "XYZ"):
@@ -421,8 +421,8 @@ class ProbeTests(unittest.TestCase):
                 m.run_routine(Probing(s, mode, source, "FL", td))
                 run(m, clock, lambda: m.routine is None)
                 self.assertTrue(done(ev)[-1]["ok"], (mode, source, done(ev)))
-                self.assertAlmostEqual(fc.mpos[2], max(z_touch if mode == "Z" else top, top + 10.0), 2,
-                                       (mode, source))
+                # 10 mm above what was touched: Z zero on a workpiece, the block's top on a block
+                self.assertAlmostEqual(fc.mpos[2], z_touch + 10.0, 2, (mode, source))
         # one axis: from below, up to zero + 10 (Z zero = machine -40; never past the top limit, 0)
         m, fc, clock, ev, s = rig(probe_dimensions=[54.0, 50.0, 15.0])
         fc.homed = [True] * 4
