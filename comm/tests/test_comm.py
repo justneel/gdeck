@@ -302,6 +302,16 @@ class MachineTests(unittest.TestCase):
         self.assertFalse(any(m.motor_errors))
         self.assertEqual(fc.homed, [False] * 4)      # must home again
 
+    def test_reset_all_motors_sends_one_reset_per_motor(self):
+        m, fc, clock, ev = make()
+        fc.crash(0)
+        fc.crash(3)
+        run_until(m, clock, lambda: m.status["state"] == P.MachState.MOTOR_ERROR)
+        m.reset_motors([0, 3])
+        self.assertEqual(fc.sent(0x07), [b"\x00", b"\x03"])
+        run_until(m, clock, lambda: m.status["state"] == P.MachState.IDLE)
+        self.assertFalse(any(m.motor_errors))
+
     # ---- E-stop (RTS-X: cycle stop + abort on ESTOP; + '>G5x' when back to IDLE)
 
     def test_estop_stops_the_job_and_recovery_reselects_wcs(self):

@@ -188,6 +188,7 @@ class GrblMachine:
         self._home_deadline = None         # slow-only $H: soft reset after this (clock)
         self._unlock_after_reset = False   # we reset a homing cycle: $X once it has restarted
         self._unknown_alarm_tried = False  # an Alarm with no ALARM:N heard: reset + $X tried once
+        self._unlocked_at = None           # clock() when a $X was last answered ok
         self.rt = _RoutineIO(self)
         self.on_event = on_event or (lambda kind, **info: None)
 
@@ -565,8 +566,11 @@ class GrblMachine:
         return prev, state
 
     def _unlock_coming(self):
+        """A $X is on its way, or was answered under a second ago (a status report written
+        before the controller ran it can still say Alarm)."""
         return self._unlock_after_reset or any(
-            x.text == "$X" for x in list(self._inflight) + list(self._out))
+            x.text == "$X" for x in list(self._inflight) + list(self._out)) or (
+            self._unlocked_at is not None and self.clock() - self._unlocked_at < 1.0)
 
     def _toolchange_released(self):
         """The tool change after an M6 finished (or was skipped): carry on with the job."""
@@ -644,6 +648,11 @@ class GrblMachine:
         self.homed = (False,) * 4
         self._emit("homed", homed=self.homed)
         self.query_motor_faults()
+
+    def reset_motors(self, drivers):
+        """Reset all: one soft reset clears every faulted driver on grblHAL."""
+        if drivers:
+            self.reset_motor()
 
     def query_motor_faults(self):
         """Ask which motors are faulted: grblHAL's $SDS answers [MOTORFAULT:<axes>[,<2nd motors>]]
@@ -944,6 +953,8 @@ class GrblMachine:
         s = self._inflight.popleft()
         if s.kind in ("setup", "setting"):
             self._setting_accepted(s.text)
+        if s.text == "$X":
+            self._unlocked_at = self.clock()
         if s.kind == "setup":
             self._setup_left -= 1
             if self._setup_left == 0:
@@ -1071,6 +1082,11 @@ class GrblMachine:
             self._unknown_alarm_tried = False
             if self._outputs_wanted:
                 self._resend_outputs()
+        elif self.alarm is None and st.get("substate") and not self._unlock_coming():
+            # "Alarm:N" ($10 bit 10): an alarm raised before we connected, now with its code.
+            self.alarm = st["substate"]
+            self._emit("alarm", code=self.alarm,
+                       text=G.ALARMS.get(self.alarm, "alarm %s" % self.alarm))
         elif self.alarm is None and not self._expect_welcome:
             self._unknown_alarm(st.get("pins", ""))
         self.status["substate"] = st.get("substate")

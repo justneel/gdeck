@@ -14,6 +14,7 @@ KEYS = ("axis_reversed", "axis_resolution", "axis_velocity", "axis_acceleration"
 
 from ... import params as PARAMS
 
+STATUS_REPORT_MASK = 511 | 1024
 N_AXES = 3          # gDeck drives X Y Z (no A axis yet); ganged motors are the board's business
 
 
@@ -27,7 +28,11 @@ def setup_settings(v):
 
     Units: store lengths mm, speeds mm/min, acceleration mm/min^2 (grblHAL wants mm/s^2), homing
     speeds signed mm/min (the sign is the direction the axis moves to find its switch)."""
-    out = [(10, "1"),           # status reports with MPos (comm.controllers.grblhal.protocol reads both)
+    # $10 is grblHAL's report mask, not Grbl 1.1's two bits: 1 left out Pn (switches, probe,
+    # E-stop), FS, WCO, Ov, Ln (2026-12-14, no inputs seen on the RTS-2). grblHAL's default 511
+    # (MPos, buffer, Ln, FS, Pn, WCO, Ov, PRB, WCO sync) + 1024: the alarm code in the state
+    # ("Alarm:17"), so an alarm raised before gDeck connected is known.
+    out = [(10, str(STATUS_REPORT_MASK)),
            (13, "0"),           # report in mm
            # Homing: enable (1), single-axis $HX (2), force set origin (8: machine 0 at the
            # switch, so travel limits are the same numbers on every firmware), keep homed over a soft reset (128: our abort resets).

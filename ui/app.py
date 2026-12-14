@@ -476,7 +476,7 @@ class App:
         v.pack_start(W.label("Motor error" if bad else "Motor errors cleared", "title"), False, False, 0)
         v.pack_start(W.label(
             "A closed-loop motor stalled or its driver faulted (for example a crash into an end "
-            "stop). Make sure the axis is free, then tap Reset for each motor in error."
+            "stop). Make sure the axis is free, then tap Reset all (or Reset for one motor)."
             if bad else "All motors are ready. Home all axes again before you cut: the controller "
             "forgot its home position.", wrap=True), False, False, 0)
         for name, i, err in rows:
@@ -490,8 +490,16 @@ class App:
                                             "can move again. Check the axis is free first. You'll "
                                             "need to home again.")), False, False, 0)
             v.pack_start(row, False, False, 0)
-        v.pack_start(self.popups._buttons(("Dismiss", self.popups.close, (),
-                                                      "Closes this. Anything still in error stays in error.")), False, False, 0)
+        dismiss = ("Dismiss", self.popups.close, (),
+                   "Closes this. Anything still in error stays in error.")
+        failed = [i for _n, i, err in rows if err]
+        if failed and m is not None:
+            v.pack_start(self.popups._buttons(dismiss, (
+                "Reset all", lambda: m.reset_motors(failed), ("yes",),
+                "Clears every motor's error at once. Check the axes are free first. You'll need "
+                "to home again.")), False, False, 0)
+        else:
+            v.pack_start(self.popups._buttons(dismiss), False, False, 0)
         self.popups._show(v)
         self._motor_popup = self.popups.current
 

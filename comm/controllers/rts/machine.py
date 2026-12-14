@@ -468,6 +468,12 @@ class Machine:
         self.link.write(P.motor_reset(driver))
         self.link.write(P.request_motor_errors())
 
+    def reset_motors(self, drivers):
+        """Reset all: 0x07 for each driver in error."""
+        for d in drivers:
+            self.link.write(P.motor_reset(d))
+        self.link.write(P.request_motor_errors())
+
     def set_output(self, n, on):
         """0x30: output n (0..3). Allowed any time, as RTS-X's I/O toggles are."""
         self.link.write(P.set_output(n, on))

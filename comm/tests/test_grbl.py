@@ -342,6 +342,19 @@ class Controls(unittest.TestCase):
         self.assertEqual(m.status["state"], P.MachState.IDLE)
         self.assertEqual(m.motor_errors, (False,) * 5)
 
+    def test_reset_all_motors_is_one_soft_reset(self):
+        # all four drivers faulted after an E-stop release (RTS-2, 2026-12-14)
+        m, fake, clock, events = connected()
+        fake.trigger_motor_fault(0b1111)
+        run(m, clock, 5)
+        self.assertEqual(m.status["state"], P.MachState.MOTOR_ERROR)
+        fake.faults = 0
+        n = fake.realtime.count(b"\x18")
+        m.reset_motors([0, 1, 2, 3])
+        run(m, clock, 5)
+        self.assertEqual(fake.realtime.count(b"\x18"), n + 1)
+        self.assertEqual(m.status["state"], P.MachState.IDLE)
+
     def test_motor_fault_asks_sds_and_reads_the_second_y_motor(self):
         m, fake, clock, events = connected()
         fake.trigger_motor_fault(0b0101)                      # X and Y's second motor
