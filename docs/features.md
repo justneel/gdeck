@@ -30,9 +30,10 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Feature | Status |
 | --- | --- |
 | 3D preview with touch: drag to orbit, pinch to zoom, two fingers to pan, double-tap to fit | ✅ pinch · ⬜ rest |
-| Preview colours moves by speed (main feed, medium, slow plunges, rapids); the part already cut turns grey; deeper cuts drawn darker; close passes drawn thinner so they stay apart; G18/G19 arcs drawn as arcs; machine travel box and Z0 height shown | ⬜ |
+| Preview colours moves by speed (main feed, medium, slow plunges, rapids); the part already cut turns grey; deeper cuts drawn darker; close passes drawn thinner so they stay apart; G18/G19 arcs drawn as arcs; machine travel box shown (the "Work Z0: … above the lowest the bit can reach" note was removed, owner 2026-12-14) | ⬜ |
 | While a job runs, the preview redraws at most once a second and draws only the newly cut part (not the whole job each time), so it can't hold back the G-code stream (a full redraw on every status update made the controller run out of lines and pause; seen on the machine 2026-12-03) | ⬜ |
 | The controller is polled and the G-code streamed on gDeck's own thread (`ui/mainlock.py`), so a busy screen can't make the machine pause mid-job; screen code and event handlers still run one at a time with the controller code (one lock) | ⬜ |
+| **Go to start** (Run screen, bottom right of the 3D view, before the job starts; gone once it runs): G0 to where the file's first cutting move starts (work coordinates, tool offset included). Z first when that lifts the bit, last when it lowers it; the button becomes Stop while it moves; same checks as Start (homed, idle, job inside the travel); refused when the file doesn't set X, Y and Z before its first cut. Asks first when Setup → Preferences asks before go-to-zero moves. Fake controller only | ⬜ |
 | Travel check: from the moment a file loads, the Run screen says which axis would leave the machine's travel from the current work zero and tool offset (and by how much), and Start refuses the job | ⬜ |
 | "Delete file after it runs" (only after a normal finish; goes to the trash) | ⬜ |
 | Setting to turn off the "Program complete" popup | ⬜ |

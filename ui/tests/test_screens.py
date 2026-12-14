@@ -183,6 +183,49 @@ class RunTests(unittest.TestCase):
         rig.run(10)
         self.assertIn("15.0 mm past the + end", rig.run_panel.travel_problem())
 
+    def test_go_to_start_moves_to_the_first_cut_then_hides(self):
+        # Owner, 2026-12-14: before a job, a button sends the bit to where cutting starts.
+        rig = Rig()
+        rig.run_panel.load(rig.write("job.nc", ["G21 G90", "G0 Z5", "G0 X20 Y30", "G1 Z-1 F300",
+                                                "G1 X50 F1000", "G0 Z5", "M30"]))
+        self.assertEqual(rig.run_panel.start_point(), (20.0, 30.0, 5.0))
+        rig.fake.mpos[2] = rig.fake.offset[2] - 10.0          # bit 10 mm below Z0: lift first
+        rig.run(5)
+        self.assertTrue(rig.run_panel.can_go_to_start()[0])
+        self.assertIsNone(rig.run_panel.go_to_start())
+        self.assertTrue(rig.run_panel.going_to_start())
+        self.assertFalse(rig.run_panel.can_start()[0])      # no Start while it moves
+        rig.until(lambda: not rig.run_panel.going_to_start())
+        rig.until(lambda: not rig.machine.busy)
+        self.assertEqual(rig.fake.executed[-2:], [">G90G0Z5", ">G90G0X20Y30"])
+        self.assertEqual([round(rig.fake.mpos[i] - rig.fake.offset[i], 3) for i in range(3)],
+                         [20.0, 30.0, 5.0])
+        self.assertIsNone(rig.run_panel.last_result)
+        self.assertTrue(rig.run_panel.can_start()[0])
+
+    def test_go_to_start_lowers_z_last_and_stop_is_not_a_job_abort(self):
+        rig = Rig(origin_prompt=True)
+        rig.run_panel.load(rig.write("job.nc", JOB))          # first cut starts at X0 Y0 Z5
+        rig.fake.mpos[2] = rig.fake.offset[2] + 20.0
+        rig.run(5)
+        self.assertIn("X 0.0 Y 0.0 Z 5.0 mm", rig.run_panel.go_to_start_text())
+        self.assertIsNone(rig.run_panel.go_to_start())
+        rig.run(1)
+        rig.run_panel.stop_go_to_start()
+        rig.until(lambda: not rig.machine.busy)
+        self.assertFalse(rig.run_panel.going_to_start())
+        self.assertIsNone(rig.run_panel.last_result)       # not shown as an aborted job
+        self.assertEqual(rig.fake.executed, [">G90G0X0Y0"])
+
+    def test_go_to_start_needs_a_known_start(self):
+        rig = Rig()
+        rig.run_panel.load(rig.write("j.nc", ["G21 G90", "G0 X5 Y5", "G1 Z-1 F300", "M30"]))
+        ok, why = rig.run_panel.can_go_to_start()
+        self.assertFalse(ok)
+        self.assertIn("wherever the bit is", why)
+        self.assertIsNotNone(rig.run_panel.go_to_start())
+        self.assertEqual(rig.fake.executed, [])
+
     def test_run_to_completion_with_popup_and_progress(self):
         rig = Rig()
         rig.run_panel.load(rig.write("job.nc", JOB))

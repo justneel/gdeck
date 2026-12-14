@@ -1,7 +1,7 @@
 """The Run screen: GTK layout only; behaviour is in logic.py (RunPanel).
 
 Top to bottom: file card (name, size / time / tools, Load file, Delete after run, Start from
-line), the 3D preview, progress, live feed / spindle with overrides, and Start / Hold / Abort in
+line), the 3D preview (Go to start at its bottom right until the job starts), progress, live feed / spindle with overrides, and Start / Hold / Abort in
 a fixed row at the bottom. When the job needs the user (M6, manual spindle, the end, an error) a
 full-screen card covers the screen (ui/prompt.py).
 """
@@ -33,6 +33,10 @@ VIEW_HELP = {
     "iso": "Isometric view: the toolpath seen at an angle, in 3D.",
     "fit": "Zooms to fit the job.",
 }
+GOTO_HELP = ("Moves the bit to where the job's first cut starts, so you can check it lines up "
+             "with the workpiece. Z moves first when that lifts the bit, last when it lowers it. "
+             "Tap Stop to stop the move. Gone once the job starts.")
+
 
 class RunScreen(Gtk.Overlay):
     def __init__(self, run, panel, popups, on_files=None, tool_text=None):
@@ -118,6 +122,14 @@ class RunScreen(Gtk.Overlay):
             "Tap again (Shrink) to bring them back."))
         bar.pack_start(self.expand_btn, False, False, 0)
         ov.add_overlay(bar)
+        # Go to start (owner, 2026-12-14): bottom right of the preview, only before a job runs.
+        self.goto_btn = W.button("Go to start", self._go_to_start, "seg", help=GOTO_HELP)
+        self.goto_btn.set_halign(Gtk.Align.END)
+        self.goto_btn.set_valign(Gtk.Align.END)
+        self.goto_btn.set_margin_bottom(10)
+        self.goto_btn.set_margin_end(10)
+        self.goto_btn.set_no_show_all(True)
+        ov.add_overlay(self.goto_btn)
         return ov
 
     def _progress(self):
@@ -211,6 +223,26 @@ class RunScreen(Gtk.Overlay):
                                       " from line %d" % from_line)])
         self.popups.confirm("Start job", text, lambda: self._report(self.run.start(from_line)),
                             yes="Start")
+
+    def _go_to_start(self):
+        run = self.run
+        if run.going_to_start():
+            run.stop_go_to_start()
+            return
+        ok, why = run.can_go_to_start()
+        if not ok:
+            self.popups.message("Go to start", why)
+            return
+        text = run.go_to_start_text()
+        go = lambda: self._goto_report(run.go_to_start())      # noqa: E731
+        if text:
+            self.popups.confirm("Go to start", text, go, yes="Move")
+        else:
+            go()
+
+    def _goto_report(self, msg):
+        if msg:
+            self.popups.message("Go to start", msg)
 
     def _start_from(self):
         if self.run.file is None:
@@ -383,6 +415,10 @@ class RunScreen(Gtk.Overlay):
         self.hold_btn.set_sensitive(running and not paused)
         self.abort_btn.set_sensitive(running)
         self.from_line_btn.set_sensitive(ok)
+        going = run.going_to_start()
+        self.goto_btn.set_visible(f is not None and not running)
+        self.goto_btn.set_label("■  Stop" if going else "Go to start")
+        self.goto_btn.set_sensitive(going or run.can_go_to_start()[0])
         self.deeper_btn.set_visible(run.final_pass_enabled())
         self.deeper_btn.set_sensitive(run.can_final_pass())
         self.delete_box.set_sensitive(not running)

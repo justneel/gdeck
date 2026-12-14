@@ -194,6 +194,8 @@ def main():
     app.run_screen.refresh()
     checks.append(("re-zeroed: error gone", not rs.problems.get_visible() and
                    rs.start_btn.get_sensitive()))
+    checks.append(("go to start shown before the job", rs.goto_btn.get_visible() and
+                   rs.goto_btn.get_sensitive()))
 
     # Run with the tool change
     rs = app.run_screen
@@ -217,6 +219,7 @@ def main():
     snap(win, "33_machine_jog_locked")
     checks.append(("jog locked in job", app.machine_screen.jogpad.cover.get_visible()))
     ok = wait(app, lambda: app.run.toolchange is not None and app.run.toolchange.waiting == "clear", 60)
+    checks.append(("go to start hidden while the job runs", not rs.goto_btn.get_visible()))
     checks.append(("M6 shows card on Run", ok and app.stack.get_visible_child_name() == "run"))
     snap(win, "34_run_toolchange_clear")
     app.run.press("tc_ok")

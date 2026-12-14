@@ -32,6 +32,9 @@ class Toolpath:
         self.errors = 0
         self.lines = 0
         self.units_seen = set()
+        self.first_cut = None         # (x, y, z) where the first cutting move starts
+        self.first_cut_known = False  # every axis of it set by the program (else it's wherever
+                                      # the bit happens to be when the job starts)
 
     def __len__(self):
         return len(self.kind)
@@ -152,6 +155,8 @@ def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0), total=None):
         if not any(k in b.words for k in "XYZ"):
             ends[n] = secs
             continue
+        start_known = all(known)
+        before = len(tp.kind)
         new = list(pos)
         for i, k in enumerate("XYZ"):
             if k in b.words:
@@ -163,6 +168,10 @@ def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0), total=None):
             _arc(pos, new, b.words, units, motion == 2, lambda a, c: seg(a, c, True, n), plane)
         else:
             seg(pos, new, motion != 0, n)
+        if tp.first_cut is None and 1 in tp.kind[before:]:
+            j = before + tp.kind[before:].index(1)
+            tp.first_cut = tuple(tp.pts[6 * j:6 * j + 3])
+            tp.first_cut_known = start_known
         mark(new)
         pos = new
         ends[n] = secs

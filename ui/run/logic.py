@@ -4,6 +4,7 @@ What it does:
   - load(path): reads the file, checks every line with the G-code layer (nothing can start with
     a line the controller would reject), builds the toolpath for the preview, size and time.
   - start / hold / resume / abort, start from a line, feed and spindle overrides.
+  - go_to_start: before a job, G0 to where its first cut starts (toolpath.first_cut).
   - progress from the line the controller reports: line, percent, elapsed, about how long is left.
   - lets the machine state drive the screen (docs/ui-research.md, point 1): `prompt` is the card
     the screen must show full-screen when the job needs the user:
@@ -48,6 +49,12 @@ def load_step(load):
     """Colour step 0..LOAD_STEPS-1 for a spindle load in % (0 = grey, last = red)."""
     t = (load - LOAD_LOW) / (LOAD_HIGH - LOAD_LOW)
     return int(round(max(0.0, min(1.0, t)) * (LOAD_STEPS - 1)))
+
+
+def _num(v):
+    """G-code number: up to 4 decimals, no trailing zeros, never "-0"."""
+    t = ("%.4f" % v).rstrip("0").rstrip(".")
+    return "0" if t == "-0" else t
 
 
 def _signature(path):
@@ -106,6 +113,8 @@ class RunPanel:
         # can colour the cuts already run by it. load_version changes when the colours would.
         self.load_by_line = {}
         self.load_version = 0
+        self._goto = None                  # G-code lines still to send while going to the start
+        self._goto_stopped = False         # inside stop_go_to_start: its "aborted" isn't a job's
 
     @property
     def machine(self):
@@ -355,6 +364,8 @@ class RunPanel:
             return False, "Not connected"
         if self.running():
             return False, "Already running"
+        if self._goto is not None:
+            return False, "Moving to the start point"
         if m.busy:
             return False, "Machine busy"
         st = m.status["state"]
@@ -424,6 +435,97 @@ class RunPanel:
                             " and ".join(over)))
         return ("The job goes outside the machine's travel from this work zero. Move the work "
                 "zero or check the file.\n" + "\n".join(parts))
+
+    # ------------------------------------------------------------ go to the first cut
+
+    def start_point(self):
+        """(x, y, z) work mm where the loaded file's first cutting move starts, or None."""
+        f = self.file
+        return f.toolpath.first_cut if f is not None and f.toolpath.first_cut_known else None
+
+    def going_to_start(self):
+        return self._goto is not None
+
+    def can_go_to_start(self):
+        """(ok, why) for the Run screen's "Go to start" (owner, 2026-12-14): the same checks as
+        Start (homed, idle, job inside the travel), and the file must say where its first cut
+        starts."""
+        f = self.file
+        if f is not None and f.toolpath.first_cut is None:
+            return False, "The file has no cutting moves."
+        if f is not None and not f.toolpath.first_cut_known:
+            return False, ("The file's first cut starts wherever the bit is (it doesn't set X, Y "
+                           "and Z before it).")
+        ok, why = self.can_start()
+        if not ok:
+            return ok, why
+        if self._abort_lines or self.work_z() is None:
+            return False, "Machine busy"
+        return True, ""
+
+    def go_to_start_text(self):
+        """Confirm popup text if Setup > Preferences asks before go-to moves, else None."""
+        if not self.store.get("origin_prompt"):
+            return None
+        x, y, z = self.start_point()
+        imperial = self._units() == "in"
+        k, u, d = (MM_PER_IN, "in", 3) if imperial else (1.0, "mm", 1)
+        return ("Move to where the job's first cut starts: X %.*f Y %.*f Z %.*f %s? Z moves first "
+                "when that lifts the bit. Check it is clear of clamps."
+                % (d, x / k, d, y / k, d, z / k, u))
+
+    def go_to_start(self):
+        """G90 G0 to start_point() in work coordinates (the job's own frame, tool length offset
+        included): Z first when that lifts the bit, last when it lowers it, so X / Y never travel
+        lower than the bit is now or than the start point. Returns None or why not.
+        Moves the machine."""
+        ok, why = self.can_go_to_start()
+        if not ok:
+            return why
+        x, y, z = self.start_point()
+        k = MM_PER_IN if self._units() == "in" else 1.0
+        xy, zl = "G90 G0 X%s Y%s" % (_num(x / k), _num(y / k)), "G90 G0 Z%s" % _num(z / k)
+        lines = [zl, xy] if z >= self.work_z() else [xy, zl]
+        self._goto = deque(lines[1:])
+        try:
+            self.machine.mdi(lines[0])
+        except (GcodeError, RuntimeError) as e:
+            self._goto = None
+            return str(e)
+        return None
+
+    def stop_go_to_start(self):
+        if self._goto is None:
+            return
+        self._goto, self._goto_stopped = None, True   # the "aborted" abort() emits is ours
+        m = self.machine
+        try:
+            if m is not None:
+                m.abort()
+        finally:
+            self._goto_stopped = False
+
+    def _goto_event(self, kind, info):
+        """Next line of a go-to-start; True if the event belonged to it."""
+        if self._goto is None:
+            return kind == "aborted" and self._goto_stopped
+        if kind == "done" and info.get("job") == "mdi":
+            if not self._goto:
+                self._goto = None
+                return True
+            try:
+                self.machine.mdi(self._goto.popleft())
+            except (GcodeError, RuntimeError):
+                self._goto = None
+            return True
+        if kind in ("error", "aborted"):
+            self._goto = None              # not a job: no abort G-code, no "aborted" result
+            if kind == "error":
+                self.prompt = Prompt("error", "Go to start stopped",
+                                     info.get("text") or "The controller stopped the move.",
+                                     [("ok", "OK", "value")])
+            return True
+        return False
 
     def debug_skip(self):
         """M codes Setup > Debug leaves out of the program."""
@@ -560,6 +662,8 @@ class RunPanel:
 
     def on_event(self, kind, **info):
         m = self.machine
+        if self._goto_event(kind, info):
+            return
         if kind == "program_start":
             self.started_at = self.started_at or self.clock()
         elif kind == "state":

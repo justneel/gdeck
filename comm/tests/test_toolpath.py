@@ -93,5 +93,32 @@ class MoveBoundsTests(unittest.TestCase):
         self.assertEqual(tp.move_hi[0], 1.0)        # after G28 incremental X is from an unknown place
 
 
+class FirstCutTests(unittest.TestCase):
+    """Run screen's "Go to start": where the first cutting move starts."""
+
+    def test_start_of_the_plunge(self):
+        tp = build(["G21 G90", "G0 Z5", "G0 X10 Y20", "G1 Z-1 F300", "G1 X50"])
+        self.assertEqual(tp.first_cut, (10.0, 20.0, 5.0))
+        self.assertTrue(tp.first_cut_known)
+
+    def test_inches_and_arcs(self):
+        tp = build(["G20 G90", "G0 X1 Y1 Z0.2", "G2 X2 Y1 I0.5 J0 F20"])
+        self.assertEqual(tuple(round(v, 3) for v in tp.first_cut), (25.4, 25.4, 5.08))
+        self.assertTrue(tp.first_cut_known)
+
+    def test_unknown_axis(self):
+        tp = build(["G21 G90", "G0 X10 Y20", "G1 Z-1 F300"])   # Z never set before the cut
+        self.assertEqual(tp.first_cut[:2], (10.0, 20.0))
+        self.assertFalse(tp.first_cut_known)
+
+    def test_after_g53_not_known(self):
+        tp = build(["G21 G90", "G0 X1 Y1 Z5", "G53 G0 Z0", "G1 X5 F300"])
+        self.assertFalse(tp.first_cut_known)
+
+    def test_no_cuts(self):
+        tp = build(["G21 G90", "G0 X10 Y20 Z5"])
+        self.assertIsNone(tp.first_cut)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -353,7 +353,6 @@ class Preview(Gtk.DrawingArea):
         cr.set_source_surface(self._cache[1], 0, 0)
         cr.paint()
         self._draw_tool(cr)
-        self._draw_height_note(cr, h)
         if self.show_load:
             self._draw_load_legend(cr, w, h)
 
@@ -524,22 +523,10 @@ class Preview(Gtk.DrawingArea):
                     cr.line_to(*corners[q])
         cr.stroke()
 
-    def _draw_height_note(self, cr, h):
-        """Bottom-left: how high work Z0 is above the lowest the bit can reach (the floor), so the
-        drawing can be checked against what's known (e.g. Z0 is 3/4" above the base plate)."""
-        if self.envelope is None:
-            return
-        above = -self.envelope[0][2]
-        text = "Work Z0: %.1f mm (%.2f in) above the lowest the bit can reach" % (above, above / 25.4)
-        cr.select_font_face("Sans", 0, 0)
-        cr.set_font_size(22)
-        cr.set_source_rgb(0.62, 0.67, 0.72)
-        cr.move_to(14, h - 44)
-        cr.show_text(text)
-
     def _draw_load_legend(self, cr, w, h):
-        """Bottom-right: the green-to-red scale of the spindle load colours."""
-        bw, bh, x0, y0 = 220, 16, w - 234, h - 40
+        """Bottom-left (the bottom right has the Run screen's Go to start): the green-to-red
+        scale of the spindle load colours."""
+        bw, bh, x0, y0 = 220, 16, 14, h - 40
         grad = cairo.LinearGradient(x0, 0, x0 + bw, 0)
         for k, rgb in enumerate(LOAD_STOPS):
             grad.add_color_stop_rgb(k / (len(LOAD_STOPS) - 1), *rgb)
