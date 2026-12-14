@@ -443,7 +443,9 @@ class App:
             self._motor_errors_popup(info["errors"])
         if kind == "routine_done" and not info.get("ok") and info.get("name") == "homing":
             self.popups.message("Homing failed", info.get("message", ""))
-        if kind == "setting":
+        if kind == "setting" and isinstance(info.get("key"), str):
+            # A store key the controller reported; grblHAL's numbered $N replies aren't store
+            # values (2026-12-14: the $395 read at connect crashed here).
             self.editor.from_controller(info["key"], info["value"])
         elif kind in ("tool_offset", "spindle_offset"):
             # Keep what the controller has, so the next connect pushes it back (ui.settings.connect).
