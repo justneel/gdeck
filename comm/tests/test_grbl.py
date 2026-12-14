@@ -376,6 +376,19 @@ class Controls(unittest.TestCase):
         self.assertTrue(until(m, clock, lambda: not m.setup_pending))
         self.assertEqual(fake.settings[122], "100")
 
+    def test_homing_one_axis_marks_only_that_axis(self):
+        # $HZ marked every axis homed, then the report's H:0,4 (Z only) cleared all (2026-12-14).
+        m, fake, clock, events = connected()
+        m.home("Z")
+        run(m, clock, 40)
+        self.assertEqual(m.homed[:3], (False, False, True))
+        fake._say("<Idle|MPos:0.000,0.000,0.000,0.000|H:0,4>")
+        run(m, clock, 3)
+        self.assertEqual(m.homed[:3], (False, False, True))
+        fake._say("<Idle|MPos:0.000,0.000,0.000,0.000|H:1,7>")
+        run(m, clock, 3)
+        self.assertEqual(m.homed[:3], (True, True, True))
+
     def test_reset_all_motors_is_one_soft_reset(self):
         # all four drivers faulted after an E-stop release (RTS-2, 2026-12-14)
         m, fake, clock, events = connected()

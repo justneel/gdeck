@@ -976,7 +976,12 @@ class GrblMachine:
         elif s.kind == "query" and s.text == "$I":
             self._ident_done()
         elif s.kind in ("cmd", "home") and s.text.startswith("$H"):
-            self.homed = (True,) * 4
+            axes = s.text[2:].upper()
+            if axes:                               # $HZ, $HXY: only those (2026-12-14)
+                old = self.homed or (False,) * 4
+                self.homed = tuple(old[i] or ax in axes for i, ax in enumerate(G.AXES))
+            else:
+                self.homed = (True,) * 4
             self._emit("homed", homed=self.homed)
             if s.kind == "home":
                 self._routine_done(True)
@@ -1133,7 +1138,15 @@ class GrblMachine:
         if sw != self.home_switches:
             self.home_switches = sw
             self._emit("home_switches", switches=sw)
-        if "homed_flag" in st:
+        if "homed_mask" in st:
+            # H:<all homed>,<axis mask>: H:0,4 after $HZ is "Z homed", not "nothing" (2026-12-14)
+            homed = tuple(bool(st["homed_mask"] >> i & 1) for i in range(4))
+            if st.get("homed_flag"):
+                homed = (True,) * 4
+            if homed != self.homed:
+                self.homed = homed
+                self._emit("homed", homed=homed)
+        elif "homed_flag" in st:
             homed = (bool(st["homed_flag"]),) * 4
             if homed != self.homed:
                 self.homed = homed
