@@ -371,6 +371,11 @@ class Editor:
             return str(e)
         self.store.set("spindle_mode", int(mode))
 
+    def set_spindle_max_rpm(self, value):
+        if not 1000 <= value <= 100000:
+            return "Enter an RPM between 1000 and 100000."
+        return self._send_and_store("spindle_max_rpm", int(value))
+
     def set_spindle_delay(self, value):
         if value < 0:
             return "Delay must be a positive number."

@@ -9,8 +9,16 @@ What $I says about the build:
     generic grblHAL. RealTime's 1.0.0 doesn't read those inputs: no query (its $SDS only errors).
 """
 from ..grblhal.machine import GrblMachine
-from . import PLUGIN
+from . import PLUGIN, SPINDLE_IDS
 from .dialect import gcode_layer
+
+# $REBOOTs gDeck sent to switch the spindle, across connections (each restart is a new
+# connection): a controller that keeps coming back with the old $395 isn't restarted forever.
+_spindle_restarts = [0]
+MAX_SPINDLE_RESTARTS = 2
+# Settings reach the EEPROM when the controller is next idle, not with the ok: wait before the
+# restart (2026-12-14: an immediate $REBOOT came back with the old $395 once).
+RESTART_DELAY_S = 2.0
 
 NOT_RTSCE = ("The controller runs grblHAL, but not RTS-CE. Check Setup > Preferences > "
              "Controller firmware and restart gDeck.")
@@ -23,7 +31,58 @@ class RtsceMachine(GrblMachine):
     def __init__(self, link, gcode=None, **kw):
         self.board = None                  # last [RTS:...] report (expander, inputs, vm, vm_ok)
         self.expressions = False           # EXPR in [NEWOPT:]: the controller runs NGC itself
+        self.spindle_running = None        # $395 as the controller started with (read at connect)
+        self.restarting = False            # $REBOOT due: the USB port goes away and comes back
+        self._restart_at = None
         super().__init__(link, gcode=gcode or gcode_layer(), **kw)
+
+    def _queue_connect(self):
+        self._queue("$395", "query")       # answered "$395=N" before the push sets it
+        super()._queue_connect()
+
+    def _on_line(self, text):
+        if self.spindle_running is None and text.startswith("$395="):
+            self.spindle_running = text[5:].strip()
+        return super()._on_line(text)
+
+    def _setting_accepted(self, text):
+        """$395 takes effect only at start-up: restart the controller when the push changed it
+        (once; the next connect reads the new value). The USB port drops and gDeck reconnects."""
+        if not text.startswith("$395="):
+            return
+        new = text[5:].strip()
+        if self.spindle_running is None or new == self.spindle_running or self.restarting:
+            return
+        if _spindle_restarts[0] >= MAX_SPINDLE_RESTARTS:
+            self._emit("message", text="The controller still starts with its old spindle after "
+                       "%d restarts. Switch it off and on." % _spindle_restarts[0])
+            return
+        self.restarting = True
+        self._restart_at = self.clock() + RESTART_DELAY_S
+        self._emit("message", text="Restarting the controller to switch the spindle")
+
+    def poll(self):
+        super().poll()
+        if self._restart_at is not None and self.clock() >= self._restart_at \
+                and self.job is None and self.routine is None:
+            self._restart_at = None
+            _spindle_restarts[0] += 1
+            self._queue("$REBOOT", "cmd")
+
+    def set_setting(self, key, value, axis=None):
+        """Setup > Spindle on RTS-CE: the mode is $395 (restart when changed), max RPM is $30."""
+        if key == "spindle_mode":
+            self._require_idle()
+            sid = SPINDLE_IDS.get(int(value))
+            if sid is not None:
+                self._queue("$395=%d" % sid, "setting")
+            self._emit("setting_sent", key=key, axis=axis, value=value)
+        elif key == "spindle_max_rpm":
+            self._require_idle()
+            self._queue("$30=%d" % int(value), "setting")
+            self._emit("setting_sent", key=key, axis=axis, value=value)
+        else:
+            super().set_setting(key, value, axis)
 
     @property
     def version(self):

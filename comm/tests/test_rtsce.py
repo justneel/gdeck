@@ -63,7 +63,7 @@ class GdeckBuild(unittest.TestCase):
 
     def test_expr_switches_to_controller_ngc(self):
         m, _fake, _clock, events = connected(_gdeck_fake())
-        self.assertEqual(m.version, "1.0.0-gdeck1")
+        self.assertEqual(m.version, "1.0.0-gdeck2")
         self.assertTrue(m.expressions)
         self.assertTrue(m.gcode.dialect.ngc)
         self.assertIsNone(m.motion_block)
@@ -110,6 +110,70 @@ class GdeckBuild(unittest.TestCase):
 def _gdeck_fake():
     from comm.controllers.rtsce.fake import FakeRtsce
     return FakeRtsce(gdeck_build=True)
+
+
+class Spindle(unittest.TestCase):
+    """$395 (which spindle) and $30 (max RPM) from Setup > Spindle; $395 only at start-up."""
+
+    def values(self, mode=2, rpm=24000):
+        from comm.tests.test_grbl import Routines
+        return dict(Routines.VALUES, spindle_mode=mode, spindle_max_rpm=rpm)
+
+    def push(self, fake, values):
+        lines, _note = R.connect_plan(values)
+        clock = Clock()
+        events = []
+        m = R.machine_class()(fake, clock=clock, on_event=lambda k, **i: events.append((k, i)))
+        m.set_up_on_connect(lines)
+        m.start()
+        self.assertTrue(until(m, clock, lambda: not m.setup_pending))
+        run(m, clock, 30)                                  # past RESTART_DELAY_S
+        return m, events
+
+    def setUp(self):
+        from comm.controllers.rtsce import machine as RM
+        RM._spindle_restarts[0] = 0
+
+    def test_connect_plan_has_spindle_lines(self):
+        lines, _ = R.connect_plan(self.values())
+        self.assertIn("$30=24000", lines)
+        self.assertIn("$395=2", lines)
+        lines, _ = R.connect_plan(self.values(mode=0))       # manual: $395 left alone
+        self.assertFalse(any(ln.startswith("$395") for ln in lines))
+        self.assertIn("spindle_max_rpm", R.CONNECT_KEYS)
+
+    def test_changed_spindle_restarts_the_controller_once(self):
+        fake = R.fake_link()                                 # RealTime's default: PWM, $30=1000
+        m, events = self.push(fake, self.values())
+        self.assertEqual(fake.settings[395], "2")
+        self.assertEqual(fake.settings[30], "24000")
+        self.assertEqual(fake.reboots, 1)
+        self.assertTrue(m.restarting)
+        # next connect (after the restart): same value, no restart
+        m2, _e = self.push(fake, self.values())
+        self.assertEqual(fake.reboots, 1)
+        self.assertEqual(m2.spindle_running, "2")
+
+    def test_gives_up_after_two_restarts(self):
+        fake = R.fake_link()
+        for _ in range(4):
+            fake.settings[395] = "0"                         # came back with the old spindle
+            m, events = self.push(fake, self.values())
+        self.assertEqual(fake.reboots, 2)
+        self.assertTrue(any("still starts with its old spindle" in i.get("text", "")
+                            for k, i in events if k == "message"))
+
+    def test_setup_screen_change(self):
+        fake = R.fake_link()
+        fake.settings[395] = "2"
+        m, events = self.push(fake, self.values())
+        self.assertEqual(fake.reboots, 0)
+        m.set_setting("spindle_max_rpm", 18000)
+        m.set_setting("spindle_mode", 3)                     # PWM
+        run(m, m.clock, 30)
+        self.assertEqual(fake.settings[30], "18000")
+        self.assertEqual(fake.settings[395], "0")
+        self.assertEqual(fake.reboots, 1)
 
 
 class Gcode(unittest.TestCase):

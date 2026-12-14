@@ -52,6 +52,7 @@ SCHEMA = {
     # Spindle
     "spindle_mode": ("int", 255),                 # comm.state.SpindleMode
     "spindle_delay": ("int", 0),
+    "spindle_max_rpm": ("int", 24000),            # grblHAL $30: RPM at the VFD's maximum frequency
     "pwm_frequency": ("int", 1000),
     "pwm_max": ("int", 1000),
     # Motor drivers

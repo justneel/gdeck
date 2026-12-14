@@ -303,6 +303,9 @@ class GrblMachine:
         self._started = self.clock()
         self._queue_connect()
 
+    def _setting_accepted(self, text):
+        """A $N=value line was answered ok (boards hook this)."""
+
     def _queue_connect(self):
         for q in ("$I", "$G", "$#"):
             self._queue(q, "query")
@@ -939,6 +942,8 @@ class GrblMachine:
         if not self._inflight:
             return
         s = self._inflight.popleft()
+        if s.kind in ("setup", "setting"):
+            self._setting_accepted(s.text)
         if s.kind == "setup":
             self._setup_left -= 1
             if self._setup_left == 0:

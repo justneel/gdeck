@@ -478,7 +478,14 @@ class SettingsScreen(Gtk.Box):
                    lambda: "S%d" % st.get("pwm_max"), "PWM maximum",
                    "S value for 100 % duty cycle:", ed.set_pwm_max, integer=True, negative=False,
                    controller=True))]
-        return self.page(self.section("Spindle type", mode, badge="Sent to controller"),
+        type_rows = [mode]
+        if "spindle_max_rpm" in getattr(CTL.package(st), "CONNECT_KEYS", ()):
+            type_rows.append(self.row("Maximum RPM", self.value_button(
+                lambda: "%d RPM" % st.get("spindle_max_rpm"), "Maximum spindle RPM",
+                "Spindle RPM at the VFD's maximum frequency (PWM: at full power):",
+                ed.set_spindle_max_rpm, integer=True, negative=False, controller=True),
+                "S values are scaled to this."))
+        return self.page(self.section("Spindle type", *type_rows, badge="Sent to controller"),
                          self.section("Timing", delay, badge="Sent to controller"),
                          self.section("PWM", *pwm, badge="Sent to controller"),
                          self._load_section())

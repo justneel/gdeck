@@ -42,7 +42,7 @@ class Remote(unittest.TestCase):
         srv, m, clock = server_with_machine()
         texts = [e["text"] for e in srv.traffic.since(0, 0)]
         self.assertIn("$I", texts)
-        self.assertIn("[PLUGIN:RTS-CE v1.0.0-gdeck1]", texts)
+        self.assertIn("[PLUGIN:RTS-CE v1.0.0-gdeck2]", texts)
         self.assertFalse(any(t.startswith("<") for t in texts), texts[:20])
 
     def test_events_kept_and_numbered(self):

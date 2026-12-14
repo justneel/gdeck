@@ -16,12 +16,25 @@ class FakeRtsce(FakeGrbl):
         self.entered_dfu = False
         self.toolsetter_contacts = {}        # like contacts, for G38 ... P1 only
         self.gdeck_build = gdeck_build
-        self.plugin = "RTS-CE v1.0.0-gdeck1" if gdeck_build else "RTS-CE v1.0.0"
+        self.plugin = "RTS-CE v1.0.0-gdeck2" if gdeck_build else "RTS-CE v1.0.0"
+        self.reboots = 0
         super().__init__(*a, **kw)
+        self.settings.update({30: "1000.000", 395: "0"})   # RealTime's defaults: PWM spindle
+        self.spindle = 0                         # the spindle running ($395 at start-up)
 
     def _dollar(self, line):
         if line == "$SDS" and not self.gdeck_build:
             self._say("error:3")                 # RealTime's 1.0.0: no driver status
+            return
+        m = re.fullmatch(r"\$(\d+)", line)
+        if m:
+            self._say("$%s=%s" % (m.group(1), self.settings.get(int(m.group(1)), "0")))
+            self._say("ok")
+            return
+        if line == "$REBOOT":                    # USB drops; the controller starts again
+            self._say("ok")
+            self.reboots += 1
+            self.spindle = int(self.settings[395])
             return
         if line != "$I":
             return super()._dollar(line)

@@ -14,7 +14,7 @@
 Built from the source only: nothing here has run against a controller with RTS-CE.
 """
 from ..grblhal import (SLOW_HOME_FROM_PARK, SLOW_HOME_NOTE, SLOW_HOME_LIMIT_TEXT,  # noqa: F401
-                       CONNECT_KEYS, slow_home_limit_s, trace_lines, connect_plan, home_ends)
+                       slow_home_limit_s, trace_lines, home_ends)
 from .. import grblhal as _base
 
 NAME = "rtsce"
@@ -23,13 +23,33 @@ HINT = ("RealTime's open-source grblHAL firmware (installed with SW1 + USB, see 
         "INSTALLING.md). Must match what's on the controller.")
 USB_IDS = (("0483", "5740"),)      # RTSCE_USB_VID / _PID in its cmake/defines.list
 # RTS-CE drives one spindle at a time, chosen with its $395: PWM, on/off on OUT0, Redline VFD.
-# The mode is kept by gDeck; $395 on the controller must match it.
+# gDeck pushes $395 from the mode (SPINDLE_IDS) and restarts the controller when it changed (the
+# choice takes effect at start-up); None / Manual leave $395 as it is.
 SPINDLE_MODES = (("None: ignore spindle commands in G-code", 255),
                  ("Manual: you switch it on and off when asked", 0),
                  ("On/off with output 0", 1),
                  ("Redline VFD (RS-485)", 2),
                  ("PWM (laser or spindle)", 3))
 PLUGIN = "RTS-CE"                  # $I: [PLUGIN:RTS-CE v1.0.0]
+# comm.state.SpindleMode -> RTS-CE's spindle number ($spindles on 1.0.0: 0 PWM, 1 On/off (OUT0),
+# 2 Redline VFD; board/spindles.c registers them in that order).
+SPINDLE_IDS = {1: 1, 2: 2, 3: 0}
+CONNECT_KEYS = _base.CONNECT_KEYS + ("spindle_mode", "spindle_max_rpm")
+
+
+def spindle_lines(values):
+    """$30 (RPM at the VFD's maximum frequency / PWM full scale) and $395 (the spindle)."""
+    out = ["$30=%d" % int(values["spindle_max_rpm"])]
+    sid = SPINDLE_IDS.get(int(values["spindle_mode"]))
+    if sid is not None:
+        out.append("$395=%d" % sid)
+    return out
+
+
+def connect_plan(values):
+    lines, _note = _base.connect_plan(values)
+    lines.extend(spindle_lines(values))
+    return lines, "RTS-CE set-up: %d settings" % len(lines)
 
 
 def machine_class():
@@ -38,7 +58,7 @@ def machine_class():
 
 
 def fake_link():
-    """RealTime's 1.0.0; GDECK_FAKE_RTSCE=gdeck: the owner's 1.0.0-gdeck1 (NGC, servo alarms)."""
+    """RealTime's 1.0.0; GDECK_FAKE_RTSCE=gdeck: the owner's 1.0.0-gdeck2 (NGC, servo alarms)."""
     import os
     from .fake import FakeRtsce
     return FakeRtsce(gdeck_build=os.environ.get("GDECK_FAKE_RTSCE") == "gdeck")
