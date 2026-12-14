@@ -264,7 +264,7 @@ class FakeBootloader:
             self.flash[:] = b"\xff" * len(self.flash)
             self.out += b"*E"
         elif c == b"b":
-            self.out += b"*b" if set(self.flash) == {0xFF} else b"*B"
+            self.out += b"*B" if set(self.flash) == {0xFF} else b"*b"   # as the real one
         elif c == b"A":
             self.addr = struct.unpack(">I", body)[0]
             self.out += b"*A" if 0x0800C000 <= self.addr <= 0x0803FFFF else b"*a"

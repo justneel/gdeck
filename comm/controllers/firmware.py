@@ -219,7 +219,7 @@ def flash_through_bootloader(link, image, progress=None, sleep=time.sleep):
     """RTS-X's own flashing sequence: erase the app area, blank check,
     then 16 KB blocks with *A <addr> / *P <data>, the same with *V to verify; *J then starts the
     image. `image` goes to 0x0800C000 and is a multiple of 16 KB. Answers are '*' + a letter,
-    upper case for success (blank check: lower case), 2 s timeouts like RTS-X (erase longer)."""
+    upper case for success (the blank check too: *B = blank), 2 s timeouts like RTS-X (erase longer)."""
     progress = progress or (lambda *a: None)
     if len(image) % JUMP_BLOCK:
         raise FirmwareError("image is not a multiple of 16 KB")
@@ -228,7 +228,9 @@ def flash_through_bootloader(link, image, progress=None, sleep=time.sleep):
     if not _reply(link, b"*E", b"\x00never", 15, sleep):
         raise FirmwareError("erase failed")
     link.write(b"*b")
-    if not _reply(link, b"*b", b"*B", 5, sleep):
+    # Blank: "*B", not blank: "*b" (the first run on the board, 2026-12-14, failed here with the
+    # two swapped).
+    if not _reply(link, b"*B", b"*b", 5, sleep):
         raise FirmwareError("the app area isn't blank after erase")
     blocks = len(image) // JUMP_BLOCK
     for step, cmd, good, bad in (("write", b"*P", b"*P", b"*p"), ("check", b"*V", b"*V", b"*v")):
