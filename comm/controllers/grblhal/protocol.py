@@ -43,6 +43,7 @@ ALARMS = {
     20: "I/O expander fault", 21: "Settings storage failed",
 }
 
+ERROR_LOCKED = 9                   # error:9, G-code locked out during an alarm
 ERRORS = {
     1: "Expected a letter", 2: "Bad number format", 3: "Invalid $ command", 4: "Negative value",
     5: "Homing is disabled", 8: "Not idle", 9: "Locked by an alarm", 10: "Soft limits need homing",

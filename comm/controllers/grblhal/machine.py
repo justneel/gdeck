@@ -147,7 +147,8 @@ class GrblMachine:
         self.probes = None                 # [NEWOPT:PROBES=n]: bit 0 probe, 1 tool setter, 2 probe 2
         self.plugins = {}                  # [PLUGIN:name vX.Y.Z] from $I: name -> version
         self.controller_settings = {}      # $N -> value (text)
-        self.outputs = [False] * 4         # OUT0..3 as last commanded (grblHAL doesn't report them)
+        self.outputs = [False] * 4         # OUT0..3 as accepted by the controller (grblHAL doesn't report them)
+        self._outputs_wanted = {}          # n -> on, sent and not accepted yet (again once unlocked)
         self.inputs = None
         self.home_switches = None          # (X, Y1, Y2, Z, A)
         self.motor_errors = None           # (X, Y1, Y2, Z, A) driver alarms (query_motor_faults)
@@ -186,6 +187,7 @@ class GrblMachine:
         self._seek_restore = None          # "$25=..." to put back after a slow-only $H, until ok
         self._home_deadline = None         # slow-only $H: soft reset after this (clock)
         self._unlock_after_reset = False   # we reset a homing cycle: $X once it has restarted
+        self._unknown_alarm_tried = False  # an Alarm with no ALARM:N heard: reset + $X tried once
         self.rt = _RoutineIO(self)
         self.on_event = on_event or (lambda kind, **info: None)
 
@@ -510,6 +512,26 @@ class GrblMachine:
             self.job = None
             self._emit("aborted")
 
+    def _unknown_alarm(self, pins):
+        """Alarm, but no ALARM:N heard: it was raised before gDeck connected (power-up E-stop on
+        RTS-CE, 2026-12-14) or it is grblHAL's lock after a reset. With E in Pn: it's the E-stop.
+        Otherwise do once what stock's connect amounts to: soft reset (clears a critical alarm,
+        whose $X answers error 79), then $X. Not homed either way; a cause still there raises its
+        ALARM:N again after the reset."""
+        if "E" in pins:
+            self.alarm = G.ALARM_ESTOP
+            return
+        if self._unknown_alarm_tried or self.job is not None or self.routine is not None:
+            return
+        if self._unlock_coming():
+            return                         # our own reset: the $X is on its way
+        self._unknown_alarm_tried = True
+        self._unlock_after_reset = True
+        self.homed = (False,) * 4
+        self._emit("homed", homed=self.homed)
+        self._emit("alarm", code=None, text="alarm from before gDeck connected: reset and unlocked")
+        self._reset()
+
     def _reset(self):
         self._reset_when_stopped = False
         self._expect_welcome = True
@@ -534,8 +556,14 @@ class GrblMachine:
         if self.rt.mode is not None and name in ("Idle", "Run", "Jog"):
             state, sysmode = P.MachState.SYSTEM_CTRL, self.rt.mode
         prev = self.status.get("state")
+        if name == "Alarm" and self.alarm is None and prev is not None and self._unlock_coming():
+            state, sysmode = prev, self.status.get("sysmode")   # locked after our reset: $X is coming
         self.status["state"], self.status["sysmode"] = state, sysmode
         return prev, state
+
+    def _unlock_coming(self):
+        return self._unlock_after_reset or any(
+            x.text == "$X" for x in list(self._inflight) + list(self._out))
 
     def _toolchange_released(self):
         """The tool change after an M6 finished (or was skipped): carry on with the job."""
@@ -608,6 +636,7 @@ class GrblMachine:
         """Clear a motor driver alarm with a soft reset, which clears grblHAL's motor-fault alarm
         (whether the drivers themselves are reset is up to the board). The position can't be
         trusted after a fault, so the machine counts as not homed."""
+        self._unlock_after_reset = True    # grblHAL comes back locked after the fault: $X
         self._reset()
         self.homed = (False,) * 4
         self._emit("homed", homed=self.homed)
@@ -627,9 +656,21 @@ class GrblMachine:
 
     def set_output(self, n, on):
         """OUT0..3 are grblHAL aux outputs P<OUTPUT_PORT_BASE>.. (M64 / M65)."""
-        self._queue("M%d P%d" % (64 if on else 65, n + self.OUTPUT_PORT_BASE), "cmd")
-        self.outputs[n] = bool(on)
-        self._emit("outputs", outputs=tuple(self.outputs))
+        self._outputs_wanted[n] = bool(on)
+        self._send_output(n)
+
+    def _send_output(self, n):
+        """M64/M65, shown as on/off once the controller accepts it: a locked grblHAL (alarm)
+        refuses it with error 9, and then it is sent again when the alarm ends (2026-12-14: the
+        VFD-power output at start-up was refused but showed as on)."""
+        on = self._outputs_wanted[n]
+        self._queue("M%d P%d" % (64 if on else 65, n + self.OUTPUT_PORT_BASE), "output", line_no=n)
+
+    def _resend_outputs(self):
+        waiting = {x.line_no for x in list(self._inflight) + list(self._out) if x.kind == "output"}
+        for n in list(self._outputs_wanted):
+            if n not in waiting:
+                self._send_output(n)
 
     def spindle_on(self, rpm, reverse=False):
         self._require_manual()
@@ -882,6 +923,8 @@ class GrblMachine:
                     self._setup_left = 0
                     self._queue_connect()
             self._expect_welcome = None
+            # A reset ends the alarm we knew of; one still there is announced again (ALARM:N).
+            self.alarm = None
             if self._unlock_after_reset:
                 self._unlock_after_reset = False
                 self._queue("$X", "cmd")
@@ -902,6 +945,12 @@ class GrblMachine:
                 self._emit("controller_setup", frames=0)
         elif s.kind == "seek_restore":
             self._seek_restore = None
+        elif s.kind == "output":
+            on = s.text.startswith("M64")
+            if self._outputs_wanted.get(s.line_no) == on:
+                del self._outputs_wanted[s.line_no]
+            self.outputs[s.line_no] = on
+            self._emit("outputs", outputs=tuple(self.outputs))
         elif s.kind == "query" and s.text == "$I":
             self._ident_done()
         elif s.kind in ("cmd", "home") and s.text.startswith("$H"):
@@ -941,6 +990,8 @@ class GrblMachine:
                    sent=s.text if s else None)
         if s and s.kind == "seek_restore":
             self._seek_restore = None          # refused: the next connect's push sets $25 again
+        if s and s.kind == "output" and code != G.ERROR_LOCKED:
+            self._outputs_wanted.pop(s.line_no, None)   # refused for good: stays as it was
         if s and s.kind == "setup":
             self._setup_left -= 1
             if self._setup_left == 0:
@@ -1012,6 +1063,11 @@ class GrblMachine:
         self.grbl_state = name
         if name != "Alarm":
             self.alarm = None
+            self._unknown_alarm_tried = False
+            if self._outputs_wanted:
+                self._resend_outputs()
+        elif self.alarm is None and not self._expect_welcome:
+            self._unknown_alarm(st.get("pins", ""))
         self.status["substate"] = st.get("substate")
         _prev, state = self._set_state(name, st.get("substate"))
         if "WCO" in st:
@@ -1069,6 +1125,9 @@ class GrblMachine:
             # E-stop released (motor power back): grblHAL keeps the alarm until a reset. Stock
             # goes back to IDLE by itself, so reset once for the same behaviour.
             self._estop_reset = True
+            # After a critical alarm grblHAL comes back locked ('$H'|'$X' to unlock; RTS-CE on
+            # the RTS-2, 2026-12-14): unlock, as stock is IDLE (not homed) after an E-stop.
+            self._unlock_after_reset = True
             self._reset()
         if self.alarm != G.ALARM_ESTOP:
             self._estop_reset = False

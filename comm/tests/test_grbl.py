@@ -247,6 +247,50 @@ class Controls(unittest.TestCase):
         self.assertIn("M3 S12000", fake.rx)
         self.assertEqual(m.outputs[0], True)
 
+    def test_alarm_from_before_connect_is_reset_and_unlocked(self):
+        # RTS-CE on the RTS-2 (2026-12-14): in Alarm at connect with no ALARM:N to read, and $X
+        # refused (error 79) until a soft reset. gDeck showed "controller error" for good.
+        fake = FakeGrbl()
+        fake.alarm_before_connect(17)
+        fake.out.clear()
+        clock = Clock()
+        events = []
+        m = GrblMachine(fake, clock=clock, on_event=lambda k, **i: events.append((k, i)))
+        m.start()
+        run(m, clock, 10)
+        self.assertIn(b"\x18", fake.realtime)
+        self.assertEqual(fake.rx.count("$X"), 1)
+        self.assertEqual(m.status["state"], P.MachState.IDLE)
+        self.assertEqual(m.homed, (False,) * 4)
+        run(m, clock, 10)
+        self.assertEqual(fake.realtime.count(b"\x18"), 1)       # once only
+
+    def test_alarm_still_there_after_the_reset_is_tried_once(self):
+        fake = FakeGrbl()
+        fake.alarm_before_connect(17)
+        fake.faults = 0b1
+        fake.out.clear()
+        clock = Clock()
+        m = GrblMachine(fake, clock=clock)
+        m.start()
+        run(m, clock, 20)
+        self.assertEqual(fake.realtime.count(b"\x18"), 1)
+        self.assertEqual(m.status["state"], P.MachState.MOTOR_ERROR)
+
+    def test_output_shows_on_only_once_accepted(self):
+        m, fake, clock, events = connected()
+        fake.state, fake.alarm = "Alarm", 11              # homing required: G-code locked
+        run(m, clock, 2)
+        m.set_output(3, True)
+        run(m, clock, 3)
+        self.assertEqual(m.outputs[3], False)
+        self.assertIn(("error", 9), [(k, i.get("code")) for k, i in events])
+        m.unlock()
+        run(m, clock, 5)
+        self.assertEqual(fake.outputs[3], True)            # sent again once unlocked
+        self.assertEqual(m.outputs[3], True)
+        self.assertEqual(fake.rx.count("M64 P3"), 2)
+
     def test_estop_alarm(self):
         m, fake, clock, events = connected()
         m.run(["G0 X%d" % i for i in range(1, 30)])

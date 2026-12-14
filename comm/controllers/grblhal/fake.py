@@ -131,11 +131,15 @@ class FakeGrbl:
         elif c == b"\x18":
             moving = self.state in ("Run", "Jog", "Home")
             if self.state == "Alarm" and self.alarm in (10, 17):
-                if (self.alarm == 10 and not self.estop) or (self.alarm == 17 and not self.faults):
-                    self.state, self.alarm = "Idle", None
                 self.motion.clear()
                 self.rxq.clear()
                 self._say(WELCOME)
+                if (self.alarm == 10 and not self.estop) or (self.alarm == 17 and not self.faults):
+                    # as RTS-CE on the RTS-2 (2026-12-14): back locked, no ALARM:N line
+                    self.alarm = None
+                    self._say("[MSG:'$H'|'$X' to unlock]")
+                else:
+                    self._say("ALARM:%d" % self.alarm)   # still there: announced again
                 return
             self.motion.clear()
             self.rxq.clear()
@@ -177,6 +181,9 @@ class FakeGrbl:
             for k in sorted(self.settings):
                 self._say("$%d=%s" % (k, self.settings[k]))
         elif line == "$X":
+            if self.state == "Alarm" and self.alarm in (1, 2, 10, 17):
+                self._say("error:79")            # critical alarm: a soft reset first
+                return
             if self.state == "Alarm":
                 self.state, self.alarm = "Idle", None
         elif line.startswith("$H"):
@@ -291,6 +298,10 @@ class FakeGrbl:
             self._say("[PRB:%s:%d]" % (",".join("%.3f" % v for v in self.pos[:3]), 1 if hit else 0))
             return
         self.pos = target
+
+    def alarm_before_connect(self, code=10):
+        """In Alarm already, as after a power-up E-stop: no ALARM:N will be said again."""
+        self.state, self.alarm = "Alarm", code
 
     def trigger_estop(self):
         self.estop = True
