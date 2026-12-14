@@ -190,6 +190,7 @@ class GrblMachine:
         self._unknown_alarm_tried = False  # an Alarm with no ALARM:N heard: reset + $X tried once
         self._unlocked_at = None           # clock() when a $X was last answered ok
         self._sds_next = 0.0               # motor error with no axis known: next $SDS (clock)
+        self._sds_empty = 0                # ... and how many were asked
         self._setup_retry = False          # the push was cut short (reset, refused in an alarm):
                                            # sent again once the controller is out of the alarm
         self.rt = _RoutineIO(self)
@@ -665,6 +666,19 @@ class GrblMachine:
         (boards without driver status answer an error, and motor_errors stays as it was)."""
         self._queue("$SDS", "query")
 
+    def _motor_fault_message(self, text):
+        """RTS-CE-gDeck says "Motor fault: driver X Y2" when a driver alarm raises alarm 17. A
+        stalled servo's alarm line can drop again before $SDS is asked (X into wood, 2026-12-14:
+        $SDS empty, no dialog), so the message names the drivers too. Kept until the alarm is
+        cleared (back to Idle)."""
+        m = re.search(r"Motor fault: driver((?: (?:X|Y1|Y2|Z|A))+)", text or "")
+        if not m:
+            return
+        names = m.group(1).split()
+        old = self.motor_errors or (False,) * 5
+        self._set_motor_errors(tuple(old[i] or n in names
+                                     for i, n in enumerate(("X", "Y1", "Y2", "Z", "A"))))
+
     def _set_motor_errors(self, errs):
         """errs: (X, Y1, Y2, Z, A)."""
         errs = tuple(bool(e) for e in errs)
@@ -917,6 +931,7 @@ class GrblMachine:
         elif kind == "status" and data:
             self._on_status(data)
         elif kind == "msg":
+            self._motor_fault_message(data)
             self._emit("message", text=data)
         elif kind == "setting":
             n, v = data
@@ -1157,6 +1172,11 @@ class GrblMachine:
             self._sds_next = self.clock() + 1.0
             if not any(x.text == "$SDS" for x in list(self._inflight) + list(self._out)):
                 self.query_motor_faults()
+            self._sds_empty += 1
+            if self._sds_empty == 3:
+                # No driver says it's in fault any more (a stalled servo's alarm can clear by
+                # itself) and the message naming it was missed: the UI offers Reset all anyway.
+                self._emit("motor_errors", errors=self.motor_errors or (False,) * 5, unknown=True)
         if state != prev_state:
             self._emit("state", state=state, previous=prev_state)
             if state == P.MachState.ESTOP:
@@ -1167,6 +1187,7 @@ class GrblMachine:
             elif state == P.MachState.MOTOR_ERROR:
                 self.query_motor_faults()          # which driver(s)
                 self._sds_next = self.clock() + 1.0
+                self._sds_empty = 0
                 if self.routine is not None:
                     self._stop_routine("%s stopped: a servo driver reported an alarm." %
                                        self.routine.NAME.capitalize())

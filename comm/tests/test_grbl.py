@@ -389,6 +389,26 @@ class Controls(unittest.TestCase):
         run(m, clock, 3)
         self.assertEqual(m.homed[:3], (True, True, True))
 
+    def test_motor_fault_named_by_message_when_sds_is_empty(self):
+        # X stalled into wood: the alarm line dropped before $SDS, which named nobody (2026-12-14).
+        m, fake, clock, events = connected()
+        fake.trigger_motor_fault(0b0001, pulse=True)
+        run(m, clock, 30)
+        self.assertEqual(m.motor_errors, (True, False, False, False, False))
+        m.reset_motors([0])
+        self.assertTrue(until(m, clock, lambda: m.status.get("state") == P.MachState.IDLE))
+        self.assertFalse(any(m.motor_errors))
+
+    def test_motor_fault_nobody_named_tells_the_ui(self):
+        # Message missed (gDeck restarted) and the alarm line already clear: after 3 empty $SDS
+        # the UI is told so that it can offer Reset all.
+        m, fake, clock, events = connected()
+        fake.faults = 0
+        fake.state, fake.alarm = "Alarm", 17
+        fake._say("ALARM:17")
+        run(m, clock, 60)
+        self.assertTrue(any(e[0] == "motor_errors" and e[1].get("unknown") for e in events))
+
     def test_reset_all_motors_is_one_soft_reset(self):
         # all four drivers faulted after an E-stop release (RTS-2, 2026-12-14)
         m, fake, clock, events = connected()

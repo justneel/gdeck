@@ -29,6 +29,7 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from comm import params as PARAMS  # noqa: E402
 from comm import link as L  # noqa: E402
+from comm import state as P  # noqa: E402
 import host  # noqa: E402
 from comm import controllers  # noqa: E402
 
@@ -441,7 +442,7 @@ class App:
             self.popups.message("Controller error", info.get("text", "error") +
                                 (" (line %s)" % line if line else ""))
         if kind == "motor_errors" and not self._powering_off and \
-                (any(info["errors"]) or self._motor_popup_open()):
+                (any(info["errors"]) or info.get("unknown") or self._motor_popup_open()):
             self._motor_errors_popup(info["errors"])
         if kind == "routine_done" and not info.get("ok") and info.get("name") == "homing":
             self.popups.message("Homing failed", info.get("message", ""))
@@ -478,14 +479,23 @@ class App:
         m = self.conn.machine
         rows = motor_error_rows(errors, features.ROTARY)
         bad = any(err for _n, _i, err in rows)
+        # In motor error, but no driver named (its alarm line cleared before the controller was
+        # asked, 2026-12-14): Reset all for every motor, no per-motor rows.
+        unknown = not bad and m is not None and m.status.get("state") == P.MachState.MOTOR_ERROR
+        if unknown:
+            rows = [(n, i, True) for n, i, _e in rows]
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
-        v.pack_start(W.label("Motor error" if bad else "Motor errors cleared", "title"), False, False, 0)
+        v.pack_start(W.label("Motor error" if bad or unknown else "Motor errors cleared", "title"),
+                     False, False, 0)
         v.pack_start(W.label(
+            "A servo driver reported an alarm (a stall or a crash), but none still says which "
+            "motor: its alarm can clear by itself. Make sure the axes are free, then tap Reset all."
+            if unknown else
             "A closed-loop motor stalled or its driver faulted (for example a crash into an end "
             "stop). Make sure the axis is free, then tap Reset all (or Reset for one motor)."
             if bad else "All motors are ready. Home all axes again before you cut: the controller "
             "forgot its home position.", wrap=True), False, False, 0)
-        for name, i, err in rows:
+        for name, i, err in ([] if unknown else rows):
             row = Gtk.Box(spacing=18)
             row.pack_start(W.label("%s axis: %s" % (name, "Error" if err else "Ready"),
                                    "title" if err else ""), True, True, 0)
@@ -496,7 +506,7 @@ class App:
                                             "can move again. Check the axis is free first. You'll "
                                             "need to home again.")), False, False, 0)
             v.pack_start(row, False, False, 0)
-        if reset_sent and bad:
+        if reset_sent and (bad or unknown):
             v.pack_start(W.label(
                 "Reset sent at %s. A motor still shown in error a few seconds later has a "
                 "driver that still reports a fault: check the axis is free and not blocked."

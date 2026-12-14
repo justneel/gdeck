@@ -67,7 +67,7 @@ class Remote(unittest.TestCase):
             t.start()
             reply = R.call({"cmd": "raw", "line": "$SDS", "wait": 0.3}, srv.path)
             self.assertTrue(reply["ok"], reply)
-            self.assertIn("RX [MOTORFAULT:]", reply["result"])
+            self.assertIn("RX ok", reply["result"])
             bad = R.call({"cmd": "nope"}, srv.path)
             self.assertFalse(bad["ok"])
             self.assertIn("unknown command", bad["error"])

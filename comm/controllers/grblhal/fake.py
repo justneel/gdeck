@@ -206,7 +206,8 @@ class FakeGrbl:
             # faults: bit 0 X, 1 Y, 2 Y's second motor, 3 Z (as gDeck's motor_errors)
             first = "".join(a for a, bit in (("X", 0), ("Y", 1), ("Z", 3)) if self.faults >> bit & 1)
             second = "Y" if self.faults >> 2 & 1 else ""
-            self._say("[MOTORFAULT:%s%s]" % (first, "," + second if second else ""))
+            if first or second:                  # none: only "ok", as RTS-CE-gDeck
+                self._say("[MOTORFAULT:%s%s]" % (first, "," + second if second else ""))
         elif not self._board_dollar(line):
             self._say("error:3")
             return
@@ -315,8 +316,12 @@ class FakeGrbl:
     def release_estop(self):
         self.estop = False
 
-    def trigger_motor_fault(self, mask):
-        self.faults = mask
+    def trigger_motor_fault(self, mask, pulse=False):
+        """As RTS-CE-gDeck: a message naming the drivers, then ALARM:17. pulse: the driver's
+        alarm line drops again at once (a stalled servo, 2026-12-14), so $SDS names nobody."""
+        self.faults = 0 if pulse else mask
         self.motion.clear()
+        names = [n for i, n in enumerate(("X", "Y1", "Y2", "Z", "A")) if mask >> i & 1]
+        self._say("[MSG:Warning: Motor fault: driver %s]" % " ".join(names))
         self.state, self.alarm = "Alarm", 17
         self._say("ALARM:17")
