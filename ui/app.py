@@ -175,6 +175,8 @@ class App:
     def __init__(self, fake=False, store_dir=None, window=None, web=True,
                  threaded=False, remote=False):
         W.install_css()
+        from . import ripple
+        ripple.install()                 # tap feedback on every button
         self.store = Store(store_dir)
         self.remote = None               # ui/remote.py: control over SSH for test sessions
         if remote:
