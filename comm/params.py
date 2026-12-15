@@ -119,6 +119,9 @@ PARAMS = (
     _p("toolchange.position_tol", 0.05, "mm", 0.001, 5.0, "Tool setter and tool change",
        "Already at the change position within",
        "Closer than this to the tool change position: no move and no warning."),
+    _p("toolchange.pick_delay_s", 5.0, "s", 0.0, 60.0, "Tool setter and tool change",
+       "Tool list appears after", "Once the machine is at the change position the card first "
+       "shows only the animation; the list of tools to pick from comes this long after."),
     _p("tool.max_diameter", 100.0, "mm", 1.0, 500.0, "Tool setter and tool change",
        "Largest tool diameter", "Tool diameters above this are refused as typing mistakes."),
     # ---------------------------------------------------------------- comm/routines/__init__.py

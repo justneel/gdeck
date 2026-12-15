@@ -226,6 +226,24 @@ class RunTests(unittest.TestCase):
         self.assertIsNotNone(rig.run_panel.go_to_start())
         self.assertEqual(rig.fake.executed, [])
 
+    def test_driver_alarm_during_a_job_holds_it(self):
+        # Owner, 2026-12-14: an unplugged Y motor raised its driver alarm but the controller kept
+        # running (state never MOTOR_ERROR). gDeck feed-holds the job and won't resume it while
+        # the alarm is on.
+        rig = Rig()
+        rig.fake.lines_per_poll = 1
+        rig.run_panel.load(rig.write("job.nc", JOB))
+        self.assertIsNone(rig.run_panel.start())
+        rig.until(lambda: rig.run_panel.running() and (rig.machine.current_line or 0) >= 3)
+        rig.fake.motor_errors = 1 << 2                         # Y2, silently
+        rig.until(lambda: rig.run_panel.paused())
+        self.assertIn("alarm", rig.run_panel.resume())
+        self.assertTrue(rig.run_panel.paused())
+        rig.fake.motor_errors = 0
+        rig.until(lambda: not rig.run_panel.motor_fault())
+        self.assertIsNone(rig.run_panel.resume())
+        rig.until(lambda: rig.run_panel.last_result == "complete")
+
     def test_run_to_completion_with_popup_and_progress(self):
         rig = Rig()
         rig.run_panel.load(rig.write("job.nc", JOB))
@@ -838,6 +856,10 @@ class ToolModeTests(unittest.TestCase):
         # the program asks for T1, which is "in": the change still runs (numbers aren't tracked)
         pr = self._job_change(rig, ["G21", "T1 M6", "G1 X20 F500", "M30"])
         self.assertEqual(pr.title, "Tool change")
+        # first only the animation card (Cancel); the tool list follows 5 s later
+        self.assertEqual([b[1] for b in pr.buttons], ["Cancel"])
+        rig.run_panel.toolchange._change_since -= 6
+        pr = rig.run_panel.current_prompt()
         self.assertEqual([b[1] for b in pr.buttons],
                          ["1/4 downcut  ·  ⌀6.35 mm", "no name  ·  ⌀3.175 mm", "Unknown tool",
                           "Cancel"])
@@ -849,6 +871,9 @@ class ToolModeTests(unittest.TestCase):
         self.assertIsNone(rig.tools.change_tool())
         rig.until(lambda: rig.tools.waiting() == "change")     # screen popup already warned: no 2nd
         pr = rig.tools.toolchange_prompt(False)
+        self.assertEqual([b[0] for b in pr.buttons], ["abort"])
+        rig.tools.routine._change_since -= 6
+        pr = rig.tools.toolchange_prompt(False)
         self.assertEqual(pr.buttons[-1], ("abort", "Stop", "abort"))
         rig.tools.press(pr.buttons[0][0])
         rig.until(lambda: rig.tools.result is not None)
@@ -859,6 +884,7 @@ class ToolModeTests(unittest.TestCase):
         rig = Rig(current_tool=1, **self.PICK, **self.TC)
         rig.tools.save_tool(1, 6.35, "a")
         pr = self._job_change(rig, ["G21", "T5 M6", "G1 X20 F500", "M30"])
+        rig.run_panel.toolchange._change_since -= 6
         rig.run_panel.press("tc_tool:0")
         rig.until(lambda: rig.run_panel.last_result == "complete")
         self.assertEqual(rig.store.get("current_tool"), 0)

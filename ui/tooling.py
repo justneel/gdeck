@@ -15,6 +15,8 @@ the card asks which tool from the list was put in; nothing tracked -> just "Done
 
 Units: diameters are stored in mm; display helpers take `imperial`.
 """
+import time
+
 from comm import params as PARAMS
 
 from .card import Prompt
@@ -341,6 +343,8 @@ class Tooling:
         elif tc.waiting == "change":
             if mode == "number":
                 buttons = [("tc_ok", "Done: %s is in" % self.label(tc.next_tool, imperial), "go")]
+            elif mode == "pick" and self._pick_wait(tc) > 0:
+                text = "Change the bit now."       # animation only; the tool list follows
             elif mode == "pick":
                 text = "Put in the new bit, then tap which one it is."
                 buttons = [("tc_tool:%d" % t["number"], self.full_label(t["number"], imperial), "go")
@@ -358,6 +362,15 @@ class Tooling:
             rows = [(t, "done" if i < idx else "now" if i == idx else "todo")
                     for i, t in enumerate(order)]
         return Prompt("toolchange", title, text, buttons, rows)
+
+    def _pick_wait(self, tc):
+        """Seconds left before the tool list may show: it comes pick_delay_s after the machine
+        reached the change position (first seen waiting for the change)."""
+        now = time.monotonic()
+        since = getattr(tc, "_change_since", None)
+        if since is None:
+            since = tc._change_since = now
+        return PARAMS.value("toolchange.pick_delay_s", self.store) - (now - since)
 
     def asks_unknown_diameter(self, button):
         """Pressing "Not in the list" while diameters are tracked first asks (optionally) for the

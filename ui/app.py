@@ -471,6 +471,16 @@ class App:
         return getattr(self, "_motor_popup", None) is not None and \
             self.popups.current is self._motor_popup
 
+    @staticmethod
+    def _motors_ready_text(m):
+        """After the errors clear: say what the controller really did with the home position (a
+        reset makes it forget; an alarm that cleared by itself leaves it)."""
+        if m is not None and m.homed is not None and all(m.homed[:3]):
+            return ("All motors are ready. The controller kept its home position, but if an axis "
+                    "jumped or lost steps while the alarm was on, home again before you cut.")
+        return ("All motors are ready. Home all axes again before you cut: the controller forgot "
+                "its home position.")
+
     def _motor_errors_popup(self, errors, reset_sent=False):
         """Which motor is in error, a Reset per motor, Reset all, Dismiss. Rebuilt on every change,
         so it turns into "cleared" once the controller reports all motors ready; rebuilt with a
@@ -493,8 +503,7 @@ class App:
             if unknown else
             "A closed-loop motor stalled or its driver faulted (for example a crash into an end "
             "stop). Make sure the axis is free, then tap Reset all (or Reset for one motor)."
-            if bad else "All motors are ready. Home all axes again before you cut: the controller "
-            "forgot its home position.", wrap=True), False, False, 0)
+            if bad else self._motors_ready_text(m), wrap=True), False, False, 0)
         for name, i, err in ([] if unknown else rows):
             row = Gtk.Box(spacing=18)
             row.pack_start(W.label("%s axis: %s" % (name, "Error" if err else "Ready"),

@@ -605,7 +605,16 @@ class RunPanel:
             return
         self.machine.feed_hold()
 
+    def motor_fault(self):
+        """True while a driver reports an alarm (the motor error mask)."""
+        m = self.machine
+        return m is not None and any(getattr(m, "motor_errors", None) or ())
+
     def resume(self):
+        """Returns None, or why it didn't (a driver is still in alarm)."""
+        if self.running() and self.motor_fault():
+            return ("A motor driver still reports an alarm. Fix it (see the Motor error window), "
+                    "then resume.")
         if self.overload is not None:
             self.press("load_resume")              # put the bit back first
         elif self.running():
@@ -683,6 +692,13 @@ class RunPanel:
             if st == P.MachState.ESTOP and self.running():
                 self.prompt = Prompt("error", "E-stop", "The E-stop was pressed. The job stopped.",
                                      [("ok", "OK", "value")])
+        elif kind == "motor_errors":
+            # A driver alarm the controller itself didn't act on (owner, 2026-12-14: an unplugged
+            # Y motor stayed IDLE, nothing stopped): pause the job. In MOTOR_ERROR / E-stop the
+            # controller has stopped it already.
+            if (any(info.get("errors") or ()) and self.running() and not self.paused() and
+                    m.status["state"] not in (P.MachState.MOTOR_ERROR, P.MachState.ESTOP)):
+                self.hold()
         elif kind == "m0_pause":
             if self.paused_at is None:
                 self.paused_at = self.clock()

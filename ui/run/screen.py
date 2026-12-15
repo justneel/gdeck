@@ -208,7 +208,7 @@ class RunScreen(Gtk.Overlay):
 
     def _start(self, from_line=1):
         if self.run.paused():
-            self.run.resume()
+            self._report(self.run.resume())
             return
         ok, why = self.run.can_start()
         if not ok:
