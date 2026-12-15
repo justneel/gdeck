@@ -403,12 +403,7 @@ class MachineScreen(Gtk.Box):
         left = sum(1 for c in v.checks if not c.ok)
         self.ready_title.set_text("Before you can cut: %d left" % left)
         spindle_bad = False
-        passed = [c.title for c in v.checks if c.ok]
-        if passed:     # passed checks share one line so the screen fits 1920 px
-            row = Gtk.Box(spacing=12)
-            row.pack_start(W.label("✓", "check-ok"), False, False, 0)
-            row.pack_start(W.label(" · ".join(passed), "small", wrap=True), True, True, 0)
-            self.check_box.pack_start(row, False, False, 0)
+        # Only what's still wrong is listed (owner, 2026-12-14); passed checks stay hidden.
         for c in v.checks:
             if c.ok:
                 continue
