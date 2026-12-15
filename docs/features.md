@@ -153,6 +153,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Step jogging (clamped to travel like stock, quick taps merged) | 🔶 |
 | Home all (switch homing, same moves as stock's) | ✅ (first try crashed Z; fixed, homed fine on 4 days since) |
 | Motor error dialog with per-axis reset | 🔶 |
+| Motor error dialog waits until the alarm mask has stopped changing (1.5 s, 3.5 s just after a Reset, 8 s at most) before it opens or changes: after a Reset the drivers pulse their alarm lines for about a second, and each pulse used to open another dialog with its own Reset (owner's wood-crash test on stock, 2026-12-14) | ⬜ |
 | Stock: driver alarms also checked by asking the controller for the motor error mask twice a second (owner, 2026-12-14: a loose Y plug lit the driver's red light, the controller never went to its motor-error state and sent nothing, so no dialog). Tried 2026-12-14: unplugging a Y motor plug raised the dialog naming Y2 and it cleared when plugged back (the controller stayed IDLE and kept its home flags). A running job is feed-held when a driver alarm appears, and Resume is refused while it lasts (fake controller only); the dialog's "cleared" text only says to home again if the controller forgot its home position | 🔶 |
 | Zero / Go to zero / Park per axis, work offsets G54–G59 | ⬜ |
 | Run: start, hold/resume, abort; feed and spindle overrides | 🔶 job run spindle off, hold/resume ×2 (2026-11-27) · ⬜ abort, overrides, spindle on |

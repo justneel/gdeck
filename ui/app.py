@@ -31,6 +31,7 @@ from comm import params as PARAMS  # noqa: E402
 from comm import link as L  # noqa: E402
 from comm import state as P  # noqa: E402
 import host  # noqa: E402
+from .motor_alarm import MotorAlarmSettle  # noqa: E402
 from comm import controllers  # noqa: E402
 
 from . import features  # noqa: E402
@@ -180,6 +181,8 @@ class App:
         ripple.install()                 # tap feedback on every button
         self.store = Store(store_dir)
         self.remote = None               # ui/remote.py: control over SSH for test sessions
+        self._motor_settle = MotorAlarmSettle()     # when the motor error dialog may change
+        self._motor_timer = None
         if remote:
             from . import remote as R
             self.remote = R.Server(self, R.sock_path(self.store.dir))
@@ -443,7 +446,9 @@ class App:
                                 (" (line %s)" % line if line else ""))
         if kind == "motor_errors" and not self._powering_off and \
                 (any(info["errors"]) or info.get("unknown") or self._motor_popup_open()):
-            self._motor_errors_popup(info["errors"])
+            self._motor_settle.changed(info.get("unknown"))
+            if self._motor_timer is None:
+                self._motor_timer = GLib.timeout_add(300, self._motor_check)
         if kind == "routine_done" and not info.get("ok") and info.get("name") == "homing":
             self.popups.message("Homing failed", info.get("message", ""))
         if kind == "setting" and isinstance(info.get("key"), str):
@@ -466,6 +471,19 @@ class App:
             self.show("run")             # the job needs the user: show its card
 
     # ------------------------------------------------------------ motor errors
+
+    def _motor_check(self):
+        """Build the motor error dialog once the alarm mask has settled (ui/motor_alarm.py)."""
+        if not self._motor_settle.due():
+            return True
+        self._motor_timer = None
+        unknown = self._motor_settle.done()
+        m = self.conn.machine
+        errs = getattr(m, "motor_errors", None) or ()
+        in_error = m is not None and m.status.get("state") == P.MachState.MOTOR_ERROR
+        if not self._powering_off and (any(errs) or unknown or in_error or self._motor_popup_open()):
+            self._motor_errors_popup(errs)
+        return False
 
     def _motor_popup_open(self):
         return getattr(self, "_motor_popup", None) is not None and \
@@ -523,6 +541,7 @@ class App:
 
         def reset(drivers):
             m.reset_motors(drivers) if len(drivers) > 1 else m.reset_motor(drivers[0])
+            self._motor_settle.reset_sent()
             self._motor_errors_popup(m.motor_errors, reset_sent=True)
         dismiss = ("Dismiss", self.popups.close, (),
                    "Closes this. Anything still in error stays in error.")
