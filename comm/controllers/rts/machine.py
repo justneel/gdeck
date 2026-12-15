@@ -541,6 +541,11 @@ class Machine:
             self._next_slow_poll = now + SLOW_POLL_S
             self.link.write(P.request_wcs_offsets())
             self.link.write(P.request_homed())
+            # Driver alarms (owner, 2026-12-14): a loose Y plug made the motor jump and its red
+            # light come on, but the controller never went to MOTOR_ERROR and sent no 0xBE, so
+            # nothing showed. Ask for the mask ourselves; whether it follows the live alarm
+            # inputs is unverified on the machine.
+            self.link.write(P.request_motor_errors())
             # No 0xB1 here: OVERRIDES_LITE is pushed by the controller after each override change,
             # and the real RTS-2 (fw 1.6.3) answers a 0xB1 request with "unsupported command".
         if now >= self._next_io_poll:

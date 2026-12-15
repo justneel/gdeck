@@ -289,6 +289,16 @@ class MachineTests(unittest.TestCase):
 
     # ---- motor errors (stock RTS-X after an X crash, USB capture 2026-11-23)
 
+    def test_driver_alarm_without_a_state_change_is_still_reported(self):
+        # Owner, 2026-12-14: a loose Y plug lit the driver's red light, the controller stayed
+        # IDLE and pushed nothing. The slow poll asks for the mask, so it still shows.
+        m, fc, clock, ev = make()
+        run_until(m, clock, lambda: m.status["state"] is not None)
+        fc.motor_errors = 1 << 1                     # Y1, silently
+        run_until(m, clock, lambda: m.motor_errors and m.motor_errors[1])
+        self.assertEqual(m.status["state"], P.MachState.IDLE)
+        self.assertIn(("motor_errors", {"errors": (False, True, False, False, False)}), ev)
+
     def test_motor_error_reported_and_reset_like_rtsx(self):
         m, fc, clock, ev = make()
         fc.homed = [True, True, True, False]

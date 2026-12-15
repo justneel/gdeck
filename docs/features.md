@@ -153,6 +153,7 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Step jogging (clamped to travel like stock, quick taps merged) | 🔶 |
 | Home all (switch homing, same moves as stock's) | ✅ (first try crashed Z; fixed, homed fine on 4 days since) |
 | Motor error dialog with per-axis reset | 🔶 |
+| Stock: driver alarms also checked by asking the controller for the motor error mask twice a second (owner, 2026-12-14: a loose Y plug lit the driver's red light, the controller never went to its motor-error state and sent nothing, so no dialog). Whether the mask follows the live alarm inputs is unverified on the machine | ⬜ |
 | Zero / Go to zero / Park per axis, work offsets G54–G59 | ⬜ |
 | Run: start, hold/resume, abort; feed and spindle overrides | 🔶 job run spindle off, hold/resume ×2 (2026-11-27) · ⬜ abort, overrides, spindle on |
 | Every job start (Start, start from a line, final pass) sets the feed and spindle overrides back to 100 % | ⬜ |
