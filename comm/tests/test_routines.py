@@ -546,12 +546,15 @@ class ReverseSpinTests(unittest.TestCase):
 
     def test_probe_and_hole_refuse_an_unknown_tool_diameter(self):
         """No default: the controller needs a diameter (0x51 with 0 -> "invalid diameter"), so the
-        UI asks and the routines won't start without one."""
+        UI asks and the routines won't start without one. Z only is the exception (owner,
+        2026-12-14): the touch is straight down, and the controller gets RTS-X's 6.35."""
         m, fc, clock, ev, s = rig()
-        for make in (lambda: Probing(s, "Z"), lambda: Probing(s, "XYZ", "block", "FL", 0.0),
+        for make in (lambda: Probing(s, "XYZ", "block", "FL", 0.0),
+                     lambda: Probing(s, "X", "block", "FL", 0.0),
                      lambda: HoleCenter(s, 25.0, 0.0)):
             with self.assertRaises(ValueError):
                 make()
+        self.assertEqual(Probing(s, "Z").tool_diameter, 6.35)
 
     def test_hole_sends_the_tool_diameter_before_the_first_search(self):
         m, fc, clock, ev, s = rig()

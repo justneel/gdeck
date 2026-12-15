@@ -28,6 +28,10 @@ from . import Routine
 from .. import params as PARAMS
 from .. import state as P
 
+# Z only needs no tool diameter (the touch is straight down). The controller still gets one, as
+# RTS-X sends 6.35 mm for a Z probe with none set (docs/protocol.md, 0x51).
+Z_ONLY_DIAMETER = 6.35
+
 # Corner -> (ix, iy, name): direction from that corner into the workpiece (+X right, +Y back).
 CORNERS = {
     "BL": (+1, -1, "Back left"),
@@ -60,7 +64,9 @@ class Probing(Routine):
         super().__init__(settings)
         self.reverse_rpm = int(reverse_rpm or 0)
         if float(tool_diameter or 0.0) <= 0:
-            raise ValueError("Enter the tool diameter.")      # never guessed; the controller needs it
+            if mode != "Z":
+                raise ValueError("Enter the tool diameter.")  # X / Y touches are offset by it
+            tool_diameter = Z_ONLY_DIAMETER                   # Z doesn't use it (owner, 2026-12-14)
         self.mode = mode                      # 'Z' | 'XYZ' | 'X' | 'Y' (one axis only)
         self.source, self.corner = source, corner
         self.tool_diameter = float(tool_diameter or 0.0)

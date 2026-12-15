@@ -30,7 +30,7 @@ from ..tooling import Tooling
 SOURCES = (("block", "Probe block"), ("workpiece", "On the workpiece"))
 MODES = (("XYZ", "X, Y and Z"), ("X", "X only"), ("Y", "Y only"), ("Z", "Z only"),
          ("HOLE", "Hole center"))
-AXIS_MODES = ("XYZ", "X", "Y")             # the ones that touch an X and/or Y face (need the diameter)
+AXIS_MODES = ("XYZ", "X", "Y")             # the ones that touch an X and/or Y face (need the diameter; Z only doesn't)
 GRID = (("BL", "BR"), ("FL", "FR"))       # top view: back row, front row
 
 
@@ -113,8 +113,9 @@ class ProbePanel:
         return 0.0, "not set"
 
     def needs_diameter(self):
-        """Any probe with no known tool diameter: ask for one at Start (never guessed)."""
-        return self.tool_diameter()[0] <= 0
+        """An X / Y / hole probe with no known tool diameter: ask for one at Start (never
+        guessed). Z only never asks: the touch is straight down, the diameter isn't used."""
+        return self.mode != "Z" and self.tool_diameter()[0] <= 0
 
     def ask_diameter(self):
         """What to ask when the diameter is missing: (text, checkbox label or None)."""
@@ -199,7 +200,7 @@ class ProbePanel:
                 msg = self.tooling.save_current_diameter(dia)
                 if msg:
                     return msg
-        if dia <= 0:
+        if dia <= 0 and self.mode != "Z":
             return "Enter the tool diameter."
         rpm = self.reverse_rpm()
         if rpm and self.store.get("spindle_mode") not in REVERSIBLE:

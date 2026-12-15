@@ -688,9 +688,13 @@ class ProbeToolsTests(unittest.TestCase):
         self.assertEqual((again.mode, again.source), ("Z", "workpiece"))
         rig.fake.mpos = [100.0, 100.0, -20.0, 0.0]
         rig.fake.contacts = {(2, -1): -30.0}
-        self.assertTrue(rig.probe.needs_diameter())         # never guessed: Start asks
+        # Owner, 2026-12-14: Z only never asks for a diameter (the touch is straight down)...
+        self.assertFalse(rig.probe.needs_diameter())
+        rig.probe.set_mode("XYZ")                           # ...X / Y never guess it: Start asks
+        self.assertTrue(rig.probe.needs_diameter())
         self.assertIn("tool diameter", rig.probe.start())
-        self.assertIsNone(rig.probe.start(6.35))
+        rig.probe.set_mode("Z")
+        self.assertIsNone(rig.probe.start())
         rig.until(lambda: rig.probe.result is not None)
         self.assertTrue(rig.probe.result[0], rig.probe.result)
         self.assertEqual([struct.unpack("<f", p[1:5])[0] for p in rig.fake.sent(0x13)], [0.0])
