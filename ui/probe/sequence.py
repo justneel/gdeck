@@ -21,6 +21,11 @@ MOVE_SPEED = 45.0      # mm/s in the animation
 PROBE_SPEED = 22.0
 MIN_LEG = 0.35         # s
 DWELL = 0.55           # s: pause after a touch (the contact flashes)
+# The block's lip hooks over the corner, so the block overhangs the workpiece's edges a little
+# (owner, 2026-12-16). Display only: the routine measures from the touched faces, not the lip.
+OVERHANG = 3.0         # mm the block sticks out past each outside edge
+LIP_DEPTH = 8.0        # mm the lip hangs down the workpiece's side
+ENGRAVE_R = 6.0        # mm: radius of the circle engraved where the bit touches down on the block
 
 
 @dataclass
@@ -58,6 +63,9 @@ class Sequence:
     bit_r: float
     slab: Box
     block: Box = None
+    lips: list = field(default_factory=list)       # Boxes: the block's overhang down the outside
+    engrave: tuple = None      # (x, y, z, radius): circle engraved on the block's top
+    metal: bool = False        # the workpiece conducts (probing on it, or a hole): drawn as metal
     hole: tuple = None         # (cx, cy, radius) in the top face
     targets: list = field(default_factory=list)    # (x, y, z, radius) rings on a top face
     origin: tuple = None       # where zero ends up (x, y, z), or None
@@ -77,6 +85,8 @@ class Sequence:
             pts += [(cx + R, cy + R, 0.0), (cx - R, cy - R, 0.0)]
         if self.block:
             pts += self.block.points()
+        for lp in self.lips:
+            pts += lp.points()
         for lg in self.legs:
             pts += [lg.a, lg.b]
             pts += [(p[0], p[1], p[2] + 30) for p in (lg.a, lg.b)]
@@ -131,7 +141,8 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0, settings=None):
         x0, x1 = span(ix, 0, SPAN)
         y0, y1 = span(iy, 0, SPAN)
         slab = Box(x0, x1, y0, y1, -THICK, 0.0)
-    seq = Sequence(ix, iy, -1 if block and mode in ("XYZ", "X", "Y") else 1, r, slab)
+    seq = Sequence(ix, iy, -1 if block and mode in ("XYZ", "X", "Y") else 1, r, slab,
+                   metal=not block)
     b = _Builder(seq)
 
     if mode == "HOLE":
@@ -167,6 +178,13 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0, settings=None):
             bx0, bx1 = span(ix, 0, xd)
             by0, by1 = span(iy, 0, yd)
             seq.block = Box(bx0, bx1, by0, by1, 0.0, top)
+            # the lip: along the outside X edge and the outside Y edge, past the corner
+            ox0, ox1 = span(ix, -OVERHANG, 0.0)
+            oy0, oy1 = span(iy, -OVERHANG, 0.0)
+            ex0, ex1 = span(ix, -OVERHANG, xd)
+            ey0, ey1 = span(iy, -OVERHANG, yd)
+            seq.lips = [Box(ox0, ox1, ey0, ey1, -LIP_DEPTH, top),
+                        Box(ex0, ex1, oy0, oy1, -LIP_DEPTH, top)]
 
     face_x, face_y = -dx * xd, -dy * yd
     ctr_x, ctr_y = face_x - dx * r, face_y - dy * r          # bit center when it touches
@@ -178,11 +196,15 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0, settings=None):
         b.go("Z", (sx, sy, top), (sx, sy, top))
         b.go("Z", (sx, sy, max(top, top + SAFE_Z)))
         seq.targets.append((sx, sy, top, r))
+        if block:
+            seq.engrave = (sx, sy, top, max(ENGRAVE_R, r + 2.0))
         seq.steps = [("Z", "top")]
         seq.origin = None
     elif mode == "XYZ":
         sx, sy = -dx * xd + dx * 10, -dy * yd + dy * 10
         seq.targets.append((sx, sy, top, r))
+        if block:
+            seq.engrave = (sx, sy, top, max(ENGRAVE_R, r + 2.0))
         z0 = top + START_HEIGHT
         b.start((sx, sy, z0))
         b.go("Z", (sx, sy, top), (sx, sy, top))

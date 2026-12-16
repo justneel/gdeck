@@ -2,7 +2,9 @@
 the route it will drive, drawn with cairo. draw() needs only a cairo context (so it renders
 offscreen in tests); ProbeAnim is the thin GTK widget that plays it in a loop.
 
-Drawn: the workpiece slab, the block (if used), the rings where the bit touches down, the planned
+Drawn: the workpiece slab (wood with grain on a block; brushed metal when probing directly on it,
+since it must conduct), the block (if used) overhanging the corner by its lip, with the circle
+engraved where the bit touches down, the rings where the bit touches down, the planned
 route (dashed), the bit moving along it, each touch point lighting up when it's reached, a chip
 per axis with the current one highlighted, and where zero ends up (green). The tool diameter is
 to scale with everything else.
@@ -25,7 +27,8 @@ SHANK = 30.0                       # drawn length of the collet above it, mm
 BG = (0.09, 0.10, 0.12)
 WOOD_TOP, WOOD_X, WOOD_Y = (0.46, 0.36, 0.24), (0.33, 0.25, 0.16), (0.38, 0.29, 0.19)
 BLOCK_TOP, BLOCK_X, BLOCK_Y = (0.80, 0.83, 0.86), (0.55, 0.58, 0.62), (0.66, 0.69, 0.73)
-METAL_TOP = (0.55, 0.58, 0.62)
+METAL_TOP, METAL_X, METAL_Y = (0.55, 0.58, 0.62), (0.40, 0.42, 0.46), (0.45, 0.47, 0.51)
+GRAIN = (0.27, 0.19, 0.11)
 BIT = (1.0, 0.62, 0.18)
 GREEN = (0.43, 0.84, 0.54)
 GREY = (0.62, 0.68, 0.73)
@@ -84,6 +87,82 @@ def _box(cr, v, b, top, fx, fy, edge=None):
           fy, edge)
     _poly(cr, [v((b.x0, b.y0, b.z1)), v((b.x1, b.y0, b.z1)), v((b.x1, b.y1, b.z1)),
                v((b.x0, b.y1, b.z1))], top, edge)
+
+
+def _face_path(cr, pts):
+    cr.move_to(*pts[0])
+    for p in pts[1:]:
+        cr.line_to(*p)
+    cr.close_path()
+
+
+def _texture(cr, v, b, metal):
+    """Wood grain (wavy lines along X, darker) or brushed metal (fine light lines along X) on the
+    slab's top and front faces. Fixed pattern, so it doesn't crawl between frames."""
+    ys = b.y0                                                # the front face (camera looks +Y)
+    top = [v((b.x0, b.y0, b.z1)), v((b.x1, b.y0, b.z1)), v((b.x1, b.y1, b.z1)),
+           v((b.x0, b.y1, b.z1))]
+    front = [v((b.x0, ys, b.z0)), v((b.x1, ys, b.z0)), v((b.x1, ys, b.z1)), v((b.x0, ys, b.z1))]
+    n = 48
+    for face, (lo, hi), step in ((top, (b.y0, b.y1), 2.6 if not metal else 1.3),
+                                 (front, (b.z0, b.z1), 2.2 if not metal else 1.1)):
+        cr.save()
+        _face_path(cr, face)
+        cr.clip()
+        cr.new_path()
+        i = 0
+        c = lo + step / 2
+        while c < hi:
+            if metal:
+                a = 0.05 + 0.06 * ((i * 7) % 5) / 4
+                cr.set_source_rgba(1, 1, 1, a)
+                cr.set_line_width(1)
+            else:
+                a = 0.35 + 0.35 * ((i * 5) % 7) / 6
+                cr.set_source_rgba(*GRAIN, a)
+                cr.set_line_width(1.2 + ((i * 3) % 4) * 0.5)
+            for j in range(n + 1):
+                x = b.x0 + (b.x1 - b.x0) * j / n
+                wob = 0.0 if metal else (0.9 * math.sin(x / 11.0 + i * 1.7) +
+                                         0.4 * math.sin(x / 4.3 + i * 0.9))
+                p = (x, c + wob, b.z1) if face is top else (x, ys, c + wob * 0.5)
+                (cr.move_to if j == 0 else cr.line_to)(*v(p))
+            cr.stroke()
+            c += step
+            i += 1
+        cr.restore()
+
+
+def _engraved(cr, v, e):
+    """The circle engraved in the block's top: a dark groove with a light lip below it."""
+    x, y, z, r = e
+    for dy, color, wd in ((0.0, (0.35, 0.38, 0.42, 1.0), 4), (-0.6, (0.97, 0.98, 1.0, 0.9), 2)):
+        pts = [v((x + r * math.cos(a), y + dy + r * math.sin(a), z))
+               for a in [i * math.pi / 24 for i in range(49)]]
+        _face_path(cr, pts)
+        cr.set_source_rgba(*color)
+        cr.set_line_width(wd)
+        cr.stroke()
+
+
+def _box_edges(cr, v, b, color):
+    """Outline of the top and front faces (the texture is drawn over the fill)."""
+    for pts in ([v((b.x0, b.y0, b.z1)), v((b.x1, b.y0, b.z1)), v((b.x1, b.y1, b.z1)),
+                 v((b.x0, b.y1, b.z1))],
+                [v((b.x0, b.y0, b.z0)), v((b.x1, b.y0, b.z0)), v((b.x1, b.y0, b.z1)),
+                 v((b.x0, b.y0, b.z1))]):
+        _face_path(cr, pts)
+        cr.set_source_rgb(*color)
+        cr.set_line_width(1.5)
+        cr.stroke()
+
+
+def _union_top(block, lips):
+    """The block's top including its overhang (the lips share its height)."""
+    from .sequence import Box
+    bs = [block] + list(lips)
+    return Box(min(b.x0 for b in bs), max(b.x1 for b in bs), min(b.y0 for b in bs),
+               max(b.y1 for b in bs), block.z0, block.z1)
 
 
 def _ring(cr, v, c, z, r, color, width=3, dash=None, fill=None):
@@ -194,8 +273,18 @@ def draw(cr, w, h, seq, t):
     v = View(seq, w, h)
     pos, cur, reached, flash = S.at(seq, t)
     sl = seq.slab
-    _box(cr, v, sl, METAL_TOP if seq.hole else WOOD_TOP, (0.40, 0.42, 0.46) if seq.hole else WOOD_X,
-         (0.45, 0.47, 0.51) if seq.hole else WOOD_Y, edge=(0.62, 0.5, 0.33) if not seq.hole else None)
+    metal = seq.metal or bool(seq.hole)
+    # lips behind the workpiece's back edge go first, so the slab covers what's below its top
+    back = [lp for lp in seq.lips if lp.y0 >= sl.y1 - 1e-6]
+    for lp in back:
+        _box(cr, v, lp, BLOCK_TOP, BLOCK_X, BLOCK_Y, edge=(0.9, 0.92, 0.95))
+    if metal:
+        _box(cr, v, sl, METAL_TOP, METAL_X, METAL_Y)
+    else:
+        _box(cr, v, sl, WOOD_TOP, WOOD_X, WOOD_Y)
+    _texture(cr, v, sl, metal)
+    if not metal:
+        _box_edges(cr, v, sl, (0.62, 0.5, 0.33))
     if seq.hole:
         cx, cy, R = seq.hole
         _ring(cr, v, (cx, cy), 0.0, R, (0.05, 0.06, 0.07, 1), width=2, fill=(0.05, 0.06, 0.07, 1))
@@ -221,7 +310,29 @@ def draw(cr, w, h, seq, t):
     if bit_behind:
         _bit(cr, v, pos, seq.bit_r, flash)
     if seq.block:
-        _box(cr, v, seq.block, BLOCK_TOP, BLOCK_X, BLOCK_Y, edge=(0.9, 0.92, 0.95))
+        # the block and its lips, far to near (a front lip covers the block's front face)
+        parts = [(seq.block.y0, 1, seq.block)] + [(lp.y0, 0, lp) for lp in seq.lips
+                                                   if lp not in back]
+        for _y, _k, bx in sorted(parts, key=lambda t: (-t[0], -t[1])):
+            _box(cr, v, bx, BLOCK_TOP, BLOCK_X, BLOCK_Y, edge=(0.9, 0.92, 0.95))
+        # one top over the lip and the block (no seams where they meet)
+        tb = _union_top(seq.block, [lp for lp in seq.lips])
+        _poly(cr, [v((tb.x0, tb.y0, tb.z1)), v((tb.x1, tb.y0, tb.z1)), v((tb.x1, tb.y1, tb.z1)),
+                   v((tb.x0, tb.y1, tb.z1))], BLOCK_TOP, (0.9, 0.92, 0.95))
+        if seq.lips:
+            # the workpiece's corner under the block, dashed: shows how far the block overhangs
+            ex = seq.block.x1 if seq.ix > 0 else seq.block.x0
+            ey = seq.block.y1 if seq.iy > 0 else seq.block.y0
+            cr.set_source_rgba(*WOOD_TOP, 1.0)
+            cr.set_line_width(2.5)
+            cr.set_dash([7, 5])
+            cr.move_to(*v((ex, 0.0, 0.0)))
+            cr.line_to(*v((0.0, 0.0, 0.0)))
+            cr.line_to(*v((0.0, ey, 0.0)))
+            cr.stroke()
+            cr.set_dash([])
+        if seq.engrave:
+            _engraved(cr, v, seq.engrave)
         for (x, y, z, rad) in seq.targets:
             if z > 0:
                 _ring(cr, v, (x, y), z, rad + 1.5, (*GREEN, 1.0), width=3, fill=(*GREEN, 0.25))

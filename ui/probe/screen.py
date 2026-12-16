@@ -101,10 +101,11 @@ class CornerPicker(Gtk.DrawingArea):
             self._draw_hole(cr, w, h)
             return
         x0, y0, pw, ph = self._geom()
-        cr.set_source_rgb(0.42, 0.33, 0.22)          # the workpiece (wood)
+        metal = self.probe.source == "workpiece"     # probing on it: it conducts, so metal
+        cr.set_source_rgb(*((0.55, 0.58, 0.62) if metal else (0.42, 0.33, 0.22)))
         cr.rectangle(x0, y0, pw, ph)
         cr.fill()
-        cr.set_source_rgb(0.62, 0.5, 0.33)
+        cr.set_source_rgb(*((0.72, 0.75, 0.79) if metal else (0.62, 0.5, 0.33)))
         cr.set_line_width(3)
         cr.rectangle(x0, y0, pw, ph)
         cr.stroke()
@@ -368,15 +369,16 @@ class ProbeScreen(Gtk.Box):
         if p.mode == "HOLE":
             chips.pack_start(W.label("Hole ⌀ %s" % fmt_dia(p.hole_diameter(), imperial), "chip"),
                              False, False, 0)
-        else:
-            chips.pack_start(W.label("Probe block" if p.source == "block" else "On the workpiece",
-                                     "chip"), False, False, 0)
         chips.pack_start(W.label(p.zero_text(), "chip"), False, False, 0)
         box.pack_start(chips, False, False, 0)
         box.pack_start(ProbeAnim(p.sequence(diameter)), False, False, 0)
         box.pack_start(W.label("Clip on the bit. Probe test lights up when touched.", "hint"),
                        False, False, 0)
-        self.popups.card("Start probing", box,
+        # the title says block or workpiece (owner, 2026-12-16: a chip was too easy to miss)
+        title = ("Probe the hole center" if p.mode == "HOLE" else
+                 "Probe with the block" if p.source == "block" else
+                 "Probe directly on the workpiece")
+        self.popups.card(title, box,
                          lambda: self._report(self.probe.start(diameter, save)), yes="Probe")
 
     def _report(self, msg):
