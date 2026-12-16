@@ -780,5 +780,56 @@ class ToolTests(unittest.TestCase):
         self.assertNotIn("clear", seen)
 
 
+class StockAngleTests(unittest.TestCase):
+    """Stock rotation: two EdgeTouch runs on one edge (comm/routines/angle.py)."""
+
+    def test_edge_angle_math(self):
+        from comm.routines.angle import edge_angle
+        # front edge, right end 300 mm along and 2.157 mm further back: about 0.412 deg CCW
+        deg, d = edge_angle("front", (100.0, 50.0), (400.0, 52.157))
+        self.assertAlmostEqual(deg, 0.412, 3)
+        self.assertAlmostEqual(d, 300.008, 3)
+        self.assertAlmostEqual(edge_angle("back", (400.0, 52.157), (100.0, 50.0))[0], 0.412, 3)
+        # left edge, top end 2 mm further left: CCW
+        self.assertAlmostEqual(edge_angle("left", (100.0, 50.0), (98.0, 250.0))[0],
+                               0.573, 3)
+        self.assertAlmostEqual(edge_angle("right", (98.0, 250.0), (100.0, 50.0))[0], 0.573, 3)
+        with self.assertRaises(ValueError):
+            edge_angle("front", (100.0, 50.0), (100.5, 50.0))
+
+    def test_two_touches_on_every_edge_set_no_offset(self):
+        """The stock's edge runs at 0.5 deg; each touch finds it where the fake's contact is,
+        and the angle between the two touches is the edge's. No work offset is ever set."""
+        import math
+        from comm.routines.angle import EDGES, EdgeTouch, edge_angle, EDGE_PLAN
+        t = math.tan(math.radians(0.5))
+        for source in ("block", "workpiece"):
+            for edge in EDGES:
+                m, fc, clock, ev, s = rig(probe_dimensions=[54.0, 50.0, 15.0])
+                fc.homed = [True] * 4
+                mode, corner = EDGE_PLAN[edge]
+                p = plan(source, corner, [54.0, 50.0, 15.0])
+                touches = []
+                for along in (100.0, 400.0):
+                    if mode == "Y":       # edge along X: face Y grows with X
+                        face = 150.0 + along * t
+                        fc.contacts = {(1, p["dy"]): face}
+                        fc.mpos = [along, face - p["dy"] * 12, -46.0, 0.0]
+                    else:                 # edge along Y: face X shrinks as Y grows (CCW)
+                        face = 200.0 - along * t
+                        fc.contacts = {(0, p["dx"]): face}
+                        fc.mpos = [face - p["dx"] * 12, along, -46.0, 0.0]
+                    r = EdgeTouch(s, edge, source, 6.0)
+                    run(m, clock, lambda: m.status["state"] == P.MachState.IDLE)
+                    m.run_routine(r)
+                    run(m, clock, lambda: m.routine is None)
+                    self.assertTrue(done(ev)[-1]["ok"], (source, edge, done(ev)))
+                    touches.append(r.touch)
+                deg, dist = edge_angle(edge, touches[0], touches[1])
+                self.assertAlmostEqual(deg, 0.5, 3, (source, edge, touches))
+                self.assertAlmostEqual(dist, 300.0 / math.cos(math.radians(0.5)), 1)
+                self.assertEqual(fc.sent(0x13), [], (source, edge))
+
+
 if __name__ == "__main__":
     unittest.main()

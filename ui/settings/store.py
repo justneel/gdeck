@@ -90,6 +90,9 @@ SCHEMA = {
     "probe_hole_diameter": ("float", 0.0),        # mm, Hole center: approximate hole diameter
     "probe_reverse_spin": ("bool", False),        # ours: bit spins in reverse during X/Y searches
     "probe_reverse_rpm": ("int", 6000),           # rpm for that
+    "stock_rotation_enabled": ("bool", True),     # Probe > Stock rotation offered (Setup > General > Probe)
+    "stock_rotation": ("json", {}),               # ui/stock_rotation.py: the measured rotation, {} = none
+    "angle_edge": ("str", "front"),               # last edge measured for the stock rotation
     "spindle_reference": ("float", 0.0),          # mm, spindle nose to tool setter (minus the setter reading)
     "tool_offset": ("float", 0.0),                # mm, last tool length offset the controller had
     "current_tool": ("int", 0),

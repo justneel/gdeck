@@ -255,18 +255,19 @@ class Machine:
             self.job = _Job("mdi", deque((None, a) for a in acts))
             self._emit("mdi", line=line)
 
-    def check_program(self, lines, macros=None):
+    def check_program(self, lines, macros=None, rotation=0.0):
         """Translate without running: Program (steps, errors, end_state). For the Run screen's
         preflight; run() does the same check again."""
-        return self.gcode.translate_program(lines, self.modal, macros=macros)
+        return self.gcode.translate_program(lines, self.modal, macros=macros, rotation=rotation)
 
-    def run(self, lines, start_line=1, skip=(), macros=None):
+    def run(self, lines, start_line=1, skip=(), macros=None, rotation=0.0):
         """Run a program (list of lines). Translates it all first; raises GcodeError listing every
         problem before anything is sent. start_line > 1 skips earlier lines' actions but keeps
         their modal state (units, WCS, ...). skip: M codes left out (debug: no spindle / coolant).
         macros: job G-code added around the file (comm.gcode.preprocess.MACRO_KEYS)."""
         self._require_idle()
-        prog = self.gcode.translate_program(lines, self.modal, skip=skip, macros=macros)
+        prog = self.gcode.translate_program(lines, self.modal, skip=skip, macros=macros,
+                                             rotation=rotation)
         if not prog.ok:
             raise GcodeError("program has errors:\n" + "\n".join(map(str, prog.errors)))
         q = deque()

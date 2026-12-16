@@ -81,6 +81,20 @@ class RunScreen(Gtk.Overlay):
         self.problems = W.label("", "danger", wrap=True)
         self.problems.set_no_show_all(True)
         v.pack_start(self.problems, False, False, 0)
+        # Probe > Stock rotation in use: always shown while set (owner, 2026-12-16)
+        rot = Gtk.Box(spacing=12)
+        W.style(rot, "rot-banner")
+        self.rot_text = W.label("", "small")
+        self.rot_text.set_hexpand(True)
+        rot.pack_start(self.rot_text, True, True, 0)
+        self.rot_clear = W.button("Clear", self._ask_clear_rotation, "seg", help=(
+            "Stop turning jobs by the measured stock rotation (asks first). Measure it again in "
+            "Probe → Stock rotation."))
+        rot.pack_end(self.rot_clear, False, False, 0)
+        self.rot_banner = rot
+        rot.show_all()
+        rot.set_no_show_all(True)
+        v.pack_start(rot, False, False, 0)
         row = Gtk.Box(spacing=16)
         self.delete_box = Gtk.CheckButton(label="Delete file after it runs")
         self.delete_box.set_active(self.run.delete_after_run)
@@ -351,10 +365,23 @@ class RunScreen(Gtk.Overlay):
             self.problems.set_text(text)
             self.problems.set_visible(bool(text))
 
+    def _ask_clear_rotation(self):
+        rot = self.run.rotation
+        self.popups.confirm(
+            "Clear stock rotation?",
+            "Jobs will run as in the file again, not turned by %s. To get it back you'll have "
+            "to measure it again." % rot.fmt(rot.angle()),
+            lambda: (rot.clear(), self.refresh()), yes="Clear rotation", no="Keep it")
+
     def refresh(self):
         v = self.panel.view()
         self.topbar.refresh(v, self.tool_text())
         run, f = self.run, self.run.file
+        rot = run.rotation
+        self.rot_banner.set_visible(rot.active())
+        if rot.active():
+            self.rot_text.set_text(rot.banner_text())
+            self.rot_clear.set_sensitive(not run.running())
         key = (f.path if f else None, id(f))
         if key != self._file_key:
             self._file_key = key

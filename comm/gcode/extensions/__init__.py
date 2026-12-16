@@ -23,6 +23,7 @@ import importlib
 MODULES = [
     "canned_cycles",
     "g52_local_offset",
+    "g68_rotation",
 ]
 
 

@@ -679,7 +679,13 @@ class SettingsScreen(Gtk.Box):
         self._refreshers.append(lambda: rpm.set_sensitive(bool(st.get("probe_reverse_spin"))))
         self._refreshers.append(lambda: spin.set_sensitive(
             ed.spindle_can_reverse() or bool(st.get("probe_reverse_spin"))))
-        children = [self.section("Probe block and speeds", *probe_rows(False))]
+        stock = self.check("Stock rotation", lambda: st.get("stock_rotation_enabled"),
+                           lambda on: st.set("stock_rotation_enabled", bool(on)),
+                           hint="Probe → Stock rotation: measure how far the stock is turned on "
+                                "the bed (two touches along one edge) and turn jobs to match. "
+                                "Off: hidden, and jobs run as in the file.")
+        children = [self.section("Probe block and speeds", *probe_rows(False)),
+                    self.section("Stock rotation", stock)]
         if features.PROBE_SPIN:
             children.append(self.section("Spin while probing", spin, rpm))
         if features.ROTARY:

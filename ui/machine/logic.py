@@ -30,6 +30,7 @@ from comm import state as P
 from comm.gcode import GcodeError
 from comm.state import MANUAL_OK
 from .. import controller, features
+from ..stock_rotation import StockRotation
 
 MM_PER_IN = 25.4
 def motor_error_rows(errors, rotary=False):
@@ -115,6 +116,7 @@ class MachinePanel:
         self._queue = []               # MDI lines still to send (park)
         self._park_done = None         # park_near_home's callback, until its last move ends
         self._stick = (0.0, 0.0, 0.0, 0.0)
+        self.rotation = StockRotation(store)   # Probe > Stock rotation, shared by every screen
 
     # ------------------------------------------------------------ state
 
@@ -283,11 +285,15 @@ class MachinePanel:
     # ------------------------------------------------------------ zero / go-to / park
 
     def zero(self, axes):
-        """G10 L20 P0 <axes>0: the current position becomes work zero."""
+        """G10 L20 P0 <axes>0: the current position becomes work zero. A new X or Y zero clears
+        the stock rotation (ui/stock_rotation.py); Z alone keeps it."""
         ok, why = self._can_move()
         if not ok:
             return why
-        return self._mdi("G10 L20 P0 " + " ".join(a + "0" for a in axes))
+        err = self._mdi("G10 L20 P0 " + " ".join(a + "0" for a in axes))
+        if err is None and ("X" in axes or "Y" in axes):
+            self.rotation.clear()
+        return err
 
     def go_zero(self, axes):
         """G90 G0 to work zero on `axes` (Z alone moves straight to Z0, as asked)."""
@@ -412,8 +418,10 @@ class MachinePanel:
 
     def confirm_text(self, action, axes=""):
         """Text for a confirm popup if the user's preferences ask for one, else None."""
-        if action == "zero" and self.store.get("wcs_zero_prompt"):
-            return "Set work zero for %s here?" % "/".join(axes)
+        note = self.rotation.zero_note() if action == "zero" and ("X" in axes or "Y" in axes) else ""
+        if action == "zero" and (self.store.get("wcs_zero_prompt") or note):
+            # with a stock rotation set, always asked: zeroing X / Y clears it
+            return "Set work zero for %s here?" % "/".join(axes) + ("\n" + note if note else "")
         if action == "go_zero" and self.store.get("origin_prompt"):
             return "Move %s to work zero now? Check the bit is clear of clamps." % "/".join(axes)
         if action == "park" and self.store.get("origin_prompt"):
@@ -454,6 +462,8 @@ class MachinePanel:
         if getattr(self, "_pending_clear", None) and self._idle():
             axes, self._pending_clear = self._pending_clear, None
             self.clear_work_zero(axes)
+            if "X" in axes or "Y" in axes:
+                self.rotation.clear()          # its zero is gone (no "cleared" notice: expected)
         if kind == "done" and info.get("job") == "mdi" and self._queue:
             err = self._mdi(self._queue.pop(0))
             if err:
@@ -508,15 +518,18 @@ class MachinePanel:
         self.distance_index = index
         self.store.set("jog_distance_index", index)
 
-    def step(self, dx=0, dy=0, dz=0, da=0):
-        """An arrow tapped in Step mode (directions -1/0/1; diagonals move both axes)."""
+    def step(self, dx=0, dy=0, dz=0, da=0, follow_rotation=False):
+        """An arrow tapped in Step mode (directions -1/0/1; diagonals move both axes).
+        follow_rotation: the Machine screen's jog pad, whose "Account for stock rotation"
+        checkbox (rotation.jog_follows) can turn X / Y steps with the stock."""
         why = self._jog_ready()
         if why:
             return why
         m = self.machine
         units = self.units()
         d = self._distances(units)[self.distance_index]
-        step = self._clamp_step([dx * d, dy * d, dz * d, da * d], units)
+        sx, sy = (self.rotation.turn_step(dx * d, dy * d) if follow_rotation else (dx * d, dy * d))
+        step = self._clamp_step([sx, sy, dz * d, da * d], units)
         if not any(step):
             return None                   # already at the end of travel: nothing to do, no message
         try:

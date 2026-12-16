@@ -132,6 +132,8 @@ button.hold { background-color: #c98a1b; border-color: #c98a1b; min-height: 120p
 button.hold label { font-size: 40px; font-weight: bold; color: #2b1d03; }
 button.abort { background-color: #b3362c; border-color: #b3362c; min-height: 120px; }
 button.abort label { font-size: 40px; font-weight: bold; }
+button.abort.calm { background-color: #2c3a46; border-color: #3a4b59; }
+button.abort.calm label { font-weight: normal; }
 button.go:disabled, button.hold:disabled, button.abort:disabled { background-color: #1f252b;
     border-color: #262d34; }
 .jog-cover { background-color: rgba(10, 12, 14, 0.82); border-radius: 8px; }
@@ -145,6 +147,16 @@ button.go:disabled, button.hold:disabled, button.abort:disabled { background-col
 .dia-hl { background-color: #305578; border-radius: 6px; padding: 4px 16px; font-weight: bold;
           font-size: 30px; color: #ffffff; }
 .dia-hl.big { font-size: 40px; padding: 6px 22px; background-color: #1f6f5c; }
+.rot-chip { background-color: #5a4200; color: #ffd77a; border-radius: 6px; padding: 4px 16px;
+            font-size: 28px; font-weight: bold; }
+.rot-banner { background-color: #3a2e10; border: 2px solid #c98a1b; border-radius: 8px;
+              padding: 6px 12px; }
+.rot-banner label { color: #ffd77a; }
+.popup.warn-card { border-color: #c98a1b; background-color: #2a2414; }
+.warn-title { color: #ffd77a; }
+.big-angle { font-size: 56px; font-weight: bold; }
+button.warn-yes { background-color: #c98a1b; border-color: #c98a1b; min-height: 64px; }
+button.warn-yes label { font-size: 32px; font-weight: bold; color: #2b1d03; }
 .chip { background-color: #2a3036; border-radius: 6px; padding: 4px 16px; font-size: 28px;
         color: #c9d1d8; }
 progressbar trough { min-height: 28px; background-color: #0d0f12; border-radius: 6px; }

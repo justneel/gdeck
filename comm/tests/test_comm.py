@@ -176,7 +176,8 @@ class NativeWins(unittest.TestCase):
                          {"firmware": "1.6.3", "extensions": {
                              "canned_cycles": ["G73", "G80", "G81", "G82", "G83", "G85", "G89",
                                                "G98", "G99"],
-                             "g10_offsets": ["G10"], "g52_local_offset": ["G52"]}})
+                             "g10_offsets": ["G10"], "g52_local_offset": ["G52"],
+                         "g68_rotation": ["G68", "G69"]}})
 
 
 class Clock:

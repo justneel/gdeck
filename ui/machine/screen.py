@@ -56,7 +56,7 @@ class MachineScreen(Gtk.Box):
         self.ready_box = self._readiness()
         body.pack_start(self.ready_box, False, False, 0)
         body.pack_start(self._positions(), False, False, 0)
-        self.jogpad = JogPad(panel, popups)
+        self.jogpad = JogPad(panel, popups, rotation_box=True)
         body.pack_start(self.jogpad, True, True, 0)
         body.pack_start(self._macros_section(), False, False, 0)
 

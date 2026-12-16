@@ -5,6 +5,7 @@ python3 ui/tests/test_screens.py
 Everything runs against comm.controllers.rts.fake.FakeController; nothing here is a test of the real machine.
 """
 import json
+import math
 import os
 import struct
 import sys
@@ -804,6 +805,140 @@ class ProbeToolsTests(unittest.TestCase):
         self.assertIsNone(m.run(0))
         rig.until(lambda: not rig.machine.busy)
         self.assertEqual(rig.fake.executed[-2:], ["G53G0Z0", "G53G0X0Y0"])
+
+
+class StockRotationTests(unittest.TestCase):
+    """Probe > Stock rotation (ui/stock_rotation.py, ProbePanel angle_*, RunPanel, MachinePanel)."""
+
+    def shared(self, rig):
+        rig.probe = ProbePanel(lambda: rig.machine, rig.store, rig.tools, rotation=rig.panel.rotation)
+        rig.run_panel = RunPanel(lambda: rig.machine, rig.store, rig.trash, clock=rig.clock,
+                                 panel=rig.panel)
+        return rig.panel.rotation
+
+    def measure(self, rig, deg_tan=0.00719):
+        """Two touches on the front edge of a conductive workpiece whose edge rises 0.00719 mm
+        per mm of X (about 0.412 deg)."""
+        p = rig.probe
+        p.angle_begin()
+        p.set_angle_edge("front")
+        p.set_source("workpiece")
+        for x in (20.0, 320.0):
+            face = 40.0 + x * deg_tan
+            rig.fake.contacts = {(1, +1): face}
+            rig.fake.mpos = [x, face - 12.0, -40.0, 0.0]
+            rig.until(lambda: rig.machine.status["state"] == P.MachState.IDLE)
+            self.assertIsNone(p.angle_touch())
+            rig.until(lambda: p.result is not None and not p.running())
+            self.assertTrue(p.result[0], p.result)
+
+    def test_measure_confirm_run_and_clear_on_new_xy_zero(self):
+        rig = Rig()
+        rot = self.shared(rig)
+        self.assertFalse(rot.active())
+        self.measure(rig)
+        self.assertEqual(rig.fake.sent(0x13), [])                 # no offset set by measuring
+        deg, span = rig.probe.angle_pending
+        self.assertAlmostEqual(deg, 0.412, 3)
+        self.assertAlmostEqual(span, 300.0, 0)
+        self.assertFalse(rot.active())                            # not until confirmed
+        rig.probe.angle_confirm()
+        self.assertTrue(rot.active())
+        self.assertFalse(rig.probe.angle_on)
+        self.assertEqual(rot.chip_text(), "↻ 0.412°")
+        self.assertEqual(rot.banner_text(), "Stock rotation accounted for: 0.412°")
+        # the loaded job is checked, previewed and run turned
+        self.assertIsNone(rig.run_panel.load(rig.write("a.nc", JOB)))
+        f = rig.run_panel.file
+        self.assertAlmostEqual(f.rotation, 0.412, 3)
+        self.assertAlmostEqual(f.toolpath.hi[1], 30.0 * math.cos(math.radians(0.412)) +
+                               50.0 * math.sin(math.radians(0.412)), 3)
+        self.assertFalse(rot.check(rig.machine))                  # same zero: kept
+        # Z zero keeps it, X zero clears it (and the dialog says so first)
+        self.assertIn("clears the stock rotation", rig.panel.confirm_text("zero", "X"))
+        self.assertNotIn("rotation", rig.panel.confirm_text("zero", "Z") or "")
+        rig.store.set("wcs_zero_prompt", False)                   # no prompt wanted: still asked
+        self.assertIn("clears the stock rotation", rig.panel.confirm_text("zero", "XY"))
+        rig.until(lambda: rig.panel._idle())
+        self.assertIsNone(rig.panel.zero("Z"))
+        rig.until(lambda: rig.panel._idle())
+        self.assertTrue(rot.active())
+        self.assertIsNone(rig.panel.zero("X"))
+        rig.until(lambda: rig.panel._idle())
+        self.assertFalse(rot.active())
+        rig.run_panel.tick()                                      # the job is checked again
+        self.assertEqual(rig.run_panel.file.rotation, 0.0)
+
+    def test_offset_changed_another_way_clears_with_a_reason(self):
+        rig = Rig()
+        rot = self.shared(rig)
+        rig.run(10)
+        rot.set(1.5, "left", 200.0, rig.machine.work_offset)
+        self.assertFalse(rot.check(rig.machine))
+        rig.fake.offset[1] += 5.0                                 # e.g. G10 L20 Y0 in MDI
+        rig.run(40)
+        self.assertTrue(rot.check(rig.machine))
+        self.assertIn("new X or Y zero", rot.last_cleared)
+
+    def test_xy_probe_clears_and_z_probe_keeps(self):
+        rig = Rig()
+        rot = self.shared(rig)
+        rig.run(10)
+        rot.set(0.3, "front", 300.0, rig.machine.work_offset)
+        rig.probe.set_mode("Z")
+        self.assertEqual(rig.probe.rotation_note(), "")
+        rig.fake.mpos = [100.0, 100.0, -20.0, 0.0]
+        rig.fake.contacts = {(2, -1): -30.0}
+        self.assertIsNone(rig.probe.start())
+        rig.until(lambda: rig.probe.result is not None)
+        self.assertTrue(rot.active())
+        rig.probe.set_mode("X")
+        self.assertIn("clears the stock rotation", rig.probe.rotation_note())
+
+    def test_large_angle_cancel_and_settings(self):
+        rig = Rig()
+        rot = self.shared(rig)
+        self.assertFalse(rot.is_large(1.9))
+        self.assertTrue(rot.is_large(-2.5))                       # probe.angle_warn default 2
+        self.measure(rig, deg_tan=0.1)                            # about 5.7 deg: still measured
+        self.assertTrue(rot.is_large(rig.probe.angle_pending[0]))
+        rig.probe.angle_reject()                                  # Cancel: nothing set, start over
+        self.assertFalse(rot.active())
+        self.assertEqual(rig.probe.angle_step(), 1)
+        rot.set(0.5, "front", 300.0, None)
+        rig.store.set("stock_rotation_enabled", False)            # Setup turns the feature off
+        self.assertEqual(rot.angle(), 0.0)
+        self.assertEqual(rot.chip_text(), "")
+        rig.store.set("stock_rotation_enabled", True)
+        self.assertEqual(rot.angle(), 0.5)
+
+    def test_step_jog_follows_only_with_the_checkbox(self):
+        rig = Rig()
+        rot = self.shared(rig)
+        rot.set(90.0, "front", 300.0, None)
+        self.assertEqual(rot.turn_step(1.0, 0.0), (1.0, 0.0))     # off by default
+        rot.jog_follows = True
+        x, y = rot.turn_step(1.0, 0.0)
+        self.assertAlmostEqual(x, 0.0, 6)
+        self.assertAlmostEqual(y, 1.0, 6)
+        rot.set(1.0, "front", 300.0, None)                        # a new angle resets it
+        self.assertFalse(rot.jog_follows)
+
+    def test_touches_too_close_say_so(self):
+        rig = Rig()
+        self.shared(rig)
+        p = rig.probe
+        p.angle_begin()
+        p.set_angle_edge("left")
+        p.set_source("workpiece")
+        for y in (50.0, 50.4):
+            rig.fake.contacts = {(0, +1): 30.0}
+            rig.fake.mpos = [18.0, y, -40.0, 0.0]
+            rig.until(lambda: rig.machine.status["state"] == P.MachState.IDLE)
+            self.assertIsNone(p.angle_touch())
+            rig.until(lambda: p.result is not None and not p.running())
+        self.assertIsNone(p.angle_pending)
+        self.assertIn("apart", p.result[1])
 
 
 class ToolModeTests(unittest.TestCase):

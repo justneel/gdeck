@@ -100,6 +100,65 @@ class LocalOffset(unittest.TestCase):
         self.assertIn("G52", errors(["G52 X1", "G10 L20 P0 X0"])[0])
 
 
+def rot(lines, deg=0.0):
+    p = rts_layer().translate_program(lines, ModalState(), rotation=deg)
+    return [s.text for s in p.source], [str(e) for e in p.errors]
+
+
+class Rotation(unittest.TestCase):
+    """G68 / G69 and the measured stock rotation (comm/gcode/rotation.py)."""
+
+    def test_stock_rotation_turns_positions_about_x0_y0(self):
+        out, err = rot(["G21 G90", "G0 X10 Y0", "G1 X10 Y10 F100", "G0 Z5", "G53 G0 Z0"], 90)
+        self.assertEqual(err, [])
+        self.assertEqual(out, ["G21 G90", "G0X0Y10", "G1X-10Y10F100", "G0 Z5", "G53 G0 Z0"])
+
+    def test_small_angle_and_a_line_with_only_x_moves_y_too(self):
+        out, _ = rot(["G0 X0 Y0", "G1 X300 F500"], 0.412)
+        self.assertEqual(out[1], "G1X299.9922Y2.1572F500")
+
+    def test_arc_centre_and_incremental_steps_turn_as_vectors(self):
+        out, err = rot(["G0 X10 Y10", "G2 X20 Y10 I5 J0", "G91 G1 X5", "G90"], 90)
+        self.assertEqual(err, [])
+        self.assertEqual(out[1:3], ["G2X-10Y20I0J5", "G91G1X0Y5"])
+
+    def test_inch_program(self):
+        self.assertEqual(rot(["G20", "G0 X1 Y0"], 90)[0], ["G20", "G0X0Y1"])
+
+    def test_g68_in_the_program_about_its_centre_until_g69(self):
+        out, err = rot(["G0 X10 Y0", "G68 X10 Y0 R90", "G1 X20 Y0", "G69", "G1 X20 Y0"])
+        self.assertEqual(err, [])
+        self.assertEqual(out, ["G0 X10 Y0", "G1X10Y10", "G1 X20 Y0"])
+
+    def test_g68_then_stock_rotation_on_top(self):
+        out, _ = rot(["G68 X10 Y0 R90", "G0 X20 Y0"], 90)
+        self.assertEqual(out, ["G0X-10Y10"])
+
+    def test_g52_offset_is_turned_too(self):
+        out, _ = rot(["G52 X5 Y0", "G0 X5 Y0"], 90)
+        self.assertEqual(out, ["G0X0Y10"])
+
+    def test_drill_cycle_holes_are_turned(self):
+        out, err = rot(["G0 X0 Y0 Z5", "G81 X10 Y0 Z-1 R1 F100", "G80"], 90)
+        self.assertEqual(err, [])
+        self.assertIn("G0X0Y10", out)
+
+    def test_refused_while_rotated(self):
+        self.assertIn("both X and Y", rot(["G0 X1"], 1)[1][0])
+        self.assertIn("G18", rot(["G0 X1 Y1", "G18 G2 X2 Z1 I1 K0"], 1)[1][0])
+        self.assertIn("G10", rot(["G0 X1 Y1", "G10 L20 P0 X0"], 1)[1][0])
+        self.assertIn("R, the angle", rot(["G68 X1"])[1][0])
+
+    def test_no_rotation_leaves_lines_alone(self):
+        self.assertEqual(rot(["G0 X1", "G18 G2 X2 Z1 I1 K0"])[0], ["G0 X1", "G18 G2 X2 Z1 I1 K0"])
+
+    def test_preview_follows_the_turned_job(self):
+        src = rts_layer().expand(["G0 X0 Y0", "G1 X100 Y0 F500"], rotation=90)
+        tp = build(src)
+        self.assertAlmostEqual(tp.hi[1], 100, 3)
+        self.assertAlmostEqual(tp.hi[0], 0, 3)
+
+
 class JobGcode(unittest.TestCase):
     MAC = {"start": ["M64 P2"], "tool_before": ["M65 P1"], "tool_after": ["M64 P1"],
            "end": ["G21 G53 G0 Z0"]}

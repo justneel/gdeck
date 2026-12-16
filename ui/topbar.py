@@ -12,6 +12,7 @@ from . import widgets as W  # noqa: E402
 class TopBar(Gtk.Box):
     default_exit = None          # set by the app: every bar gets the Exit button
     on_pill = None               # set by the app: called with the last view when the pill is tapped
+    rotation_text = None         # set by the app: () -> '↻ 0.412°' while a stock rotation is set, else ''
 
     def __init__(self, title=None, on_exit=None):
         super().__init__(spacing=18)
@@ -33,6 +34,10 @@ class TopBar(Gtk.Box):
             self.pack_end(W.button("Exit", on_exit, "seg", help=(
                 "Shut the touchscreen down, or reboot it (the start-up selector shows after a "
                 "reboot).")), False, False, 0)
+        # Stock rotation in use (Probe > Stock rotation): on every screen, next to Exit.
+        self.rot = W.label("", "rot-chip", xalign=0.5)
+        self.rot.set_no_show_all(True)
+        self.pack_end(self.rot, False, False, 0)
 
     def refresh(self, v, tool=""):
         """v: MachinePanel.view(); tool: e.g. "T3 · 41.2 mm"."""
@@ -45,6 +50,9 @@ class TopBar(Gtk.Box):
         W.set_class(self.pill, "blink", getattr(v, "blink", False))
         # Only the tool: "G54 · mm" left out (owner, 2026-11-24).
         self.info.set_text(tool or "")
+        rt = TopBar.rotation_text() if TopBar.rotation_text is not None else ""
+        self.rot.set_text(rt)
+        self.rot.set_visible(bool(rt))
 
     def _pill_tapped(self):
         if self._view is not None and TopBar.on_pill is not None:

@@ -297,6 +297,21 @@ least 3 mm wider than the bit. Tool diameter is optional (only the reported diam
 Result: "Hole center set as X0 Y0. Diameter X …, Y …". Fake controller only (`round_hole()` in
 `comm/tests/test_routines.py` simulates a round hole); air-cut test first.
 
+**Stock rotation** (2026-12-16, owner's design after a look at Centroid ProbeApp, Mach4, UCCNC,
+ioSender, PathPilot): a "Stock rotation" strip under the Probe button shows the angle (or None)
+with Clear and **Measure…**. Measure swaps the top panel for a guided measurement: four named
+edge buttons around a picture (back / front edge = Y touches, left / right = X touches, so wide
+and tall stock both work), probe block or workpiece, then **Touch 1** → jog along the edge →
+**Touch 2** (`comm/routines/angle.py` `EdgeTouch`: one X- or Y-only touch, records the position,
+sets nothing; block thickness and tool radius cancel). The angle is always confirmed (above
+`probe.angle_warn`, 2°, the card is a warning). Stored like a work offset (`stock_rotation` in the
+store, `ui/stock_rotation.py`): any new X or Y zero clears it, a new Z keeps it. Run re-checks the
+loaded job with it and runs it turned about X0 Y0 (rewritten on the Pi, `comm/gcode/rotation.py`);
+banner "Stock rotation accounted for: x°" with Clear (asks first); chip in the top bar.
+Probing, the DRO (machine axes) and joystick jog ignore it; step jog on the Machine screen has
+"Account for stock rotation" (off by default, reset when the angle changes). Setup → General →
+Probe → Stock rotation turns the whole thing off (default on). Fake controller only.
+
 **Spin the bit in reverse for X/Y probing** (ours, 2026-11-19; Setup → General → Probe,
 `probe_reverse_spin`, `probe_reverse_rpm` default 6000): for X, Y and Z and Hole center, the bit turns
 backwards (so it can't cut) **only during each X/Y search move** (coarse and fine). Spindle speed +

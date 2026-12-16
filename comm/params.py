@@ -67,6 +67,9 @@ PARAMS = (
     _p("probe.safe_z", 10.0, "mm", 0.0, 100.0, "Probing", "Height above the touched surface at the end",
        "Every probe run ends with the bit at least this far above what it touched: Z zero on a "
        "workpiece, the top of the probe block on a block (never lowered)."),
+    _p("probe.angle_warn", 2.0, "°", 0.1, 45.0, "Probing", "Stock rotation warning above",
+       "A measured stock rotation larger than this is shown as a warning (a touch may have missed "
+       "the edge). It can still be used."),
     _p("probe.unset_z_raise", 10.0, "mm", 0.0, 100.0, "Probing", "Lift at the end if Z isn't set",
        "X or Y alone with no Z zero set: the bit lifts this far from where it is at the end."),
     _p("probe.move_timeout", 5.0, "s", 1.0, 120.0, "Probing", "Short move time limit",

@@ -133,11 +133,15 @@ class Stick(Gtk.DrawingArea):
         cr.show_text(text)
 
 class JogPad(Gtk.Overlay):
-    """compact=True: smaller buttons and stick, for the Probe and tool-change screens."""
+    """compact=True: smaller buttons and stick, for the Probe and tool-change screens.
+    rotation_box=True (Machine screen only): while a stock rotation is set, Step mode shows an
+    "Account for stock rotation" checkbox (off by default, reset when the angle changes) that
+    turns X / Y steps with the stock. Joystick jogs never follow it (owner, 2026-12-16)."""
 
-    def __init__(self, panel, popups, compact=False, title="Jog"):
+    def __init__(self, panel, popups, compact=False, title="Jog", rotation_box=False):
         super().__init__()
         self.panel, self.popups, self.compact = panel, popups, compact
+        self.rotation_box = rotation_box
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         head = Gtk.Box(spacing=0)
         head.pack_start(W.label(title, "title"), False, False, 0)
@@ -192,7 +196,8 @@ class JogPad(Gtk.Overlay):
                     W.set_class(b, "stop", True)
                 else:
                     text, dx, dy = cell
-                    b = self._step_button(text, lambda dx=dx, dy=dy: self.panel.step(dx=dx, dy=dy),
+                    b = self._step_button(text, lambda dx=dx, dy=dy: self.panel.step(
+                                               dx=dx, dy=dy, follow_rotation=self.rotation_box),
                                            help=DIAG_HELP if dx and dy else AXIS_HELP % (
                                                "X" if dx else "Y"))
                     self.arrow_buttons.append(b)
@@ -215,6 +220,13 @@ class JogPad(Gtk.Overlay):
         self.arrow_buttons += [ap, am]
         pads.pack_start(self.a_col, False, False, 0)
         v.pack_start(pads, False, False, 0)
+        self.rot_check = Gtk.CheckButton(label="")
+        self.rot_check.connect("toggled", self._rot_toggled)
+        self.rot_check.set_no_show_all(True)
+        W.set_help(self.rot_check, "On: the X and Y arrows move along the stock's edges, turned by "
+                   "the measured stock rotation (each step moves X and Y a little). Off: along the "
+                   "machine's axes. Turns itself off when the angle changes.")
+        v.pack_start(self.rot_check, False, False, 0)
 
         v.pack_start(W.label("Step size", "colhead"), False, False, 0)
         self.dist_row = Gtk.Box(spacing=10, homogeneous=True)
@@ -266,6 +278,10 @@ class JogPad(Gtk.Overlay):
         for m, b in self.mode_btns.items():
             W.set_class(b, "selected", m == mode)
 
+    def _rot_toggled(self, b):
+        if not getattr(self, "_rot_refreshing", False):
+            self.panel.rotation.jog_follows = b.get_active()
+
     def _set_speed(self, i):
         self.panel.set_speed_level(i)
         self.refresh()
@@ -304,6 +320,14 @@ class JogPad(Gtk.Overlay):
         rotary = any(r.axis == "A" for r in v.rows)
         self.a_col.set_visible(rotary)
         self.a_stick.set_visible(rotary)
+        rot = self.panel.rotation
+        show = self.rotation_box and rot.active()
+        if show:
+            self._rot_refreshing = True
+            self.rot_check.set_label("Account for stock rotation (%s)" % rot.fmt(rot.angle()))
+            self.rot_check.set_active(rot.jog_follows)
+            self._rot_refreshing = False
+        self.rot_check.set_visible(show)
         self.jog_note.set_text(v.jog_note)
         self.jog_note.set_visible(bool(v.jog_note))
 

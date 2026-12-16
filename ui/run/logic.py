@@ -36,6 +36,7 @@ from comm.state import ToolChangeMode
 from ..card import Prompt
 from comm.gcode.preprocess import ABORT_KEY
 from ..gcode_edit import resolve_job_gcode
+from ..stock_rotation import StockRotation
 from ..tooling import Tooling
 
 MM_PER_IN = 25.4
@@ -77,6 +78,7 @@ class Loaded:
     rapids: bool = False               # loaded with "Restore rapid moves" (lines are the result)
     rapids_result: object = None       # comm.gcode.rapids.Rapids, or None
     rapids_error: str = None           # why rapids couldn't be restored
+    rotation: float = 0.0              # stock rotation (degrees) it was checked and previewed with
 
 
 class RunPanel:
@@ -96,6 +98,8 @@ class RunPanel:
         self.last_result = None            # 'complete' | 'aborted' | 'error'
         self.toolchange = None             # ManualToolChange routine while one runs
         self.tooling = Tooling(store)
+        # Probe > Stock rotation (shared with the Machine / Probe screens through the panel)
+        self.rotation = getattr(panel, "rotation", None) or StockRotation(store)
         self.delete_after_run = bool(store.get("delete_after_run"))
         self.on_change = lambda: None      # the screen sets this (loaded file changed)
         self._spindle_prompted = None
@@ -172,20 +176,34 @@ class RunPanel:
     def _check(self, path, lines):
         m = self.machine
         macros, problems = resolve_job_gcode(self.store.get("job_gcode"))
+        rot = self.rotation.angle()
         if m is not None:
-            prog = m.check_program(lines, macros=macros)
+            prog = m.check_program(lines, macros=macros, rotation=rot)
             layer = m.gcode
         else:
             from comm.gcode import ModalState
             layer = gcode_layer(self.store)
-            prog = layer.translate_program(lines, ModalState(), macros=macros)
+            prog = layer.translate_program(lines, ModalState(), macros=macros, rotation=rot)
         vel = self.store.get("axis_velocity")
-        # the preview and the travel check see what really runs: job G-code, drill cycles, G52
-        src = prog.source if prog.source is not None else layer.expand(lines, macros)
+        # the preview and the travel check see what really runs: job G-code, drill cycles, G52,
+        # G68 and the stock rotation
+        src = prog.source if prog.source is not None else layer.expand(lines, macros, rotation=rot)
         tp = build(src, rapid_mm_min=min(vel[0], vel[1]), total=len(lines))
         errors = [GcodeError(p) for p in problems] + list(prog.errors)
         return Loaded(path, os.path.basename(path), lines, tp, errors, tp.tools,
-                      operations(lines))
+                      operations(lines), rotation=rot)
+
+    def _watch_rotation(self):
+        """The stock rotation changed (measured, cleared, turned off) since the file was checked:
+        check it again, so the preview, the travel check and the job all use the new one."""
+        f = self.file
+        if f is None or self.running() or abs(f.rotation - self.rotation.angle()) < 1e-9:
+            return False
+        new = self._check(f.path, f.lines)
+        new.rapids, new.rapids_result, new.rapids_error = f.rapids, f.rapids_result, f.rapids_error
+        self.file = new
+        self.on_change()
+        return True
 
     def unload(self):
         if not self.running():
@@ -572,6 +590,7 @@ class RunPanel:
 
     def start(self, from_line=1):
         """Returns None or a message. Moves the machine: air-cut test with the spindle unplugged."""
+        self._watch_rotation()             # checked (errors, travel) with the rotation that runs
         ok, why = self.can_start()
         if not ok:
             return why
@@ -583,7 +602,7 @@ class RunPanel:
             # from the last job must not carry over.
             self.machine.reset_overrides()
             self.machine.run(self.file.lines, start_line=from_line, skip=self.debug_skip(),
-                             macros=self.job_macros())
+                             macros=self.job_macros(), rotation=self.file.rotation)
         except (GcodeError, RuntimeError) as e:
             return str(e)
         self.started_at, self.ended_at = self.clock(), None
@@ -865,6 +884,7 @@ class RunPanel:
         now = self.clock()
         self._run_abort_gcode(now)
         self._watch_file(now)
+        self._watch_rotation()
         last, self._tick_at = self._tick_at, now
         if last is None or not self.running():
             return

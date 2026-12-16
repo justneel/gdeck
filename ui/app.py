@@ -236,7 +236,7 @@ class App:
         self._autohome_label = None
         self.run = RunPanel(machine, self.store, self.trash, panel=self.panel)
         self.tools = ToolsPanel(machine, self.store)
-        self.probe = ProbePanel(machine, self.store, self.tools)
+        self.probe = ProbePanel(machine, self.store, self.tools, rotation=self.panel.rotation)
         self.macros = Macros(self.store, machine, F.job_dir())
 
         tool_text = self._tool_text
@@ -249,6 +249,7 @@ class App:
         # screen's Home all button (owner, 2026-12-02).
         TopBar.on_pill = lambda v: (self.machine_screen.ask_home("all")
                                     if v.state == "Not homed" else None)
+        TopBar.rotation_text = self.panel.rotation.chip_text
         self.run_screen = RunScreen(self.run, self.panel, self.popups,
                                     on_files=self._files_from_run, tool_text=tool_text)
         self.probe_screen = ProbeScreen(self.probe, self.panel, self.popups, tool_text=tool_text)
@@ -788,6 +789,9 @@ class App:
         self._autohome_popup, self._autohome_label = None, None
 
     def _refresh(self):
+        # a new X / Y work offset (any way it was set) ends the stock rotation
+        if self.panel.rotation.check(self.conn.machine):
+            self._rotation_cleared()
         self.run.tick()                  # tool run time, whatever screen is shown
         self._idle_tick()
         self._autohome_tick()
@@ -805,6 +809,15 @@ class App:
                 self.run.current_prompt().kind in ("toolchange", "load", "reload"):
             self.show("run")
         return True
+
+    def _rotation_cleared(self):
+        """The stock rotation ended because the X / Y work offset changed: say so once."""
+        rot = self.panel.rotation
+        if rot.last_cleared and self.popups.current is None:
+            self.popups.message("Stock rotation cleared", rot.last_cleared + " The stock rotation "
+                                "belongs to the old zero, so jobs run as in the file again. "
+                                "Measure it again in Probe → Stock rotation if you need it.")
+            rot.last_cleared = ""
 
     def quit(self, code):
         self.exit_code = code

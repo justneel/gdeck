@@ -318,6 +318,83 @@ def main():
     checks.append(("hole center ok", bool(app.probe.result and app.probe.result[0])))
     app.probe.set_mode("XYZ")
 
+    # Stock rotation (owner, 2026-12-16)
+    app.probe.set_mode("Z")
+    settle(app)
+    shown = ps.axes_mode
+    ps.axes_btn.clicked()                       # not picked: the first tap picks what it shows
+    settle(app)
+    checks.append(("drop-down first tap picks it", app.probe.mode == shown and
+                   app.popups.current is None))
+    app.probe.set_mode("XYZ")
+    app.probe.set_source("block")
+    settle(app)
+    snap(win, "45_probe_rotation_strip")
+    checks.append(("rotation strip shown", ps.rot_strip.get_mapped()))
+    ps.rot_measure.clicked()
+    settle(app)
+    snap(win, "46_angle_front_block")
+    checks.append(("measure panel replaces zeroing", ps.angle_box.get_mapped() and
+                   not ps.setup_box.get_mapped()))
+    ps.edge_btns["left"].clicked()
+    settle(app)
+    snap(win, "46b_angle_left_block")
+    ps.edge_btns["front"].clicked()
+    ps.angle_src_btns["workpiece"].clicked()
+    fake.mpos = [260.0, 150.0, -45.0, 0.0]
+    fake.contacts = {(1, +1): 162.0}
+    ps.start_btn.clicked()
+    wait(app, lambda: app.probe.result is not None and not app.probe.running(), 40)
+    settle(app)
+    snap(win, "47_angle_touch2")
+    wait(app, lambda: app.conn.machine.status["state"] == P.MachState.IDLE, 10)
+    fake.mpos = [560.0, 152.157, -45.0, 0.0]
+    fake.contacts = {(1, +1): 164.157}
+    ps.start_btn.clicked()
+    wait(app, lambda: app.probe.angle_pending is not None, 40)
+    settle(app)
+    snap(win, "48_angle_confirm")
+    use = button_labelled(app.popups.current, "Use 0.412°")
+    checks.append(("angle confirm dialog", use is not None))
+    use.clicked()
+    settle(app)
+    snap(win, "49_probe_rotation_set")
+    checks.append(("rotation set", abs(app.panel.rotation.angle() - 0.412) < 0.001))
+    # a large one: warning card, Cancel keeps the old angle
+    ps.rot_measure.clicked()
+    wait(app, lambda: app.conn.machine.status["state"] == P.MachState.IDLE, 10)
+    for x, face in ((260.0, 162.0), (460.0, 182.0)):
+        wait(app, lambda: app.conn.machine.status["state"] == P.MachState.IDLE, 10)
+        fake.mpos = [x, face - 12.0, -45.0, 0.0]
+        fake.contacts = {(1, +1): face}
+        ps.start_btn.clicked()
+        wait(app, lambda: not app.probe.running() and app.probe.result is not None, 40)
+    settle(app)
+    snap(win, "48b_angle_large_warning")
+    anyway = button_labelled(app.popups.current, "Use 5.711° anyway")
+    checks.append(("large angle warns", anyway is not None and
+                   anyway.get_style_context().has_class("warn-yes")))
+    button_labelled(app.popups.current, "Cancel").clicked()
+    ps.stop_btn.clicked()                       # Cancel the measurement
+    settle(app)
+    checks.append(("cancel keeps the old angle", abs(app.panel.rotation.angle() - 0.412) < 0.001
+                   and not app.probe.angle_on))
+    app.show("run")
+    settle(app, 0.5)
+    snap(win, "49b_run_rotation_banner")
+    checks.append(("run banner", app.run_screen.rot_banner.get_mapped() and
+                   app.run_screen.rot_text.get_text() == "Stock rotation accounted for: 0.412°"))
+    app.run_screen.rot_clear.clicked()
+    settle(app)
+    snap(win, "49c_run_clear_confirm")
+    button_labelled(app.popups.current, "Keep it").clicked()
+    app.show("machine")
+    settle(app)
+    snap(win, "49d_machine_step_rotation_box")
+    checks.append(("jog checkbox on Machine", app.machine_screen.jogpad.rot_check.get_mapped()))
+    checks.append(("no jog checkbox on Probe", not ps.jogpad.rot_check.get_visible()))
+    app.panel.rotation.clear()
+
     # Tools (a tool with cutting time: Reset time button)
     app.run.tooling.add_run_time(2, 3 * 3600 + 12 * 60)
     app.show("tools")

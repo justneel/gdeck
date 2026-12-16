@@ -188,20 +188,23 @@ class GcodeLayer:
             return [actions.Line("T%d" % int(block.words["T"])), actions.Line("M6")]
         return [actions.Line(block.clean)]
 
-    def expand(self, lines, macros=None):
-        """The program as it will run: job G-code added, drill cycles / G52 rewritten. [Src]"""
-        return preprocess.expand(lines, self.rewriters, self.dialect, macros)
+    def expand(self, lines, macros=None, rotation=0.0):
+        """The program as it will run: job G-code added, drill cycles / G52 / G68 rewritten,
+        turned by `rotation` degrees about X0 Y0 (measured stock rotation). [Src]"""
+        return preprocess.expand(lines, self.rewriters, self.dialect, macros, rotation=rotation)
 
-    def translate_program(self, lines, state, skip=(), macros=None):
+    def translate_program(self, lines, state, skip=(), macros=None, rotation=0.0):
         """Whole program up front (LinuxCNC-style preflight): collects every error, so a job never
         starts with a line that can't run. `state` is not modified; the result has end_state.
         skip: M codes left out of every line (Setup > Debug: no spindle, no coolant / M8 M9).
-        macros: job G-code (preprocess.MACRO_KEYS -> lines), added around the file's lines."""
+        macros: job G-code (preprocess.MACRO_KEYS -> lines), added around the file's lines.
+        rotation: measured stock rotation, degrees counter-clockwise about X0 Y0 (comm/gcode/rotation.py)."""
         st = state.copy()
         prog = Program()
         skip = set(skip)
         last_comment = ""                  # a comment-only line just before an M0 is its message
-        prog.source = preprocess.expand(lines, self.rewriters, self.dialect, macros, start=st)
+        prog.source = preprocess.expand(lines, self.rewriters, self.dialect, macros, start=st,
+                                        rotation=rotation)
         for src in prog.source:
             n, text, b = src.n, src.text, src.block
             label = (src.where + ": ") if src.where else ""

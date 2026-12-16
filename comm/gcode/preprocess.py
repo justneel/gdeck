@@ -9,6 +9,9 @@ expand(lines, ...) -> [Src]: the program as it will really run, one entry per li
     a line they claim is replaced by the plain G-code they return; `continues(block, track)` lets
     a modal one (canned cycles) take later lines too; `post(block, track)` sees every outgoing line
     and may return a changed one (G52 shifts positions).
+  - rotation (G68 in the file, and/or a measured stock rotation passed as `expand(rotation=)`)
+    is applied last, after every post (`comm/gcode/rotation.py`): file G68 about its centre,
+    then the stock rotation about X0 Y0, counter-clockwise positive.
 Every Src keeps the file line it came from (`n`: the N number on the wire, so CURRENT_LINE and
 progress follow the file). The same expansion feeds the toolpath (preview, size, travel check), so
 the preview shows what really runs.
@@ -19,6 +22,7 @@ drill cycles need (start height, current X/Y).
 from dataclasses import dataclass, field
 
 from . import ngc
+from . import rotation as rotmod
 from .block import Block, GcodeError, _code, parse
 from .state import WCS_CODES
 
@@ -51,6 +55,8 @@ class Track:
     motion: str = None                     # modal G0..G3
     pos: list = field(default_factory=lambda: [None, None, None])    # program coordinates, mm
     local: list = field(default_factory=lambda: [0.0, 0.0, 0.0])     # G52 offset, mm
+    rot: tuple = None                      # program's G68: (centre X mm, centre Y mm, degrees)
+    stock: float = 0.0                     # measured stock rotation, degrees about X0 Y0
     cycle: dict = None                     # active canned cycle (extensions/canned_cycles.py)
     retract: str = "G98"                   # G98 / G99
 
@@ -152,10 +158,12 @@ def _codes_of(text):
             if it[0] == "word" and it[1] in "GM" and it[2][0] == "num"]
 
 
-def expand(lines, rewriters=None, dialect=None, macros=None, start=None):
+def expand(lines, rewriters=None, dialect=None, macros=None, start=None, rotation=0.0):
     """lines: the program's text lines. rewriters: {code: extension module with REWRITE}.
     macros: {"start" | "tool_before" | "tool_after" | "end": [lines]} (job G-code). -> [Src]
     start: the modal state the program starts in (ModalState), default mm / G90 / G54.
+    rotation: measured stock rotation in degrees (counter-clockwise, about X0 Y0) applied to every
+    move (comm/gcode/rotation.py); 0 = none.
     For firmware without NGC (dialect.ngc false) #parameters / [expressions] are worked out here
     (comm/gcode/ngc.py); a line only known while running becomes a Src with `deferred`."""
     rewriters = rewriters or {}
@@ -164,6 +172,7 @@ def expand(lines, rewriters=None, dialect=None, macros=None, start=None):
     modal = [m for m in mods if hasattr(m, "continues")]
     macros = {k: [t for t in (macros or {}).get(k) or [] if t.strip()] for k in MACRO_KEYS}
     tr = Track()
+    tr.stock = float(rotation or 0.0)
     if start is not None:
         tr.units, tr.distance, tr.plane = start.units, start.distance, start.plane
         tr.wcs, tr.feed = start.wcs, start.feed
@@ -185,6 +194,8 @@ def expand(lines, rewriters=None, dialect=None, macros=None, start=None):
             err = "a drill cycle can't use values only known while the job runs"
         elif any(tr.local) and any(a in later or a in known for a in "XYZ"):
             err = "values only known while the job runs can't be used while a G52 offset is set"
+        elif rotmod.active(tr) and any(a in later or a in known for a in "XYIJ"):
+            err = "values only known while the job runs can't be used while the stock is rotated"
         shape = Block(source=text, codes=codes, words=known)
         if err:
             out.append(Src(n, text, where, shape, error=err))
@@ -223,6 +234,13 @@ def expand(lines, rewriters=None, dialect=None, macros=None, start=None):
                 return
             if new is not None and new != text:
                 text, b = new, _parse(new, n)
+        try:
+            new = rotmod.rotate_line(b, tr)
+        except GcodeError as e:
+            out.append(Src(n, text, where, b, error=e.msg))
+            return
+        if new is not None and new != text:
+            text, b = new, _parse(new, n)
         out.append(Src(n, text, where, b))
 
     def feed(n, text, where):
