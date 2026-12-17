@@ -358,6 +358,8 @@ No ATC in this version; the tool setter is supported. Setup > Tool > Manual Tool
     instead of "T3" (top bar, Tools, tool-change card, Run file card), and a diameter. Change tool
     on the Tools screen lists the table by name (+ "Other tool number…"). A program's `M6 T3` with
     T3 already in is skipped.
+    Top bar (owner, 2026-12-17): every tracked field, like the rest of the UI:
+    "T3  ·  1/4 downcut  ·  ⌀6.35 mm".
   - *Only the new bit's diameter*, from a list set right there (Add / edit / Delete, shown in display
     units, stored in mm). The card's "change" step shows one button per diameter; it always runs,
     even for the same diameter. Every M6 runs the change (tool numbers aren't tracked). Top bar:

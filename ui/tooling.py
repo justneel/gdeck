@@ -244,12 +244,13 @@ class Tooling:
         return "Unknown tool"
 
     def current_text(self, imperial):
-        """For the top bar: '1/4 downcut', 'T3', '⌀6.35 mm', 'no tool', '' (nothing tracked)."""
+        """For the top bar: every tracked field like the rest of the UI ('T3  ·  downcut  ·  ⌀6.35 mm',
+        owner 2026-12-17), 'Unknown 1/4" tool', 'no tool', '' (nothing tracked)."""
         if not self.tracks_any():
             return ""
         n = self.current_tool()
         if n:
-            return self.label(n, imperial)
+            return self.full_label(n, imperial)
         return self.unknown_text(imperial) if self.is_unknown() else "no tool"
 
     def can_save_diameter(self):
