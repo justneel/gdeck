@@ -352,7 +352,7 @@ def main():
     ps.edge_btns["front"].clicked()
     ps.angle_src_btns["workpiece"].clicked()
     fake.mpos = [260.0, 150.0, -45.0, 0.0]
-    fake.contacts = {(1, +1): 162.0, (2, -1): -1000.0}
+    fake.contacts = {(1, +1): 162.0}
     ps.start_btn.clicked()
     settle(app)
     snap(win, "46e_angle_touch_animation")
@@ -364,7 +364,7 @@ def main():
     snap(win, "47_angle_touch2")
     wait(app, lambda: app.conn.machine.status["state"] == P.MachState.IDLE, 10)
     fake.mpos = [560.0, 152.157, -45.0, 0.0]
-    fake.contacts = {(1, +1): 164.157, (2, -1): -1000.0}
+    fake.contacts = {(1, +1): 164.157}
     ps.start_btn.clicked()
     settle(app)
     button_labelled(app.popups.current, "Touch 2").clicked()
@@ -383,7 +383,7 @@ def main():
     for x, face in ((260.0, 162.0), (460.0, 182.0)):
         wait(app, lambda: app.conn.machine.status["state"] == P.MachState.IDLE, 10)
         fake.mpos = [x, face - 12.0, -45.0, 0.0]
-        fake.contacts = {(1, +1): face, (2, -1): -1000.0}
+        fake.contacts = {(1, +1): face}
         ps.start_btn.clicked()
         settle(app)
         button_labelled(app.popups.current, "Touch %d" % app.probe.angle_step()).clicked()

@@ -830,36 +830,26 @@ class StockAngleTests(unittest.TestCase):
                 self.assertAlmostEqual(dist, 300.0 / math.cos(math.radians(0.5)), 1)
                 self.assertEqual(fc.sent(0x13), [], (source, edge))
 
-    def test_above_the_top_lowers_first_and_stops_if_over_the_stock(self):
-        """Z set and the bit above the workpiece: down to probe.workpiece_depth below the top with
-        a guarded move, then the search. Touching on the way down fails the run."""
+    def test_above_the_top_lowers_first_without_probing_z(self):
+        """Z set and the bit above the workpiece: a plain move down to probe.workpiece_depth
+        below the top (no G38 in Z), then the Y search from there."""
         from comm.routines.angle import EdgeTouch
         from comm.routines.probing import z_zero_of
-        for over_stock in (False, True):
-            m, fc, clock, ev, s = rig()
-            fc.homed = [True] * 4
-            fc.offset = [0.0, 0.0, -60.0, 0.0]
-            m.work_offset = tuple(fc.offset)          # as the next offsets poll reports it
-            zero = z_zero_of(m)
-            self.assertIsNotNone(zero)
-            # beside the edge nothing is under the bit (the fake's default is a contact after
-            # probe_travel): put the "floor" far below
-            fc.contacts = {(1, +1): 150.0, (2, -1): zero - 500.0}
-            if over_stock:
-                fc.contacts[(2, -1)] = zero
-            fc.mpos = [200.0, 140.0, zero + 20.0, 0.0]
-            r = EdgeTouch(s, "front", "workpiece", 6.0)
-            run(m, clock, lambda: m.status["state"] == P.MachState.IDLE)
-            m.run_routine(r)
-            run(m, clock, lambda: m.routine is None)
-            if over_stock:
-                self.assertFalse(done(ev)[-1]["ok"])
-                self.assertIn("way down", done(ev)[-1]["message"])
-                self.assertIsNone(r.touch)
-            else:
-                self.assertTrue(done(ev)[-1]["ok"], done(ev))
-                self.assertAlmostEqual(r.touch[1], 150.0, 3)
-                self.assertAlmostEqual(r.touch[2], zero - 8.0, 3)
+        m, fc, clock, ev, s = rig()
+        fc.homed = [True] * 4
+        fc.offset = [0.0, 0.0, -60.0, 0.0]
+        m.work_offset = tuple(fc.offset)          # as the next offsets poll reports it
+        zero = z_zero_of(m)
+        self.assertIsNotNone(zero)
+        fc.contacts = {(1, +1): 150.0, (2, -1): zero}   # a Z probe would stop on the top
+        fc.mpos = [200.0, 140.0, zero + 20.0, 0.0]
+        r = EdgeTouch(s, "front", "workpiece", 6.0)
+        run(m, clock, lambda: m.status["state"] == P.MachState.IDLE)
+        m.run_routine(r)
+        run(m, clock, lambda: m.routine is None)
+        self.assertTrue(done(ev)[-1]["ok"], done(ev))
+        self.assertAlmostEqual(r.touch[1], 150.0, 3)
+        self.assertAlmostEqual(r.touch[2], zero - 8.0, 3)   # past the top: Z wasn't probed
 
     def test_below_the_top_or_z_unset_does_not_lower(self):
         from comm.routines.angle import EdgeTouch

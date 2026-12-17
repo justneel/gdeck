@@ -964,8 +964,8 @@ class StockRotationTests(unittest.TestCase):
         x1, y1, _ = p.angle_pts[1]
         self.assertAlmostEqual(y1, 50.0, 3)
         # position 2 at the right end of the front edge, 1.5 mm further back; the bit starts
-        # 20 mm above the top (Z0 at -40), so it goes down first (nothing under it)
-        rig.fake.contacts = {(1, +1): 51.5, (2, -1): -1000.0}
+        # 20 mm above the top (Z0 at -40), so it goes down first (a plain move)
+        rig.fake.contacts = {(1, +1): 51.5}
         rig.fake.mpos = [x1 + 400.0, 40.0, -20.0, 0.0]
         rig.run(10)
         self.assertTrue(p.angle_lowers())
