@@ -76,6 +76,7 @@ class EdgeTouch(Probing):
                          reverse_rpm=reverse_rpm)
         self.edge = edge
         self.touch = None
+        self.lower_first = True     # above the surface: down first, like X, Y and Z (2026-12-17)
 
     def set_axis(self, axis, value):
         """Called where Probing would set the work offset: keep the touch point instead."""

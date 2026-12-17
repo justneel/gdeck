@@ -34,7 +34,8 @@ from comm.state import REVERSIBLE
 from comm.state import MANUAL_OK
 from comm.routines import EdgeTouch, HoleCenter, Probing
 from comm.routines.angle import EDGES, EDGE_NAMES, corner_edges, edge_angle, edge_axis
-from comm.routines.probing import CORNERS
+from comm.routines.probing import CORNERS, single_lower_to
+from comm.routines.probing import plan as probing_plan
 
 from .. import features
 from . import sequence as seqmod
@@ -347,12 +348,23 @@ class ProbePanel:
         side = {"front": "F", "back": "B", "left": "L", "right": "R"}[self.angle_edge]
         return side + end if edge_axis(self.angle_edge) == "Y" else end + side
 
+    def angle_lowers(self):
+        """True when Touch will first lower the bit (it is above the top of what it touches and
+        Z is set), as the route animation then shows."""
+        m = self.machine
+        if m is None:
+            return False
+        plan = probing_plan(self.source, self.angle_corner(), self.store.get("probe_dimensions"),
+                            self.store)
+        return single_lower_to(m, plan, float(m.status["mpos"][2])) is not None
+
     def angle_sequence(self):
         """The route Touch will drive, for the confirmation's animation: an X only / Y only
         touch at the position's end of the edge. Nothing is set, so no zero is drawn."""
         dia = self.tool_diameter()[0] or 6.35
         seq = seqmod.build(edge_axis(self.angle_edge), self.source, self.angle_corner(), dia,
-                           self.store.get("probe_dimensions"), settings=self.store)
+                           self.store.get("probe_dimensions"), settings=self.store,
+                           lower_first=self.angle_lowers())
         seq.origin = None
         return seq
 

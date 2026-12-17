@@ -118,9 +118,10 @@ def _timeline(seq):
     seq.total = t
 
 
-def build(mode, source, corner, tool_dia, dims, hole_dia=0.0, settings=None):
+def build(mode, source, corner, tool_dia, dims, hole_dia=0.0, settings=None, lower_first=False):
     """mode: XYZ / X / Y / Z / HOLE. dims: the probe block [x, y, thickness] (mm). settings:
-    the store, for the Setup > Parameters values the routine uses (comm.params)."""
+    the store, for the Setup > Parameters values the routine uses (comm.params). lower_first
+    (X / Y only): the bit starts above the top and goes down `lower` below it first."""
     def P(key):
         return PARAMS.value(key, settings)
     SAFE_Z, side, clear = P("probe.safe_z"), P("probe.side_backoff"), P("probe.xy_clearance")
@@ -226,20 +227,27 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0, settings=None):
         seq.steps = [("Z", "top"), ("X", "face"), ("Y", "face")]
         seq.origin = (0.0, 0.0, top)
     else:
-        zl = max(top - 6.0, -THICK + 4.0)
+        zl = top - lower if lower_first else max(top - 6.0, -THICK + 4.0)
+
+        def begin(x, y):
+            if lower_first:
+                b.start((x, y, top + START_HEIGHT))
+                b.go("Z", (x, y, zl))
+            else:
+                b.start((x, y, zl))
         if mode == "X":
             ypos = iy * (yd / 2.0 if block else 25.0)
-            b.start((ctr_x - dx * 16, ypos, zl))
+            begin(ctr_x - dx * 16, ypos)
             b.go("X", (ctr_x, ypos, zl), (face_x, ypos, zl))
             b.go("X", (ctr_x - dx * side, ypos, zl))
             b.go("X", (ctr_x - dx * side, ypos, max(zl, top + SAFE_Z)))
         else:
             xpos = ix * (xd / 2.0 if block else 25.0)
-            b.start((xpos, ctr_y - dy * 16, zl))
+            begin(xpos, ctr_y - dy * 16)
             b.go("Y", (xpos, ctr_y, zl), (xpos, face_y, zl))
             b.go("Y", (xpos, ctr_y - dy * side, zl))
             b.go("Y", (xpos, ctr_y - dy * side, max(zl, top + SAFE_Z)))
-        seq.steps = [(mode, "face")]
+        seq.steps = ([("Z", "down")] if lower_first else []) + [(mode, "face")]
         seq.origin = None
     _timeline(seq)
     return seq

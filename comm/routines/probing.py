@@ -17,9 +17,12 @@ only, coarse and fine; the spindle goes off the moment the probe touches, and th
 for it to stop before returning to the start height. Never during the Z touch.
 
 Mode "X" or "Y" probes one axis only (the bit is put beside the face, at the height to touch
-it): no Z touch, no raise / lower / out moves, just the coarse + fine search toward the face,
+it): no Z touch, no raise / out moves, just the coarse + fine search toward the face,
 the axis set, a 5 mm back-off, then the same raise to probe.safe_z. The side comes from the corner (its X or Y half).
 If Z isn't set (Z work offset 0 or unknown) it lifts probe.unset_z_raise (10 mm) from where it is instead.
+With lower_first (stock-rotation touches, comm/routines/angle.py) and Z set, a bit still above
+the top of what it touches first goes down to `lower` below that top with a G38.3 at the coarse
+speed: a touch on the way fails the run (it was over the workpiece / block, not beside it).
 
 No rotary (A-axis) probing.
 CHANGES MOTION AND OFFSETS: air-cut test with the spindle unplugged before real use.
@@ -55,6 +58,27 @@ def plan(source, corner, probe_dims, settings=None):
                 z_set=float(probe_dims[2]), lower=PARAMS.value("probe.block_depth", settings))
 
 
+def z_zero_of(machine):
+    """Machine Z of work Z0 for `machine`, or None when Z isn't set (Z work offset 0 / unknown)."""
+    off = getattr(machine, "work_offset", None)
+    if off is None or abs(float(off[2])) < 1e-6:
+        return None
+    return float(off[2]) + float(getattr(machine, "tool_offset", 0.0) or 0.0)
+
+
+def single_lower_to(machine, p, z_now):
+    """One-axis touches that lower first (lower_first): the machine Z to go down to before the
+    search, `p["lower"]` below the top of what is touched (the workpiece, or the block's top), as
+    the X, Y and Z run does; None when Z isn't set or the bit isn't above that top already."""
+    zero = z_zero_of(machine)
+    if zero is None:
+        return None
+    top = zero + p["z_set"]
+    if z_now <= top + 0.05:
+        return None
+    return top - p["lower"]
+
+
 class Probing(Routine):
     NAME = "probing"
     SYSTEM_MODE = P.SystemMode.PROBING
@@ -78,6 +102,9 @@ class Probing(Routine):
         self.shifts = {}                      # axis -> new work position minus the old, mm
         self.results = {}                     # axis -> value set (G10 L20)
         self.touches = {}                     # axis -> machine (x, y, z) where the bit touched
+        # one axis only: when the bit starts above the top of what it touches, go down first
+        # (a guarded G38.3: touching anything on the way stops it), like X, Y and Z
+        self.lower_first = False
 
     def on_event(self, kind, **info):
         if kind == "probe":
@@ -110,6 +137,13 @@ class Probing(Routine):
         self.probe_result = None
         self.enter_mode()         # probe_to / probe_by then send the G38.3 line
 
+    def machine_z_zero(self):
+        """Machine Z of work Z0 (the workpiece's top), or None when Z isn't set (Z offset 0 /
+        unknown). This run's own Z touch first."""
+        if self.z_zero is not None:
+            return self.z_zero
+        return z_zero_of(self.m)
+
     def set_axis(self, axis, value):
         self.touches["XYZ"[axis]] = tuple(float(v) for v in self.mpos[:3])
         value = round(float(value), 3)
@@ -141,6 +175,23 @@ class Probing(Routine):
             if self.need_pos():
                 return
             self.m.set_tool_diameter(self.td())
+            target = single_lower_to(self.m, p, mp[2]) if self.lower_first else None
+            if target is not None:
+                self.status = "Lowering beside the edge"
+                self.arm()
+                self.probe_to(mp[0], mp[1], target, coarse)
+                self.set_timeout(abs((mp[2] - target) / (coarse / 60.0)) + 2, "Failed to lower Z")
+                self.state = "WAIT_LOWER_SINGLE"
+                return
+            self.state = "START_COARSE_X" if self.mode == "X" else "START_COARSE_Y"
+        elif st == "WAIT_LOWER_SINGLE":
+            if self.probe_result is None:
+                return
+            if self.probe_result:
+                self.fail("Touched something on the way down: put the bit beside the edge "
+                          "(or the block), not over it.")
+                return
+            self.stale_pos()
             self.state = "START_COARSE_X" if self.mode == "X" else "START_COARSE_Y"
 
         # ---------------------------------------------------------------- Z

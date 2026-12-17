@@ -826,7 +826,7 @@ class StockRotationTests(unittest.TestCase):
         for x in (20.0, 320.0):
             face = 40.0 + x * deg_tan
             rig.fake.contacts = {(1, +1): face}
-            rig.fake.mpos = [x, face - 12.0, -40.0, 0.0]
+            rig.fake.mpos = [x, face - 12.0, -58.0, 0.0]   # below Z0 (-50): no lowering
             rig.until(lambda: rig.machine.status["state"] == P.MachState.IDLE)
             self.assertIsNone(p.angle_touch())
             rig.until(lambda: p.result is not None and not p.running())
@@ -963,14 +963,19 @@ class StockRotationTests(unittest.TestCase):
         self.assertTrue(seq.contacts())
         x1, y1, _ = p.angle_pts[1]
         self.assertAlmostEqual(y1, 50.0, 3)
-        # position 2 at the right end of the front edge, 1.5 mm further back
-        rig.fake.contacts = {(1, +1): 51.5}
-        rig.fake.mpos = [x1 + 400.0, 40.0, -45.0, 0.0]
+        # position 2 at the right end of the front edge, 1.5 mm further back; the bit starts
+        # 20 mm above the top (Z0 at -40), so it goes down first (nothing under it)
+        rig.fake.contacts = {(1, +1): 51.5, (2, -1): -1000.0}
+        rig.fake.mpos = [x1 + 400.0, 40.0, -20.0, 0.0]
+        rig.run(10)
+        self.assertTrue(p.angle_lowers())
+        self.assertEqual(p.angle_sequence().steps[0], ("Z", "down"))
         rig.until(lambda: rig.machine.status["state"] == P.MachState.IDLE)
         self.assertIsNone(p.angle_touch())
         rig.until(lambda: p.angle_pending is not None or (p.result and not p.running()))
         deg, span = p.angle_pending
         self.assertAlmostEqual(deg, math.degrees(math.atan2(1.5, 400.0)), 3)
+        self.assertAlmostEqual(p.angle_pts[2][2], -48.0, 3)    # 8 mm below the top
         p.angle_confirm()
         self.assertTrue(rot.active())
         # the left edge from a back-right corner probe: X touches, 1 at the back
@@ -1015,7 +1020,7 @@ class StockRotationTests(unittest.TestCase):
         p.set_source("workpiece")
         for y in (50.0, 50.4):
             rig.fake.contacts = {(0, +1): 30.0}
-            rig.fake.mpos = [18.0, y, -40.0, 0.0]
+            rig.fake.mpos = [18.0, y, -58.0, 0.0]
             rig.until(lambda: rig.machine.status["state"] == P.MachState.IDLE)
             self.assertIsNone(p.angle_touch())
             rig.until(lambda: p.result is not None and not p.running())
