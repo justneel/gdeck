@@ -234,6 +234,16 @@ def main():
     checks.append(("T2 is current", st.get("current_tool") == 2))
     app.run.press("ok")
 
+    # Jogged away from the work after the job (owner, 2026-12-16): Go to start goes back that way
+    for axis, d in ((2, 20.0), (0, -30.0), (1, 30.0)):
+        fake.mpos[axis] += d
+        settle(app, 0.3)
+    app.show("run")
+    app.run_screen.refresh()
+    settle(app, 0.2)
+    snap(win, "37b_run_goto_via_jog_path")
+    checks.append(("go to start via jog path", rs.goto_btn.get_label() == "Go to start via jog path"))
+
     # M0 with a message (forum request, 2026-11-25), spindle load on the Run screen
     path = os.path.join(tempfile.mkdtemp(prefix="gdeck-m0-"), "flip.nc")
     with open(path, "w") as f:

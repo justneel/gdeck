@@ -792,6 +792,7 @@ class App:
         # a new X / Y work offset (any way it was set) ends the stock rotation
         if self.panel.rotation.check(self.conn.machine):
             self._rotation_cleared()
+        self.panel.jog_path.sample(self.conn.machine)   # the way back to the work (Go to start)
         self.run.tick()                  # tool run time, whatever screen is shown
         self._idle_tick()
         self._autohome_tick()

@@ -4,7 +4,9 @@ What it does:
   - load(path): reads the file, checks every line with the G-code layer (nothing can start with
     a line the controller would reject), builds the toolpath for the preview, size and time.
   - start / hold / resume / abort, start from a line, feed and spindle overrides.
-  - go_to_start: before a job, G0 to where its first cut starts (toolpath.first_cut).
+  - go_to_start: before a job, G0 to where its first cut starts (toolpath.first_cut); when the
+    owner jogged away from the work since the last job / probe / X-Y zero, first back along that
+    path (ui/jogpath.py), so a tool change between files doesn't send the bit across a clamp.
   - progress from the line the controller reports: line, percent, elapsed, about how long is left.
   - lets the machine state drive the screen (docs/ui-research.md, point 1): `prompt` is the card
     the screen must show full-screen when the job needs the user:
@@ -36,6 +38,7 @@ from comm.state import ToolChangeMode
 from ..card import Prompt
 from comm.gcode.preprocess import ABORT_KEY
 from ..gcode_edit import resolve_job_gcode
+from ..jogpath import JogPath, machine_mm as jogpath_mpos
 from ..stock_rotation import StockRotation
 from ..tooling import Tooling
 
@@ -100,6 +103,8 @@ class RunPanel:
         self.tooling = Tooling(store)
         # Probe > Stock rotation (shared with the Machine / Probe screens through the panel)
         self.rotation = getattr(panel, "rotation", None) or StockRotation(store)
+        # the way back to the work after jogging away (shared with the Machine screen's panel)
+        self.jog_path = getattr(panel, "jog_path", None) or JogPath(store)
         self.delete_after_run = bool(store.get("delete_after_run"))
         self.on_change = lambda: None      # the screen sets this (loaded file changed)
         self._spindle_prompted = None
@@ -119,6 +124,7 @@ class RunPanel:
         self.load_version = 0
         self._goto = None                  # G-code lines still to send while going to the start
         self._goto_stopped = False         # inside stop_go_to_start: its "aborted" isn't a job's
+        self._goto_path = False            # this go-to-start goes back along the jog path
 
     @property
     def machine(self):
@@ -425,14 +431,15 @@ class RunPanel:
         hi = [max(lo_t[i], hi_t[i]) - off[i] - (tlo if i == 2 else 0.0) for i in range(3)]
         return lo, hi
 
-    def work_z(self):
-        """Work Z of the bit tip in mm, as the Machine screen reads it, or None if not known."""
+    def work_z(self, machine_z=None):
+        """Work Z of the bit tip in mm, as the Machine screen reads it, or None if not known.
+        machine_z: of that machine Z (mm) instead of where the bit is."""
         m = self.machine
         off = getattr(m, "work_offset", None) if m is not None else None
         mpos = m.status.get("mpos") if m is not None else None
         if off is None or not mpos:
             return None
-        z = m.modal.to_mm("Z", mpos[2])
+        z = m.modal.to_mm("Z", mpos[2]) if machine_z is None else machine_z
         return z - off[2] - (getattr(m, "tool_offset", None) or 0.0)
 
     def _outside_text(self, out, lo, hi):
@@ -488,9 +495,25 @@ class RunPanel:
         x, y, z = self.start_point()
         imperial = self._units() == "in"
         k, u, d = (MM_PER_IN, "in", 3) if imperial else (1.0, "mm", 1)
-        return ("Move to where the job's first cut starts: X %.*f Y %.*f Z %.*f %s? Z moves first "
+        text = ("Move to where the job's first cut starts: X %.*f Y %.*f Z %.*f %s? Z moves first "
                 "when that lifts the bit. Check it is clear of clamps."
                 % (d, x / k, d, y / k, d, z / k, u))
+        if self._path_moves():
+            text += ("\n\nFirst back along the way you jogged away (Z first where that lifts the "
+                     "bit), allowing for the new tool's length.")
+        return text
+
+    def _path_moves(self):
+        """Machine positions (mm) to go back through before the start, or []."""
+        m = self.machine
+        if m is None:
+            return []
+        top = max(self.store.get("axis_min_travel")[2], self.store.get("axis_max_travel")[2])
+        return self.jog_path.return_moves(m, top)
+
+    def path_label(self):
+        """Go to start's label: says when it will go back along the jog path."""
+        return "Go to start via jog path" if self._path_moves() else "Go to start"
 
     def go_to_start(self):
         """G90 G0 to start_point() in work coordinates (the job's own frame, tool length offset
@@ -502,13 +525,29 @@ class RunPanel:
             return why
         x, y, z = self.start_point()
         k = MM_PER_IN if self._units() == "in" else 1.0
+        m = self.machine
+        lines = []
+        moves = self._path_moves()
+        start_z = self.work_z()
+        if moves:
+            # back along the jog path (machine coordinates), then from its anchor to the start
+            here = jogpath_mpos(m)
+            for step in JogPath.legs(here, moves):
+                if step[0] == "z":
+                    lines.append("G90 G53 G0 Z%s" % _num(step[1] / k))
+                else:
+                    lines.append("G90 G53 G0 X%s Y%s" % (_num(step[1] / k), _num(step[2] / k)))
+            start_z = self.work_z(moves[-1][2])
         xy, zl = "G90 G0 X%s Y%s" % (_num(x / k), _num(y / k)), "G90 G0 Z%s" % _num(z / k)
-        lines = [zl, xy] if z >= self.work_z() else [xy, zl]
+        lines += [zl, xy] if z >= start_z else [xy, zl]
         self._goto = deque(lines[1:])
+        self._goto_path = bool(moves)
+        self.jog_path.paused = True                # our own moves aren't jogs
         try:
-            self.machine.mdi(lines[0])
+            m.mdi(lines[0])
         except (GcodeError, RuntimeError) as e:
             self._goto = None
+            self.jog_path.paused = False
             return str(e)
         return None
 
@@ -516,6 +555,7 @@ class RunPanel:
         if self._goto is None:
             return
         self._goto, self._goto_stopped = None, True   # the "aborted" abort() emits is ours
+        self.jog_path.paused = False                   # stopped part way: the path still leads back
         m = self.machine
         try:
             if m is not None:
@@ -530,14 +570,19 @@ class RunPanel:
         if kind == "done" and info.get("job") == "mdi":
             if not self._goto:
                 self._goto = None
+                self.jog_path.paused = False
+                if self._goto_path:
+                    self.jog_path.clear()          # followed to the end: at the job's start now
                 return True
             try:
                 self.machine.mdi(self._goto.popleft())
             except (GcodeError, RuntimeError):
                 self._goto = None
+                self.jog_path.paused = False
             return True
         if kind in ("error", "aborted"):
             self._goto = None              # not a job: no abort G-code, no "aborted" result
+            self.jog_path.paused = False
             if kind == "error":
                 self.prompt = Prompt("error", "Go to start stopped",
                                      info.get("text") or "The controller stopped the move.",
@@ -692,6 +737,7 @@ class RunPanel:
         m = self.machine
         if self._goto_event(kind, info):
             return
+        self.jog_path.on_event(m, kind, info)
         if kind == "program_start":
             self.started_at = self.started_at or self.clock()
         elif kind == "state":
@@ -771,11 +817,14 @@ class RunPanel:
         elif kind == "done" and info.get("job") == "program":
             self._finished()
         elif kind == "aborted":
+            if self.started_at and self.ended_at is None:
+                self.jog_path.job_ended(m)         # the bit is at the work: a new way back starts
             self._flush_run_time()
             self.ended_at = self.clock()
             self.last_result = "aborted"
             self._queue_abort_gcode()
         elif kind == "error" and (self.running() or self.started_at and self.ended_at is None):
+            self.jog_path.job_ended(m)
             self._flush_run_time()
             self.ended_at = self.clock()
             self.last_result = "error"
@@ -982,6 +1031,7 @@ class RunPanel:
             self.tooling.add_run_time(n, acc)
 
     def _finished(self):
+        self.jog_path.job_ended(self.machine)
         self._flush_run_time()
         self.ended_at = self.clock()
         self.last_result = "complete"

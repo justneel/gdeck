@@ -23,6 +23,7 @@ SCHEMA = {
     "imperial_units": ("bool", False),            # default power-up units
     "final_pass_enabled": ("bool", True),         # Run screen "Deeper final pass" button (ours, 2026-12-01)
     "rapids_enabled": ("bool", True),             # Files "Restore rapid moves" box (ours, 2026-12-13)
+    "jog_path_return": ("bool", True),            # Go to start goes back along the jog path (ui/jogpath.py)
     # General > Probe
     "probe_speed": ("float", 1000.0),             # pushed to the controller on connect
     "probe_coarse": ("float", 1000.0),

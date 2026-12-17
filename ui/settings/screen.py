@@ -998,6 +998,11 @@ class SettingsScreen(Gtk.Box):
         confirm.append(self.check('"Restore rapid moves" box', lambda: st.get("rapids_enabled"),
                                   lambda on: st.set("rapids_enabled", bool(on)) and None,
                                   hint="Files: turns feed moves that can't cut back into rapids"))
+        confirm.append(self.check('Go to start: back along the jog path',
+                                  lambda: st.get("jog_path_return"),
+                                  lambda on: st.set("jog_path_return", bool(on)) and None,
+                                  hint="After a job, a probe or a new X / Y zero, Go to start first "
+                                  "retraces how you jogged away (around clamps, after a tool change)"))
         units = self.row("Units at power up", self.choice(
             [("mm", False), ("in", True)], lambda: bool(st.get("imperial_units")),
             ed.set_powerup_imperial, segmented=True))

@@ -35,7 +35,11 @@ VIEW_HELP = {
 }
 GOTO_HELP = ("Moves the bit to where the job's first cut starts, so you can check it lines up "
              "with the workpiece. Z moves first when that lifts the bit, last when it lowers it. "
-             "Tap Stop to stop the move. Gone once the job starts.")
+             "Tap Stop to stop the move. Gone once the job starts.\n\n"
+             "\"via jog path\": you jogged away since the last job, probe or X / Y zero (to get "
+             "clear of clamps, change a tool). It first goes back that way, Z first where that "
+             "lifts the bit, with the new tool's length, then to the start (Setup > Preferences "
+             "turns this off).")
 
 
 class RunScreen(Gtk.Overlay):
@@ -444,7 +448,7 @@ class RunScreen(Gtk.Overlay):
         self.from_line_btn.set_sensitive(ok)
         going = run.going_to_start()
         self.goto_btn.set_visible(f is not None and not running)
-        self.goto_btn.set_label("■  Stop" if going else "Go to start")
+        self.goto_btn.set_label("■  Stop" if going else run.path_label())
         self.goto_btn.set_sensitive(going or run.can_go_to_start()[0])
         self.deeper_btn.set_visible(run.final_pass_enabled())
         self.deeper_btn.set_sensitive(run.can_final_pass())

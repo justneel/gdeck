@@ -30,6 +30,7 @@ from comm import state as P
 from comm.gcode import GcodeError
 from comm.state import MANUAL_OK
 from .. import controller, features
+from ..jogpath import JogPath
 from ..stock_rotation import StockRotation
 
 MM_PER_IN = 25.4
@@ -117,6 +118,7 @@ class MachinePanel:
         self._park_done = None         # park_near_home's callback, until its last move ends
         self._stick = (0.0, 0.0, 0.0, 0.0)
         self.rotation = StockRotation(store)   # Probe > Stock rotation, shared by every screen
+        self.jog_path = JogPath(store)         # the way back to the work (Run screen's Go to start)
 
     # ------------------------------------------------------------ state
 
@@ -293,6 +295,7 @@ class MachinePanel:
         err = self._mdi("G10 L20 P0 " + " ".join(a + "0" for a in axes))
         if err is None and ("X" in axes or "Y" in axes):
             self.rotation.clear()
+            self.jog_path.anchor(self.machine)     # the bit is at the work: the way back starts here
         return err
 
     def go_zero(self, axes):
