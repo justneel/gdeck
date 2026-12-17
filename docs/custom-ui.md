@@ -303,7 +303,11 @@ with Clear and **Measure…**. Measure swaps the top panel for a guided measurem
 edge buttons around a picture (back / front edge = Y touches, left / right = X touches, so wide
 and tall stock both work), probe block or workpiece, then **Touch 1** → jog along the edge →
 **Touch 2** (`comm/routines/angle.py` `EdgeTouch`: one X- or Y-only touch, records the position,
-sets nothing; block thickness and tool radius cancel). The angle is always confirmed (above
+sets nothing; block thickness and tool radius cancel). After a corner probe (X, Y and Z / X only / Y
+only; `Probing.touches` keeps each axis's touch point), its touches are position 1 on the two
+edges meeting at that corner (owner, 2026-12-17): Measure picks one of those edges, starts at
+Touch 2 and draws 1 at the probed corner; "Position 1 / 2" buttons choose what Touch probes, so
+1 can be probed again. Only with the same block / workpiece choice and tool diameter. The angle is always confirmed (above
 `probe.angle_warn`, 2°, the card is a warning). Stored like a work offset (`stock_rotation` in the
 store, `ui/stock_rotation.py`): any new X or Y zero clears it, a new Z keeps it. Run re-checks the
 loaded job with it and runs it turned about X0 Y0 (rewritten on the Pi, `comm/gcode/rotation.py`);

@@ -7,9 +7,10 @@ picture of the touches), the hole diameter, and one line with the tool diameter 
 test. Middle: the Start button and progress. Bottom: the shared jog pad to put the bit in place.
 Start opens a confirmation with a 3D animation of the route (ui/probe/anim.py).
 
-Under Start: the "Stock rotation" strip (None / the angle, Clear, Measure…), unless Setup turns
+Under Start: the "Stock rotation" strip (None / the angle, Clear, Measure stock rotation), unless Setup turns
 the feature off. Measure… swaps the top section for the guided two-touch measurement (four
-named edges around a picture of the stock, block or workpiece, Touch 1 / Touch 2); the result is
+named edges around a picture of the stock, Position 1 / 2, block or workpiece, Touch 1 / Touch 2;
+after a corner probe position 1 is that probe's touch, see ui/probe/logic.py); the result is
 always confirmed in a dialog, which is a warning above the limit (owner, 2026-12-16).
 """
 import math
@@ -56,14 +57,15 @@ EDGE_HELP = {
 
 class EdgePicture(Gtk.DrawingArea):
     """Top view of the stock for the stock-rotation measurement: the chosen edge in green, the
-    two touch spots along it (done = green, next = orange, later = an outline), and for the probe
+    two touch spots along it (done = green, next = orange, later = an outline; 1 at the corner the
+    last probe was from), and for the probe
     block the block flush with the edge at the next spot with the bit beside it over the stock
     (as X only / Y only with the block). Tall for a left / right edge, wide for back / front."""
 
     def __init__(self, probe):
         super().__init__()
         self.probe = probe
-        self.set_size_request(380, 260)
+        self.set_size_request(380, 210)
         self.connect("draw", self._draw)
 
     def _draw(self, _w, cr):
@@ -89,9 +91,12 @@ class EdgePicture(Gtk.DrawingArea):
         step = p.angle_step()
         cr.select_font_face("Sans", 0, 1)
         cr.set_font_size(24)
-        for k, f in ((1, 0.2), (2, 0.8)):
+        # position 1 at the end where the corner probe was (front / back: L or R; sides: F or B;
+        # the ends above run left -> right and front -> back)
+        first = 0.8 if p.angle_end() in ("R", "B") else 0.2
+        for k, f in ((1, first), (2, 1.0 - first)):
             ex, ey = ax + (bx - ax) * f, ay + (by - ay) * f
-            done = k < step
+            done = p.angle_pts[k] is not None and k != step
             if p.source == "block":
                 # the block on the stock, flush with the edge; the bit beside it, over the stock
                 bw = 40
@@ -117,7 +122,7 @@ class EdgePicture(Gtk.DrawingArea):
             label = str(k)
             ext = cr.text_extents(label)
             # the number beside the dot, along the edge (away from the other dot)
-            along = (-1 if k == 1 else 1)
+            along = (-1 if f < 0.5 else 1)
             dx, dy = (bx - ax), (by - ay)
             n = math.hypot(dx, dy) or 1.0
             lx = tx + along * dx / n * 30 - ext.width / 2 - ext.x_bearing
@@ -505,7 +510,7 @@ class ProbeScreen(Gtk.Box):
         v.pack_start(col, True, True, 0)
         self.rot_clear = W.button("Clear", self._ask_clear_rotation, "seg", help=(
             "Stop turning jobs by the measured stock rotation (asks first)."))
-        self.rot_measure = W.button("Measure…", self._angle_begin, "seg", help=(
+        self.rot_measure = W.button("Measure stock rotation", self._angle_begin, "seg", help=(
             "Measure how far the stock is turned on the bed: two touches along one edge. Jobs are "
             "then turned to match, about X0 Y0. Set X0 Y0 first: a new X or Y zero clears it."))
         v.pack_end(self.rot_measure, False, False, 0)
@@ -515,8 +520,12 @@ class ProbeScreen(Gtk.Box):
     def _angle_section(self):
         """The top section while measuring: edges around a picture, block / workpiece, the step."""
         v = W.vbox(10)
-        v.pack_start(W.label("Measure stock rotation", "title"), False, False, 0)
-        v.pack_start(W.label("Which edge do you touch?", "small"), False, False, 0)
+        head = Gtk.Box(spacing=16)
+        head.pack_start(W.label("Measure stock rotation", "title"), False, False, 0)
+        hint = W.label("Pick the edge you touch", "small")
+        hint.set_valign(Gtk.Align.END)
+        head.pack_start(hint, False, False, 0)
+        v.pack_start(head, False, False, 0)
         grid = Gtk.Grid(row_spacing=8, column_spacing=8)
         grid.set_halign(Gtk.Align.CENTER)
         self.edge_btns = {}
@@ -531,6 +540,17 @@ class ProbeScreen(Gtk.Box):
         self.edge_pic = EdgePicture(self.probe)
         grid.attach(self.edge_pic, 1, 1, 1, 1)
         v.pack_start(grid, False, False, 0)
+        pos = Gtk.Box(spacing=0, homogeneous=True)
+        self.pos_btns = {}
+        for n in (1, 2):
+            b = W.button(str(n), lambda n=n: (self.probe.angle_select(n), self.refresh()), "seg",
+                         help="Probe position %d next." % n)
+            self.pos_btns[n] = b
+            pos.pack_start(b, True, True, 0)
+        prow = Gtk.Box(spacing=12)
+        prow.pack_start(W.label("Position", "small"), False, False, 0)
+        prow.pack_start(pos, True, True, 0)
+        v.pack_start(prow, False, False, 0)
         row = Gtk.Box(spacing=0, homogeneous=True)
         self.angle_src_btns = {}
         for key, text in SOURCES:
@@ -671,12 +691,23 @@ class ProbeScreen(Gtk.Box):
         self.rot_clear.set_visible(rot.active())
         self.rot_measure.set_sensitive(not running)
         if angle:
+            free = not running and p.angle_pending is None
             for e, b in self.edge_btns.items():
                 W.set_class(b, "selected", e == p.angle_edge)
-                b.set_sensitive(p.angle_touch1 is None and not running)
+                b.set_sensitive(free)
             for k, b in self.angle_src_btns.items():
                 W.set_class(b, "selected", k == p.source)
-                b.set_sensitive(p.angle_touch1 is None and not running)
+                b.set_sensitive(free)
+            for n, b in self.pos_btns.items():
+                done = p.angle_pts[n] is not None
+                text = str(n)
+                if n == 1 and p.angle_from_corner:
+                    text = "1 ✓ from corner probe"
+                elif done:
+                    text = "%d ✓" % n
+                b.get_child().set_text(text)
+                W.set_class(b, "selected", n == p.angle_step())
+                b.set_sensitive(free)
             self.angle_desc.set_text(p.angle_description())
             self.edge_pic.queue_draw()
             self.start_btn.get_child().set_text("Touch %d" % p.angle_step())

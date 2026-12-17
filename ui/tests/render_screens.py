@@ -404,6 +404,28 @@ def main():
     checks.append(("jog checkbox on Machine", app.machine_screen.jogpad.rot_check.get_mapped()))
     checks.append(("no jog checkbox on Probe", not ps.jogpad.rot_check.get_visible()))
     app.panel.rotation.clear()
+    # after a corner probe its touch is position 1 (owner, 2026-12-17)
+    app.show("probe")
+    app.probe.set_mode("XYZ")
+    app.probe.set_source("block")
+    app.probe.set_corner("BR")
+    fake.mpos = [300.0, 200.0, -10.0, 0.0]
+    fake.contacts = {(2, -1): -40.0, (0, +1): 290.0, (1, +1): 190.0}
+    wait(app, lambda: app.conn.machine.status["state"] == P.MachState.IDLE, 10)
+    app.probe.start()
+    wait(app, lambda: app.probe.result is not None and not app.probe.running(), 40)
+    settle(app)
+    checks.append(("corner probe ok", bool(app.probe.result and app.probe.result[0])))
+    ps.rot_measure.clicked()
+    settle(app)
+    snap(win, "46c_angle_after_corner_probe")
+    checks.append(("corner touch is position 1", app.probe.angle_step() == 2 and
+                   app.probe.angle_from_corner and app.probe.angle_edge in ("back", "right")))
+    ps.pos_btns[1].clicked()
+    settle(app)
+    snap(win, "46d_angle_position_1_again")
+    ps.stop_btn.clicked()
+    settle(app)
 
     # Tools (a tool with cutting time: Reset time button)
     app.run.tooling.add_run_time(2, 3 * 3600 + 12 * 60)

@@ -17,8 +17,11 @@ it moves toward the face and switches the spindle off on contact. Z never spins.
 Stock rotation (ui/stock_rotation.py, Setup > General > Probe can turn it off): "Measure…"
 swaps the top of the screen for a guided two-touch measurement on one edge the owner picks
 (back / front: Y touches, left / right: X touches), with the probe block slid along the edge or
-on the workpiece. Touch 1 near one end, jog to near the other end, Touch 2; the angle then waits
-for the owner's confirmation (angle_pending), a warning above probe.angle_warn. Any X / Y / hole
+on the workpiece. Position 1 near one end, jog to near the other end, position 2; the angle then
+waits for the owner's confirmation (angle_pending), a warning above probe.angle_warn. After an
+X / Y / X-Y-Z probe from a corner, its touches are position 1 on the two edges at that corner
+(owner, 2026-12-17): Measure starts at position 2, with the corner's edge, and 1 drawn at that
+corner. Tapping "1" probes position 1 again. Only with the same source and tool diameter. Any X / Y / hole
 probe sets a new X / Y zero and so clears the stock rotation; Z only keeps it.
 
 Also a live "probe test": while the screen is open the probe input is read every 0.25 s,
@@ -28,7 +31,7 @@ from comm import state as P
 from comm.state import REVERSIBLE
 from comm.state import MANUAL_OK
 from comm.routines import EdgeTouch, HoleCenter, Probing
-from comm.routines.angle import EDGES, EDGE_NAMES, edge_angle
+from comm.routines.angle import EDGES, EDGE_NAMES, corner_edges, edge_angle, edge_axis
 from comm.routines.probing import CORNERS
 
 from .. import features
@@ -50,7 +53,10 @@ class ProbePanel:
         self.rotation = rotation or StockRotation(store)
         self.angle_on = False              # the screen shows "Measure stock rotation"
         self.angle_edge = store.get("angle_edge") if store.get("angle_edge") in EDGES else "front"
-        self.angle_touch1 = None           # machine (x, y, z) of the first touch, once done
+        self.angle_pts = {1: None, 2: None}   # machine (x, y, z) of each touch, once done
+        self.angle_target = 1              # which position Touch probes next
+        self.angle_from_corner = False     # position 1 is the last corner probe's touch
+        self.corner_touches = None         # last X / Y probe: corner, source, tool, edge -> point
         self.angle_pending = None          # (deg, span mm): measured, waiting for the owner's OK
         self.angle_error = None            # why the last measurement gave no angle
         self.tools = tools                 # ToolsPanel (unused now; kept for the callers)
@@ -77,6 +83,8 @@ class ProbePanel:
     def set_source(self, source):
         self.source = source
         self.store.set("probe_source", source)
+        if self.angle_on and not self.running():
+            self._load_edge()                # a corner touch only counts with its own source
 
     def set_corner(self, corner):
         self.corner = corner
@@ -241,37 +249,82 @@ class ProbePanel:
         self.routine = r
         self.result = None
         self.shifts = {}
+        self._probe_tool = dia
         if self.mode != "Z":
+            self.corner_touches = None       # the stock or the zero may have moved
             # a new X / Y zero: the stock rotation belongs to the old one (the screen said so)
             self.rotation.clear()
         return None
 
     # ------------------------------------------------------------ stock rotation
 
-    def angle_begin(self):
-        self.angle_on = True
-        self.angle_touch1 = None
+    @property
+    def angle_touch1(self):
+        return self.angle_pts[1]
+
+    def _corner_touch(self, edge):
+        """The last corner probe's touch on `edge`, if it can be position 1 now (same source and
+        tool diameter), else None."""
+        ct = self.corner_touches
+        if not ct or ct["source"] != self.source or edge not in ct["edges"]:
+            return None
+        now = self.tool_diameter()[0] or 0.0
+        if now > 0 and abs(ct["tool"] - now) > 1e-6:
+            return None                      # another bit: its radius wouldn't cancel
+        return ct["edges"][edge]
+
+    def _load_edge(self):
+        """Fresh touches for the chosen edge: position 1 from the corner probe when it has one."""
+        t1 = self._corner_touch(self.angle_edge)
+        self.angle_pts = {1: t1, 2: None}
+        self.angle_from_corner = t1 is not None
+        self.angle_target = 2 if t1 is not None else 1
         self.angle_pending = None
         self.angle_error = None
+
+    def angle_begin(self):
+        self.angle_on = True
+        ct = self.corner_touches
+        if ct and self.angle_edge not in ct["edges"]:
+            # an edge at the probed corner: the front / back one first, else the side
+            for e in sorted(ct["edges"], key=lambda e: edge_axis(e) != "Y"):
+                if self._corner_touch(e) is not None:
+                    self.angle_edge = e
+                    break
+        self._load_edge()
         self.result = None
         self.shifts = {}
 
     def angle_cancel(self):
         self.stop()
         self.angle_on = False
-        self.angle_touch1 = None
+        self.angle_pts = {1: None, 2: None}
+        self.angle_target = 1
+        self.angle_from_corner = False
         self.angle_pending = None
         self.angle_error = None
 
     def set_angle_edge(self, edge):
-        if self.angle_touch1 is not None or self.running():
-            return                          # touch 1 is on the old edge
+        if self.running() or self.angle_pending is not None:
+            return
         self.angle_edge = edge
         self.store.set("angle_edge", edge)
+        self._load_edge()
+
+    def angle_select(self, n):
+        """The owner tapped position 1 or 2: Touch probes that one next."""
+        if n in (1, 2) and not self.running() and self.angle_pending is None:
+            self.angle_target = n
 
     def angle_step(self):
-        """1 = next is the first touch, 2 = the second."""
-        return 1 if self.angle_touch1 is None else 2
+        """The position Touch probes next (1 or 2)."""
+        return self.angle_target
+
+    def angle_end(self):
+        """Which end of the edge position 1 is at: 'L' / 'R' on the front / back edge, 'F' / 'B'
+        on the left / right one. The corner of the last corner probe, else the chosen corner."""
+        corner = (self.corner_touches or {}).get("corner") or self.corner
+        return corner[1] if edge_axis(self.angle_edge) == "Y" else corner[0]
 
     def xy_zero_unset(self):
         """True when the active X and Y work offsets are both 0 (no X0 Y0 set): the rotation
@@ -282,17 +335,26 @@ class ProbePanel:
     def angle_description(self):
         edge = EDGE_NAMES[self.angle_edge]
         block = self.source == "block"
+        end = {"L": "left", "R": "right", "F": "front", "B": "back"}[self.angle_end()]
+        other = {"L": "right", "R": "left", "F": "back", "B": "front"}[self.angle_end()]
         if self.angle_step() == 1:
             first = ("Set X0 Y0 first (the job turns about it), then measure. "
                      if self.xy_zero_unset() else "")
-            return first + ("Block flush with the %s near one end, bit beside it, low enough "
-                            "to touch it." % edge if block else
-                            "Bit beside the %s near one end, low enough to touch it." % edge)
-        return ("Touch 1 done. Slide the block along the %s to near its other end (still flush), "
-                "jog the bit beside it, then Touch 2. Farther apart is more accurate." % edge
-                if block else
-                "Touch 1 done. Jog the bit beside the %s near its other end, then Touch 2. "
-                "Farther apart is more accurate." % edge)
+            return first + ("Position 1: block flush with the %s at its %s end, bit beside it, low "
+                            "enough to touch it." % (edge, end) if block else
+                            "Position 1: bit beside the %s at its %s end, low enough to touch it."
+                            % (edge, end))
+        if self.angle_from_corner and self.angle_pts[2] is None:
+            head = "Position 1 = your corner probe. "
+        elif self.angle_pts[1] is not None:
+            head = "Position 1 done. "
+        else:
+            head = ""
+        return head + ("Slide the block to the %s end of the %s (same way round, flush), bit "
+                       "beside it, then Touch 2. Farther apart is more accurate." % (other, edge)
+                       if block else
+                       "Jog the bit beside the %s end of the %s, then Touch 2. Farther apart is "
+                       "more accurate." % (other, edge))
 
     def angle_touch(self):
         """Runs the next touch. Returns None or a message. MOVES THE MACHINE: air-cut test first."""
@@ -318,15 +380,20 @@ class ProbePanel:
         if not ok or r.touch is None:
             self.result = (False, message or "Probing failed")
             return
-        if self.angle_touch1 is None:
-            self.angle_touch1 = r.touch
-            self.result = (True, "Touch 1 done.")
+        n = self.angle_target
+        self.angle_pts[n] = r.touch
+        if n == 1:
+            self.angle_from_corner = False
+        if self.angle_pts[1] is None or self.angle_pts[2] is None:
+            self.angle_target = 1 if self.angle_pts[1] is None else 2
+            self.result = (True, "Position %d done." % n)
             return
         try:
-            deg, span = edge_angle(self.angle_edge, self.angle_touch1, r.touch)
+            deg, span = edge_angle(self.angle_edge, self.angle_pts[1], self.angle_pts[2])
         except ValueError as e:
             self.angle_error = str(e)
             self.result = (False, str(e))
+            self.angle_target = 2
             return
         self.angle_pending = (deg, span)
         self.result = (True, "Measured %s." % self.rotation.fmt(deg))
@@ -339,14 +406,14 @@ class ProbePanel:
         m = self.machine
         self.rotation.set(deg, self.angle_edge, span, getattr(m, "work_offset", None))
         self.angle_on = False
-        self.angle_touch1 = None
+        self.angle_pts = {1: None, 2: None}
         self.angle_pending = None
         self.result = (True, "Stock rotation set: %s." % self.rotation.fmt(deg))
 
     def angle_reject(self):
-        """Cancel on the result: nothing changes; measure again from touch 1."""
-        self.angle_pending = None
-        self.angle_touch1 = None
+        """Cancel on the result: nothing changes; measure again (position 1 from the corner probe
+        again when it has one; tap 1 to probe it instead)."""
+        self._load_edge()
         self.result = None
 
     def stop(self):
@@ -374,6 +441,13 @@ class ProbePanel:
         if kind == "routine_done" and info.get("name") == "probing" and self.routine is not None:
             r, self.routine = self.routine, None
             self.shifts = dict(getattr(r, "shifts", {})) if info["ok"] else {}
+            if info["ok"] and isinstance(r, Probing) and r.mode in ("XYZ", "X", "Y"):
+                edges = corner_edges(r.corner)
+                pts = {edges[a]: pt for a, pt in getattr(r, "touches", {}).items() if a in edges}
+                if pts:
+                    self.corner_touches = dict(corner=r.corner, source=r.source,
+                                               tool=getattr(self, "_probe_tool", r.tool_diameter),
+                                               edges=pts)
             if info["ok"] and hasattr(r, "summary"):
                 self.result = (True, "Done. " + r.summary())
             elif info["ok"]:

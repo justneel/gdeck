@@ -924,6 +924,80 @@ class StockRotationTests(unittest.TestCase):
         rot.set(1.0, "front", 300.0, None)                        # a new angle resets it
         self.assertFalse(rot.jog_follows)
 
+    def corner_probe(self, rig, corner="FL"):
+        """X, Y and Z on the workpiece from `corner`: the stock's left face at X 100, right at
+        X 600, front at Y 50, back at Y 400, top at Z -40."""
+        p = rig.probe
+        p.set_mode("XYZ")
+        p.set_source("workpiece")
+        p.set_corner(corner)
+        rig.fake.contacts = {(2, -1): -40.0, (0, +1): 100.0, (0, -1): 600.0,
+                             (1, +1): 50.0, (1, -1): 400.0}
+        x = 110.0 if "L" in corner else 590.0
+        y = 60.0 if corner[0] == "F" else 390.0
+        rig.fake.mpos = [x, y, -30.0, 0.0]
+        rig.until(lambda: rig.machine.status["state"] == P.MachState.IDLE)
+        self.assertIsNone(p.start(diameter=6.35))
+        rig.until(lambda: p.result is not None and not p.running())
+        self.assertTrue(p.result[0], p.result)
+
+    def test_corner_probe_is_position_1(self):
+        rig = Rig()
+        rot = self.shared(rig)
+        self.corner_probe(rig, "FL")
+        p = rig.probe
+        self.assertEqual(sorted(p.corner_touches["edges"]), ["front", "left"])
+        p.store.set("angle_edge", "back")
+        p.angle_edge = "back"                     # not at this corner: an edge that is
+        p.angle_begin()
+        self.assertEqual(p.angle_edge, "front")
+        self.assertEqual(p.angle_step(), 2)
+        self.assertTrue(p.angle_from_corner)
+        self.assertEqual(p.angle_end(), "L")      # 1 drawn at the left end
+        x1, y1, _ = p.angle_pts[1]
+        self.assertAlmostEqual(y1, 50.0, 3)
+        # position 2 at the right end of the front edge, 1.5 mm further back
+        rig.fake.contacts = {(1, +1): 51.5}
+        rig.fake.mpos = [x1 + 400.0, 40.0, -45.0, 0.0]
+        rig.until(lambda: rig.machine.status["state"] == P.MachState.IDLE)
+        self.assertIsNone(p.angle_touch())
+        rig.until(lambda: p.angle_pending is not None or (p.result and not p.running()))
+        deg, span = p.angle_pending
+        self.assertAlmostEqual(deg, math.degrees(math.atan2(1.5, 400.0)), 3)
+        p.angle_confirm()
+        self.assertTrue(rot.active())
+        # the left edge from a back-right corner probe: X touches, 1 at the back
+        self.corner_probe(rig, "BR")
+        self.assertFalse(rot.active())            # a new X / Y zero cleared it
+        p.angle_edge = "left"
+        p.angle_begin()
+        self.assertEqual(p.angle_edge, "back")
+        p.set_angle_edge("right")
+        self.assertEqual((p.angle_step(), p.angle_end()), (2, "B"))
+        self.assertAlmostEqual(p.angle_pts[1][0], 600.0, 3)
+
+    def test_position_1_can_be_probed_again_and_needs_the_same_source(self):
+        rig = Rig()
+        self.shared(rig)
+        self.corner_probe(rig, "FL")
+        p = rig.probe
+        p.angle_begin()
+        p.angle_select(1)
+        self.assertEqual(p.angle_step(), 1)
+        rig.fake.contacts = {(1, +1): 50.2}
+        rig.fake.mpos = [130.0, 40.0, -45.0, 0.0]
+        rig.until(lambda: rig.machine.status["state"] == P.MachState.IDLE)
+        self.assertIsNone(p.angle_touch())
+        rig.until(lambda: p.result is not None and not p.running())
+        self.assertFalse(p.angle_from_corner)
+        self.assertEqual(p.angle_step(), 2)       # on to position 2
+        self.assertAlmostEqual(p.angle_pts[1][1], 50.2, 3)
+        p.set_source("block")                     # the corner touch was on the workpiece
+        self.assertEqual((p.angle_step(), p.angle_pts[1]), (1, None))
+        p.set_source("workpiece")
+        self.assertEqual(p.angle_step(), 2)
+        self.assertTrue(p.angle_from_corner)
+
     def test_touches_too_close_say_so(self):
         rig = Rig()
         self.shared(rig)

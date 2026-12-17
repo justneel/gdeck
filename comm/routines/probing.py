@@ -77,6 +77,7 @@ class Probing(Routine):
         self.z_zero = None                    # machine Z of work Z zero, once this run sets it
         self.shifts = {}                      # axis -> new work position minus the old, mm
         self.results = {}                     # axis -> value set (G10 L20)
+        self.touches = {}                     # axis -> machine (x, y, z) where the bit touched
 
     def on_event(self, kind, **info):
         if kind == "probe":
@@ -110,6 +111,7 @@ class Probing(Routine):
         self.enter_mode()         # probe_to / probe_by then send the G38.3 line
 
     def set_axis(self, axis, value):
+        self.touches["XYZ"[axis]] = tuple(float(v) for v in self.mpos[:3])
         value = round(float(value), 3)
         self.shifts["XYZ"[axis]] = round(value - self.work_pos(axis), 3)    # how far zero moved
         self.set_work(axis, value)

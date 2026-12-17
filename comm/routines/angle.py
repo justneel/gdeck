@@ -16,13 +16,20 @@ MOVES THE MACHINE: air-cut test with the spindle unplugged before real use.
 """
 import math
 
-from .probing import Probing, Z_ONLY_DIAMETER
+from .probing import CORNERS, Probing, Z_ONLY_DIAMETER
 
 EDGES = ("back", "left", "right", "front")
 EDGE_NAMES = {"front": "front edge", "back": "back edge", "left": "left edge", "right": "right edge"}
 # edge -> (probing mode, corner whose X / Y half picks the side): the corner's direction into the
 # workpiece points at the edge from outside it (probing.CORNERS).
 EDGE_PLAN = {"left": ("X", "FL"), "right": ("X", "FR"), "front": ("Y", "FL"), "back": ("Y", "BL")}
+
+
+def corner_edges(corner):
+    """The two edges that meet at a probing corner ('FL', 'BR', ...): {'X': left / right edge,
+    'Y': front / back edge}. A corner probe's X touch is on the first, its Y touch on the second."""
+    ix, iy, _ = CORNERS[corner]
+    return {"X": "left" if ix > 0 else "right", "Y": "front" if iy > 0 else "back"}
 
 
 def edge_axis(edge):
