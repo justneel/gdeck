@@ -27,6 +27,7 @@ from ..jogpad import JogPad  # noqa: E402
 from ..topbar import TopBar  # noqa: E402
 from ..tooling import fmt_dia, fmt_tool_dia  # noqa: E402
 from .anim import ProbeAnim  # noqa: E402
+from . import topview as TV  # noqa: E402
 from .logic import AXIS_MODES, MODES, SOURCES  # noqa: E402
 
 
@@ -75,9 +76,7 @@ class EdgePicture(Gtk.DrawingArea):
         pw, ph = (w * 0.42, h * 0.76) if tall else (w * 0.74, h * 0.5)
         x0, y0 = (w - pw) / 2, (h - ph) / 2
         metal = p.source == "workpiece"
-        cr.set_source_rgb(*((0.55, 0.58, 0.62) if metal else (0.42, 0.33, 0.22)))
-        cr.rectangle(x0, y0, pw, ph)
-        cr.fill()
+        TV.stock(cr, x0, y0, pw, ph, metal)
         ends = {"front": ((x0, y0 + ph), (x0 + pw, y0 + ph)), "back": ((x0, y0), (x0 + pw, y0)),
                 "left": ((x0, y0 + ph), (x0, y0)), "right": ((x0 + pw, y0 + ph), (x0 + pw, y0))}
         (ax, ay), (bx, by) = ends[edge]
@@ -98,10 +97,8 @@ class EdgePicture(Gtk.DrawingArea):
                 bw = 40
                 if k == step:
                     cr.new_path()
-                    cr.set_source_rgba(0.75, 0.78, 0.8, 0.95)
-                    cr.rectangle(ex - bw / 2 - out[0] * bw / 2, ey - bw / 2 - out[1] * bw / 2,
-                                 bw, bw)
-                    cr.fill()
+                    TV.block(cr, ex - bw / 2 - out[0] * bw / 2, ey - bw / 2 - out[1] * bw / 2,
+                             bw, bw, out=[out])
                 tx, ty = ex - out[0] * (bw + 22), ey - out[1] * (bw + 22)
             else:
                 tx, ty = ex + out[0] * 30, ey + out[1] * 30     # beside the edge, outside
@@ -194,13 +191,7 @@ class CornerPicker(Gtk.DrawingArea):
             return
         x0, y0, pw, ph = self._geom()
         metal = self.probe.source == "workpiece"     # probing on it: it conducts, so metal
-        cr.set_source_rgb(*((0.55, 0.58, 0.62) if metal else (0.42, 0.33, 0.22)))
-        cr.rectangle(x0, y0, pw, ph)
-        cr.fill()
-        cr.set_source_rgb(*((0.72, 0.75, 0.79) if metal else (0.62, 0.5, 0.33)))
-        cr.set_line_width(3)
-        cr.rectangle(x0, y0, pw, ph)
-        cr.stroke()
+        TV.stock(cr, x0, y0, pw, ph, metal)
         cr.select_font_face("Sans", 0, 0)
         cr.set_font_size(22)
         for text, (tx, ty) in (("Back", (x0 + pw / 2, y0 - 12)), ("Front", (x0 + pw / 2, y0 + ph + 30))):
@@ -230,12 +221,12 @@ class CornerPicker(Gtk.DrawingArea):
                 if self.probe.mode == "X":
                     bx, by = (ex if ix > 0 else ex - bw), ey - bw / 2
                     tx, ty = bx + (bw + 28 if ix > 0 else -28), ey
+                    out = [(-ix, 0)]
                 else:
                     bx, by = ex - bw / 2, (ey - bw if iy > 0 else ey)
                     tx, ty = ex, by + (-28 if iy > 0 else bw + 28)
-                cr.set_source_rgba(0.75, 0.78, 0.8, 0.95)
-                cr.rectangle(bx, by, bw, bw)
-                cr.fill()
+                    out = [(0, iy)]
+                TV.block(cr, bx, by, bw, bw, out=out)
             elif self.probe.mode == "X":
                 tx, ty = ex - ix * 40, ey                # beside the edge, outside the workpiece
             else:
@@ -250,10 +241,9 @@ class CornerPicker(Gtk.DrawingArea):
                 bw = min(pw, ph) * 0.32
                 bx = cx if ix > 0 else cx - bw
                 by = cy - bw if iy > 0 else cy
-                cr.set_source_rgba(0.75, 0.78, 0.8, 0.95)
-                cr.rectangle(bx, by, bw, bw)
-                cr.fill()
                 tx, ty = bx + bw / 2 + ix * bw * 0.15, by + bw / 2 - iy * bw * 0.15
+                # lips over the two outside edges; the circle where the bit touches down
+                TV.block(cr, bx, by, bw, bw, out=[(-ix, 0), (0, iy)], engrave=(tx, ty))
             else:
                 tx, ty = cx + ix * 40, cy - iy * 40
             cr.set_source_rgb(1.0, 0.6, 0.15)            # the bit
@@ -267,9 +257,7 @@ class CornerPicker(Gtk.DrawingArea):
     def _draw_hole(self, cr, w, h):
         """Top view: a metal plate with a hole, the bit inside, arrows to the four touches."""
         x0, y0, pw, ph = self._geom()
-        cr.set_source_rgb(0.55, 0.58, 0.62)          # the workpiece (metal: it must conduct)
-        cr.rectangle(x0, y0, pw, ph)
-        cr.fill()
+        TV.stock(cr, x0, y0, pw, ph, True)            # the workpiece (metal: it must conduct)
         cx, cy, r = x0 + pw / 2, y0 + ph / 2, ph * 0.38
         cr.set_source_rgb(0.05, 0.06, 0.07)
         cr.arc(cx, cy, r, 0, 2 * math.pi)
