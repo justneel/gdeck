@@ -20,6 +20,12 @@ How it works:
 
 The GTK loop wakes every IDLE_WAIT_S to see whether GTK has work (GLib can't wait for its own
 events without also running them, and running them needs the lock).
+
+Never idle is not enough (2026-12-17, owner's machine): with the stock-rotation checkbox shown, the
+Machine screen relaid itself out every refresh, the slow X server kept GTK from ever running out of
+work, and the poll thread waited for the lock for minutes. Step jogs stayed "queued", nothing showed
+an error. So a thread waiting for the lock goes first: the GTK loop hands it over after every GTK
+event (run_main_loop), and the GTK thread's acquire() waits while another thread is waiting.
 """
 import collections
 import threading
@@ -35,6 +41,7 @@ class MachineLock:
         self._cond = threading.Condition(threading.Lock())
         self._owner = None              # thread ident holding the lock
         self._queue = collections.deque()   # [fn, done] items for the GTK thread, in order
+        self._waiting = 0               # other threads waiting in acquire(): they go first
         self.main_ident = threading.get_ident()   # the GTK thread: made there, held there from the start
         self.acquire()
 
@@ -45,18 +52,29 @@ class MachineLock:
 
     def acquire(self):
         me = threading.get_ident()
+        main = me == self.main_ident
         with self._cond:
-            while True:
-                if me == self.main_ident and self._queue:
-                    self._run_queue_locked()      # the poll thread may be waiting for these
-                    continue
-                if self._owner is None:
-                    self._owner = me
-                    break
-                self._cond.wait()
-            if me == self.main_ident:
+            if not main:
+                self._waiting += 1
+            try:
+                while True:
+                    if main and self._queue:
+                        self._run_queue_locked()      # the poll thread may be waiting for these
+                        continue
+                    if self._owner is None and not (main and self._waiting):
+                        self._owner = me
+                        break
+                    self._cond.wait()
+            finally:
+                if not main:
+                    self._waiting -= 1
+            if main:
                 while self._queue:
                     self._run_queue_locked()
+
+    def others_waiting(self):
+        """Another thread (the poll thread, remote control) is waiting for the lock."""
+        return self._waiting > 0
 
     def release(self):
         with self._cond:
@@ -184,6 +202,9 @@ def run_main_loop(lock, done):
         while not done():
             if ctx.pending():
                 ctx.iteration(False)
+                if lock.others_waiting():     # a screen that's never idle must not starve the poll
+                    lock.release()
+                    lock.acquire()            # waits until they've had their turn
                 continue
             lock.release()
             lock.idle(IDLE_WAIT_S)

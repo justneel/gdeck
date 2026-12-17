@@ -176,6 +176,59 @@ class PollThreadTests(unittest.TestCase):
         self.assertEqual(m.polls, 3)
 
 
+class CountingMachine:
+    def __init__(self):
+        self.polls = 0
+
+    def poll(self):
+        self.polls += 1
+
+
+class NeverIdleTests(unittest.TestCase):
+    """2026-12-17, owner's machine: the screen redrew without a break, GTK never ran out of work,
+    the poll thread never got the lock and step jogs stayed "queued" with no error."""
+
+    def setUp(self):
+        try:
+            from gi.repository import GLib
+        except ImportError:
+            self.skipTest("needs GLib")
+        self.GLib = GLib
+
+    def test_the_poll_thread_runs_while_gtk_always_has_work(self):
+        GLib = self.GLib
+        lock = mainlock.MachineLock()
+        m = CountingMachine()
+        p = mainlock.PollThread(lock, lambda: m, lambda e: None)
+        p.start()
+        busy = GLib.idle_add(lambda: (time.sleep(0.005), True)[1])     # always pending
+        end = time.monotonic() + 0.5
+        mainlock.run_main_loop(lock, lambda: time.monotonic() > end)
+        GLib.source_remove(busy)
+        lock.acquire()
+        p.stop()
+        lock.release()
+        self.assertGreater(m.polls, 20)
+
+    def test_gtk_thread_lets_a_waiting_thread_go_first(self):
+        lock = mainlock.MachineLock()
+        order = []
+
+        def other():
+            lock.acquire()
+            order.append("other")
+            lock.release()
+        t = in_thread(other)
+        while not lock.others_waiting():
+            time.sleep(0.001)
+        lock.release()
+        lock.acquire()                    # a GTK-thread reacquire waits for the waiting thread
+        order.append("main")
+        lock.release()
+        t.join(1)
+        self.assertEqual(order, ["other", "main"])
+
+
 class ThreadedAppTests(unittest.TestCase):
     """The real App on the fake controller with the poll thread and run_main_loop."""
 

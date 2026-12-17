@@ -324,7 +324,11 @@ class JogPad(Gtk.Overlay):
         show = self.rotation_box and rot.active()
         if show:
             self._rot_refreshing = True
-            self.rot_check.set_label("Account for stock rotation (%s)" % rot.fmt(rot.angle()))
+            label = "Account for stock rotation (%s)" % rot.fmt(rot.angle())
+            if self.rot_check.get_label() != label:
+                # set_label rebuilds the label even when it's the same text: done every refresh,
+                # the whole screen was laid out again 10 times a second (2026-12-17).
+                self.rot_check.set_label(label)
             self.rot_check.set_active(rot.jog_follows)
             self._rot_refreshing = False
         self.rot_check.set_visible(show)
