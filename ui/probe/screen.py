@@ -591,11 +591,32 @@ class ProbeScreen(Gtk.Box):
             lambda: (rot.clear(), self.refresh()), yes="Clear rotation", no="Keep it")
 
     def _angle_touch(self):
-        ok, why = self.probe.can_start()
+        """Like Probe: the route animation first, then Touch n drives it."""
+        p = self.probe
+        ok, why = p.can_start()
         if not ok:
             self.popups.message("Can't probe", why)
             return
-        self._report(self.probe.angle_touch())
+        n = p.angle_step()
+        imperial = self.panel.units() == "in"
+        dia = p.tool_diameter()[0]
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        chips = Gtk.Box(spacing=12)
+        if dia:
+            tl = p.tooling
+            unit = tl.tool_unit(tl.current_tool()) if p.uses_tool_diameter() else \
+                ("in" if imperial else "mm")
+            chips.pack_start(W.label("Tool ⌀ %s" % fmt_tool_dia(dia, unit, imperial), "dia-hl",
+                                     "big"), False, False, 0)
+        chips.pack_start(W.label("Position %d · %s" % (n, EDGE_NAMES[p.angle_edge]), "chip"),
+                         False, False, 0)
+        box.pack_start(chips, False, False, 0)
+        box.pack_start(ProbeAnim(p.angle_sequence()), False, False, 0)
+        box.pack_start(W.label("Clip on the bit. Probe test lights up when touched. Measuring "
+                               "only: no zero is set.", "hint", wrap=True), False, False, 0)
+        title = ("Touch %d with the block" if p.source == "block" else
+                 "Touch %d directly on the workpiece") % n
+        self.popups.card(title, box, lambda: self._report(p.angle_touch()), yes="Touch %d" % n)
 
     def _show_angle_result(self):
         """The measured angle, always confirmed; a warning card above the limit."""
@@ -692,9 +713,10 @@ class ProbeScreen(Gtk.Box):
         self.rot_measure.set_sensitive(not running)
         if angle:
             free = not running and p.angle_pending is None
+            allowed = p.angle_edges_allowed()
             for e, b in self.edge_btns.items():
                 W.set_class(b, "selected", e == p.angle_edge)
-                b.set_sensitive(free)
+                b.set_sensitive(free and e in allowed)
             for k, b in self.angle_src_btns.items():
                 W.set_class(b, "selected", k == p.source)
                 b.set_sensitive(free)

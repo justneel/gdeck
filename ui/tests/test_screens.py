@@ -954,6 +954,13 @@ class StockRotationTests(unittest.TestCase):
         self.assertEqual(p.angle_step(), 2)
         self.assertTrue(p.angle_from_corner)
         self.assertEqual(p.angle_end(), "L")      # 1 drawn at the left end
+        self.assertEqual(p.angle_edges_allowed(), ("left", "front"))
+        p.set_angle_edge("back")                  # not at the probed corner: refused
+        self.assertEqual(p.angle_edge, "front")
+        self.assertEqual(p.angle_corner(), "FR")  # position 2: the front edge's right end
+        seq = p.angle_sequence()                  # the confirmation's animation
+        self.assertIsNone(seq.origin)
+        self.assertTrue(seq.contacts())
         x1, y1, _ = p.angle_pts[1]
         self.assertAlmostEqual(y1, 50.0, 3)
         # position 2 at the right end of the front edge, 1.5 mm further back
@@ -974,6 +981,7 @@ class StockRotationTests(unittest.TestCase):
         self.assertEqual(p.angle_edge, "back")
         p.set_angle_edge("right")
         self.assertEqual((p.angle_step(), p.angle_end()), (2, "B"))
+        self.assertEqual((p.angle_corner(), p.angle_corner(1)), ("FR", "BR"))
         self.assertAlmostEqual(p.angle_pts[1][0], 600.0, 3)
 
     def test_position_1_can_be_probed_again_and_needs_the_same_source(self):

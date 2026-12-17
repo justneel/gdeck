@@ -307,7 +307,9 @@ sets nothing; block thickness and tool radius cancel). After a corner probe (X, 
 only; `Probing.touches` keeps each axis's touch point), its touches are position 1 on the two
 edges meeting at that corner (owner, 2026-12-17): Measure picks one of those edges, starts at
 Touch 2 and draws 1 at the probed corner; "Position 1 / 2" buttons choose what Touch probes, so
-1 can be probed again. Only with the same block / workpiece choice and tool diameter. The angle is always confirmed (above
+1 can be probed again; only the two edges at that corner can be picked then. Only with the
+same block / workpiece choice and tool diameter. Each Touch first shows the route animation
+(X only / Y only at that end of the edge), like Probe. The angle is always confirmed (above
 `probe.angle_warn`, 2°, the card is a warning). Stored like a work offset (`stock_rotation` in the
 store, `ui/stock_rotation.py`): any new X or Y zero clears it, a new Z keeps it. Run re-checks the
 loaded job with it and runs it turned about X0 Y0 (rewritten on the Pi, `comm/gcode/rotation.py`);

@@ -62,8 +62,15 @@ class EdgeTouch(Probing):
     """One touch on `edge` ('front' / 'back' / 'left' / 'right'), probe block or workpiece.
     After it finishes, `touch` is the machine position (X, Y, Z) where the bit touched."""
 
-    def __init__(self, settings, edge, source="block", tool_diameter=0.0, reverse_rpm=0):
-        mode, corner = EDGE_PLAN[edge]
+    def __init__(self, settings, edge, source="block", tool_diameter=0.0, reverse_rpm=0,
+                 corner=None):
+        """corner: the corner at the end of the edge this touch is near (for the picture; the
+        moves only depend on the edge). Must be one of the edge's two corners."""
+        mode, default = EDGE_PLAN[edge]
+        if corner is None:
+            corner = default
+        elif corner_edges(corner)[mode] != edge:
+            raise ValueError("Corner %s isn't on the %s." % (corner, EDGE_NAMES[edge]))
         super().__init__(settings, mode, source, corner,
                          tool_diameter if tool_diameter and tool_diameter > 0 else Z_ONLY_DIAMETER,
                          reverse_rpm=reverse_rpm)

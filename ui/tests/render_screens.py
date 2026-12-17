@@ -354,6 +354,11 @@ def main():
     fake.mpos = [260.0, 150.0, -45.0, 0.0]
     fake.contacts = {(1, +1): 162.0}
     ps.start_btn.clicked()
+    settle(app)
+    snap(win, "46e_angle_touch_animation")
+    checks.append(("touch shows the route first", app.popups.current is not None and
+                   not app.probe.running()))
+    button_labelled(app.popups.current, "Touch 1").clicked()
     wait(app, lambda: app.probe.result is not None and not app.probe.running(), 40)
     settle(app)
     snap(win, "47_angle_touch2")
@@ -361,6 +366,8 @@ def main():
     fake.mpos = [560.0, 152.157, -45.0, 0.0]
     fake.contacts = {(1, +1): 164.157}
     ps.start_btn.clicked()
+    settle(app)
+    button_labelled(app.popups.current, "Touch 2").clicked()
     wait(app, lambda: app.probe.angle_pending is not None, 40)
     settle(app)
     snap(win, "48_angle_confirm")
@@ -378,6 +385,8 @@ def main():
         fake.mpos = [x, face - 12.0, -45.0, 0.0]
         fake.contacts = {(1, +1): face}
         ps.start_btn.clicked()
+        settle(app)
+        button_labelled(app.popups.current, "Touch %d" % app.probe.angle_step()).clicked()
         wait(app, lambda: not app.probe.running() and app.probe.result is not None, 40)
     settle(app)
     snap(win, "48b_angle_large_warning")
@@ -421,6 +430,13 @@ def main():
     snap(win, "46c_angle_after_corner_probe")
     checks.append(("corner touch is position 1", app.probe.angle_step() == 2 and
                    app.probe.angle_from_corner and app.probe.angle_edge in ("back", "right")))
+    checks.append(("only the corner's edges", not ps.edge_btns["front"].get_sensitive() and
+                   not ps.edge_btns["left"].get_sensitive() and
+                   ps.edge_btns["right"].get_sensitive()))
+    ps.start_btn.clicked()
+    settle(app)
+    snap(win, "46f_angle_touch2_animation")
+    app.popups.close()
     ps.pos_btns[1].clicked()
     settle(app)
     snap(win, "46d_angle_position_1_again")

@@ -21,7 +21,9 @@ on the workpiece. Position 1 near one end, jog to near the other end, position 2
 waits for the owner's confirmation (angle_pending), a warning above probe.angle_warn. After an
 X / Y / X-Y-Z probe from a corner, its touches are position 1 on the two edges at that corner
 (owner, 2026-12-17): Measure starts at position 2, with the corner's edge, and 1 drawn at that
-corner. Tapping "1" probes position 1 again. Only with the same source and tool diameter. Any X / Y / hole
+corner; only the two edges at that corner can be picked then. Tapping "1" probes position 1
+again. Only with the same source and tool diameter. Each Touch first shows the route animation
+(angle_sequence()), like Probe. Any X / Y / hole
 probe sets a new X / Y zero and so clears the stock rotation; Z only keeps it.
 
 Also a live "probe test": while the screen is open the probe input is read every 0.25 s,
@@ -84,6 +86,8 @@ class ProbePanel:
         self.source = source
         self.store.set("probe_source", source)
         if self.angle_on and not self.running():
+            if self.angle_edge not in self.angle_edges_allowed():
+                self.angle_edge = self.angle_edges_allowed()[0]
             self._load_edge()                # a corner touch only counts with its own source
 
     def set_corner(self, corner):
@@ -291,6 +295,8 @@ class ProbePanel:
                 if self._corner_touch(e) is not None:
                     self.angle_edge = e
                     break
+        if self.angle_edge not in self.angle_edges_allowed():
+            self.angle_edge = self.angle_edges_allowed()[0]
         self._load_edge()
         self.result = None
         self.shifts = {}
@@ -304,8 +310,19 @@ class ProbePanel:
         self.angle_pending = None
         self.angle_error = None
 
+    def angle_edges_allowed(self):
+        """The edges Measure may use: after a corner probe whose touch can be position 1, only
+        the two edges meeting at that corner (owner, 2026-12-17); otherwise all four."""
+        ct = self.corner_touches
+        if ct:
+            edges = [e for e in EDGES if e in ct["edges"] and self._corner_touch(e) is not None]
+            if edges:
+                return tuple(edges)
+        return EDGES
+
     def set_angle_edge(self, edge):
-        if self.running() or self.angle_pending is not None:
+        if self.running() or self.angle_pending is not None or \
+                edge not in self.angle_edges_allowed():
             return
         self.angle_edge = edge
         self.store.set("angle_edge", edge)
@@ -319,6 +336,25 @@ class ProbePanel:
     def angle_step(self):
         """The position Touch probes next (1 or 2)."""
         return self.angle_target
+
+    def angle_corner(self, n=None):
+        """The corner at the end of the edge where position n (default: the next) is, e.g. 'FR'
+        for position 2 on the front edge when 1 is at the left end."""
+        n = n or self.angle_target
+        end = self.angle_end()
+        if n == 2:
+            end = {"L": "R", "R": "L", "F": "B", "B": "F"}[end]
+        side = {"front": "F", "back": "B", "left": "L", "right": "R"}[self.angle_edge]
+        return side + end if edge_axis(self.angle_edge) == "Y" else end + side
+
+    def angle_sequence(self):
+        """The route Touch will drive, for the confirmation's animation: an X only / Y only
+        touch at the position's end of the edge. Nothing is set, so no zero is drawn."""
+        dia = self.tool_diameter()[0] or 6.35
+        seq = seqmod.build(edge_axis(self.angle_edge), self.source, self.angle_corner(), dia,
+                           self.store.get("probe_dimensions"), settings=self.store)
+        seq.origin = None
+        return seq
 
     def angle_end(self):
         """Which end of the edge position 1 is at: 'L' / 'R' on the front / back edge, 'F' / 'B'
@@ -366,7 +402,7 @@ class ProbePanel:
             return ("Reverse spin while probing needs a VFD spindle: turn it off in Setup → "
                     "General → Probe, or set the Spindle Mode.")
         r = EdgeTouch(self.store, self.angle_edge, self.source, self.tool_diameter()[0],
-                      reverse_rpm=rpm)
+                      reverse_rpm=rpm, corner=self.angle_corner())
         try:
             self.machine.run_routine(r)
         except RuntimeError as e:
