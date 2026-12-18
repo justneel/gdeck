@@ -365,6 +365,10 @@ class ProbeTests(unittest.TestCase):
                 self.assertAlmostEqual(cx - fc.offset[0], 0.0, 2, (source, corner))
                 self.assertAlmostEqual(cy - fc.offset[1], 0.0, 2, (source, corner))
                 self.assertAlmostEqual(top - fc.offset[2], 0.0, 2, (source, corner))
+                # ends raised, over the new X0 Y0 (owner, 2026-12-17)
+                self.assertAlmostEqual(fc.mpos[0], cx, 2, (source, corner))
+                self.assertAlmostEqual(fc.mpos[1], cy, 2, (source, corner))
+                self.assertGreater(fc.mpos[2], z_touch, (source, corner))
 
     def test_single_axis_x_and_y_move_only_that_axis(self):
         """Mode X / Y: no Z touch, no raise or lower, only the search toward the face (plus the
