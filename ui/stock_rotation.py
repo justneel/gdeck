@@ -10,7 +10,9 @@ Lifetime: like a work offset (owner, 2026-12-16). Stored in the settings ("stock
 restart keeps it, together with the X / Y work offset it belongs to. It ends when:
   - a new X or Y zero is set (Machine screen Zero / Zero XY / Zero all, any X / Y / hole probe:
     they call clear()), or the active X / Y work offset changes any other way (G10 in MDI or a
-    macro, another work offset, a controller that lost it): check() compares and clears;
+    macro, another work offset, a controller that lost it): check() compares and clears, but only
+    once X and Y are homed (owner, 2026-12-18: at power-on, before homing, the controller's
+    offset isn't the one it keeps, and the rotation was cleared though the zero came back);
   - the owner taps Clear (Run screen / Probe screen, with a confirmation);
   - a new angle is confirmed (it replaces the old one, it doesn't add).
 A new Z zero keeps it.
@@ -95,6 +97,9 @@ class StockRotation:
         off = getattr(machine, "work_offset", None)
         if off is None:
             return False
+        homed = getattr(machine, "homed", None)
+        if not homed or not all(homed[:2]):
+            return False             # not homed yet: the offset may not be the kept one
         if d.get("offset") is None:                  # measured before the offset was known
             d["offset"] = [round(float(v), 4) for v in off[:2]]
             self.store.set("stock_rotation", d)

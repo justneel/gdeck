@@ -987,6 +987,24 @@ class StockRotationTests(unittest.TestCase):
         self.assertTrue(rot.check(rig.machine))
         self.assertIn("new X or Y zero", rot.last_cleared)
 
+    def test_kept_over_a_restart_until_homed(self):
+        """Power-on: the stored rotation stays while X / Y aren't homed, whatever offset the
+        controller reports then; once homed, the same zero keeps it, another clears it."""
+        for same in (True, False):
+            rig = Rig(homed=False)
+            rot = self.shared(rig)
+            rot.set(0.4, "front", 300.0, [10.0, 10.0, -50.0, 0.0])
+            rig.fake.offset = [0.0, 0.0, 0.0, 0.0]      # not settled before homing
+            rig.run(40)
+            self.assertFalse(rot.check(rig.machine))
+            self.assertTrue(rot.active())
+            rig.fake.offset = [10.0, 10.0, -50.0, 0.0] if same else [12.0, 10.0, -50.0, 0.0]
+            rig.fake.homed = [True] * 4
+            rig.until(lambda: rig.machine.homed and all(rig.machine.homed[:2]))
+            rig.run(40)
+            self.assertEqual(rot.check(rig.machine), not same)
+            self.assertEqual(rot.active(), same)
+
     def test_xy_probe_clears_and_z_probe_keeps(self):
         rig = Rig()
         rot = self.shared(rig)

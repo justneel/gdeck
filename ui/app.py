@@ -826,6 +826,8 @@ class App:
     def _rotation_cleared(self):
         """The stock rotation ended because the X / Y work offset changed: say so once."""
         rot = self.panel.rotation
+        if self.autohome.counting or (self.autohome.wanted() and self.autohome.ready()):
+            return                       # auto-home first: the notice waits (owner, 2026-12-18)
         if rot.last_cleared and self.popups.current is None:
             self.popups.message("Stock rotation cleared", rot.last_cleared + " The stock rotation "
                                 "belongs to the old zero, so jobs run as in the file again. "
