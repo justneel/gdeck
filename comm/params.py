@@ -33,7 +33,7 @@ def _p(key, default, unit, lo, hi, group, label, hint, integer=False):
 
 
 GROUPS = ("Probing", "Hole center", "Homing", "Tool setter and tool change", "Spindle",
-          "Load pause", "G-code", "Screens and files")
+          "Load pause", "G-code", "Bed holes", "Screens and files")
 
 PARAMS = (
     # ---------------------------------------------------------------- comm/routines/probing.py
@@ -151,6 +151,22 @@ PARAMS = (
        "Restoring rapid moves: across moves turn into G0 only this far or more above the "
        "program's highest cut and plunge start. Straight-up moves always do."),
     # ---------------------------------------------------------------- ui
+    # ---------------------------------------------------------------- comm/gcode/bedholes.py
+    _p("bedholes.clearance", 2.0, "mm", 0.0, 50.0, "Bed holes", "Clearance from the screw head",
+       "Run screen warning: a move clashes with a marked screw when the bit gets closer than "
+       "this to the screw's head, beside it (bit radius and head radius added) or above it."),
+    _p("bedholes.safe_z", 5.0, "mm", 1.0, 100.0, "Bed holes", "Drill / bore: safe height",
+       "Height above Z0 the made drill / bore job moves at between holes and at the end."),
+    _p("bedholes.feed", 500.0, "mm/min", 10.0, 10000.0, "Bed holes", "Drill / bore: feed",
+       "Cutting feed of the bore's helix and circle."),
+    _p("bedholes.plunge", 200.0, "mm/min", 10.0, 5000.0, "Bed holes", "Drill / bore: plunge feed",
+       "Feed going down when drilling."),
+    _p("bedholes.peck", 2.0, "mm", 0.1, 50.0, "Bed holes", "Drill: peck depth",
+       "Drilling goes down this far, lifts out to clear chips, and goes on."),
+    _p("bedholes.helix_pitch", 0.5, "mm", 0.05, 10.0, "Bed holes", "Bore: depth per turn",
+       "How far the bore's helix goes down on each turn."),
+    _p("bedholes.rpm", 18000, "rpm", 0, 60000, "Bed holes", "Drill / bore: spindle speed",
+       "Spindle speed of the made job (M3). 0 = the job doesn't start the spindle.", True),
     _p("idle.countdown_s", 30.0, "s", 5.0, 600.0, "Screens and files", "Power-off countdown",
        "Auto power-off counts down this long before shutting down.", integer=True),
     _p("files.settle_s", 3.0, "s", 0.0, 60.0, "Screens and files", "File still being copied for",

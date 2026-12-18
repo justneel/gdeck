@@ -17,6 +17,7 @@ import urllib.request
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
 
+from comm import params as PARAMS                         # noqa: E402
 from comm.controllers.rts import protocol as P                        # noqa: E402
 from comm.controllers.rts.fake import FakeController                  # noqa: E402
 from comm.controllers.rts.machine import Machine                      # noqa: E402
@@ -87,6 +88,112 @@ class Rig:
 
 
 JOB = ["G21 G90", "G0 Z5", "G0 X0 Y0", "G1 Z-1 F300", "G1 X50 F1000", "G1 Y30", "G0 Z5", "M30"]
+
+
+class BedHoleTests(unittest.TestCase):
+    """Bed holes on the Run screen (ui/bedholes.py, owner 2026-12-17). Work zero = machine X10 Y10."""
+
+    def rig(self, **kw):
+        rig = Rig(**kw)
+        with open(os.path.join(rig.store.dir, "holes.json"), "w") as f:
+            json.dump({"defaults": {"hole_d": 6, "head_d": 13, "head_h": 3},
+                       "grids": [{"origin": [40, 10], "pitch": 50, "cols": 2, "rows": 2}]}, f)
+        return rig
+
+    def test_marked_screw_in_the_path_warns(self):
+        rig = self.rig()
+        rp, bh = rig.run_panel, rig.run_panel.bedholes
+        rp.tooling.save_tool(1, 6.0)
+        rig.store.set("current_tool", 1)
+        self.assertEqual(len(bh.map()), 4)
+        rp.load(rig.write("job.nc", JOB))
+        self.assertIsNone(rp.screw_problem())                    # no screws marked
+        bh.set_screw(bh.map().by_id["90,60"], True)               # off the job
+        self.assertIsNone(rp.screw_problem())
+        bh.set_screw(bh.map().by_id["40,10"], True)               # on the X cut (work Y0)
+        text = rp.screw_problem()
+        self.assertIn("Line 5", text)
+        self.assertIn("hits the screw at machine X40.0 Y10.0", text)
+        self.assertIn(text, "\n\n".join(rp.start_warnings()))
+        self.assertTrue(rp.can_start()[0])                        # a warning, not a refusal
+        rig.fake.offset[1] = -20.0                                # work Y0 at machine Y-20: clear
+        rig.run(10)
+        self.assertIsNone(rp.screw_problem())
+
+    def test_bit_size_from_the_tool_list(self):
+        rig = self.rig()
+        rp, bh = rig.run_panel, rig.run_panel.bedholes
+        rp.tooling.save_tool(1, 6.0)
+        rp.tooling.save_tool(2, 30.0)
+        rig.store.set("current_tool", 1)
+        bh.set_screw(bh.map().by_id["40,10"], True)
+        # passes 15 mm from the hole: clear with 6 mm (6.5 + 3 + 2 = 11.5), not with 30 mm
+        near = ["G21 G90", "G0 Z5", "G0 X0 Y15", "G1 Z-1 F300", "G1 X50 F1000", "G0 Z5", "M30"]
+        rp.load(rig.write("a.nc", near))
+        self.assertIsNone(rp.screw_problem())
+        rp.load(rig.write("b.nc", ["T2 M6"] + near))
+        self.assertIn("Line 6 (T2, ⌀30 mm)", rp.screw_problem())
+        rp.load(rig.write("c.nc", ["T5 M6"] + near))              # not in the list: no clash
+        self.assertIn("Bit size not known for T5", rp.screw_problem())   # found, but said
+        rp.load(rig.write("d.nc", ["T5 M6"] + near[:-2] + ["G1 Y0", "G1 X0", "M30"]))
+        self.assertIn("hits the screw", rp.screw_problem())
+        self.assertIn("Bit size not known for T5", rp.screw_problem())
+
+    def test_drill_bore_card_in_inches_and_mm(self):
+        # Owner, 2026-12-17: feeds and speeds in inches or mm, with a switch
+        rig = self.rig()
+        bh = rig.run_panel.bedholes
+        hole = bh.map().by_id["40,10"]
+        form = bh.job_form(hole, 6.35, imperial=False)
+        self.assertEqual(form.units, "mm")
+        self.assertEqual(form.text("feed"), "500 mm/min")
+        self.assertEqual(form.text("bit_d"), "6.35 mm")
+        self.assertEqual(form.text("depth"), "Tap to set")
+        self.assertEqual(form.problem(), "Set the depth below Z0.")
+        form.set_units("in")
+        self.assertEqual(rig.store.get("bedholes_job_units"), "in")
+        self.assertEqual(form.text("feed"), "19.69 in/min")
+        self.assertEqual(form.text("bit_d"), "0.25 in")
+        self.assertEqual(form.text("rpm"), "18000 rpm")
+        self.assertIsNone(form.set("feed", 40))                    # 40 in/min, saved in mm
+        self.assertAlmostEqual(PARAMS.value("bedholes.feed", rig.store), 1016.0)
+        self.assertIsNone(form.set("depth", 0.5))
+        self.assertAlmostEqual(form.mm("depth"), 12.7)
+        self.assertIsNone(form.set("rpm", 16000))
+        self.assertEqual(PARAMS.value("bedholes.rpm", rig.store), 16000)
+        self.assertIn("to 393.7008 in/min", form.set("feed", 1000))   # 25400 mm/min: past the top
+        self.assertAlmostEqual(PARAMS.value("bedholes.feed", rig.store), 1016.0)   # unchanged
+        self.assertIsNone(form.kind())                              # 1/4" bit, 6 mm hole
+        self.assertEqual(form.problem(), "The bit is wider than the hole.")
+        form.set("hole_d", 0.25)
+        self.assertEqual(form.kind(), "drill")
+        form.set("hole_d", 0.5)
+        self.assertEqual(form.kind(), "bore")
+        self.assertIsNone(form.problem())
+        # the next card starts in inches, the last choice
+        self.assertEqual(bh.job_form(hole, None, imperial=False).units, "in")
+
+    def test_hole_job_is_written_and_loaded(self):
+        rig = self.rig()
+        os.environ["GDECK_JOB_DIR"] = rig.jobs
+        try:
+            rp = rig.run_panel
+            hole = rp.bedholes.map().by_id["40,10"]
+            path, kind, why = rp.hole_job(hole, 10.0, 4.0, 6.0)
+        finally:
+            del os.environ["GDECK_JOB_DIR"]
+        self.assertIsNone(why)
+        self.assertEqual(kind, "bore")
+        self.assertEqual(os.path.dirname(path), rig.jobs)
+        self.assertEqual(rp.file.path, path)
+        self.assertEqual(rp.file.errors, [])
+        tp = rp.file.toolpath
+        # centred on machine X40 Y10 = work X30 Y0, bit centre on radius 2
+        self.assertAlmostEqual(tp.hi[0], 32.0, places=2)
+        self.assertAlmostEqual(tp.lo[2], -4.0, places=3)
+        self.assertTrue(rp.can_start()[0])
+        self.assertEqual(rp.hole_job(hole, 4.0, 4.0, 6.0)[2],
+                         "The bit (⌀6 mm) is wider than the hole (⌀4 mm).")
 
 
 class FilesTests(unittest.TestCase):

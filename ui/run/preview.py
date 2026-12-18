@@ -30,6 +30,10 @@ Machine envelope (owner, 2026-11-24): the machine's travel box, given in work co
 limits minus the active work offset), is drawn as a dim wireframe with its floor shaded, so the job
 shows where it really sits on the machine. "Fit" / double-tap frames the job (the default); "Machine"
 frames the whole envelope.
+
+Bed holes (owner, 2026-12-17, ui/bedholes.py): holes of the hole file as grey rings on the stock
+top, holes with a screw in as the screw's head (orange; red when the job runs into it). A tap
+(not a drag) on a hole calls on_hole(hole) - the Run screen's card to mark a screw or drill there.
 """
 import bisect
 import math
@@ -162,6 +166,11 @@ class Preview(Gtk.DrawingArea):
         self.load_version = 0             # changes when the colours would
         self._width = WIDTH_MAX           # cut line width for the last full drawing, px
         self._size = None
+        self.holes = ()                   # [(Hole, work x, work y, screwed, clash)] (set_holes)
+        self.holes_z = 0.0                # work Z the screw heads sit on
+        self._holes_key = None
+        self.on_hole = None               # fn(Hole) on a tap on a hole
+        self._moved = False               # the finger moved since it went down (no tap)
         self.set_size_request(-1, 600)
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
                         | Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.TOUCH_MASK
@@ -182,6 +191,7 @@ class Preview(Gtk.DrawingArea):
         self.zoom.group(self.drag)        # the two-finger gesture takes over from the drag
         self.tap = Gtk.GestureMultiPress.new(self)
         self.tap.connect("pressed", self._tapped)
+        self.tap.connect("released", self._released)
         self._pinch = None                # (scale0, pan0, c0, d0) while two fingers are down
         self._pinch_hold = False          # after a pinch: the remaining finger doesn't orbit
         try:
@@ -230,6 +240,29 @@ class Preview(Gtk.DrawingArea):
                 self.fit()
             else:
                 self._invalidate()
+
+    def set_holes(self, holes, base_z=0.0):
+        """Bed holes to draw: [(Hole, work x, work y, screwed, clash)], heads on work Z base_z."""
+        key = (tuple((h.id, round(x, 3), round(y, 3), bool(sc), bool(cl))
+                     for h, x, y, sc, cl in holes), round(base_z, 3))
+        if key != self._holes_key:
+            self._holes_key = key
+            self.holes, self.holes_z = list(holes), float(base_z)
+            self._invalidate()
+
+    def hole_at(self, sx, sy, within=28.0):
+        """The bed hole drawn nearest screen point (sx, sy), if within `within` px, else None."""
+        if not self.holes:
+            return None
+        a, b, c, d, e, kx, ky = self._projector()
+        best, bd = None, within
+        for h, x, y, sc, _cl in self.holes:
+            z = self.holes_z + (h.head_h if sc else 0.0)
+            px, py = a * x + b * y + kx, c * x + d * y + e * z + ky
+            dist = math.hypot(px - sx, py - sy)
+            if dist <= bd:
+                best, bd = h, dist
+        return best
 
     def set_progress(self, line, tool=None, live=False):
         """Done up to file line `line`, tool at work position `tool`. live: a job is running, so
@@ -328,7 +361,7 @@ class Preview(Gtk.DrawingArea):
         w, h = self.get_allocated_width(), self.get_allocated_height()
         cr.set_source_rgb(0.05, 0.06, 0.07)
         cr.paint()
-        if self.tp is None and self.envelope is None:
+        if self.tp is None and self.envelope is None and not self.holes:
             cr.set_source_rgb(0.45, 0.5, 0.55)
             cr.select_font_face("Sans", 0, 0)
             cr.set_font_size(30)
@@ -339,7 +372,7 @@ class Preview(Gtk.DrawingArea):
             return
         key = (w, h, self.yaw, self.pitch, self.scale, tuple(self.pan),
                self.interacting, self.envelope, id(self.tp), self.show_load,
-               self.load_version if self.show_load else 0)
+               self.load_version if self.show_load else 0, self._holes_key)
         split = self._split()
         if self._cache is None or self._cache[0] != key or split < self._cache[2]:
             surf = cairo.ImageSurface(cairo.FORMAT_RGB24, max(w, 1), max(h, 1))
@@ -363,9 +396,13 @@ class Preview(Gtk.DrawingArea):
         tp = self.tp
         if self.envelope is not None:
             self._draw_envelope(cr, a, b, c, d, e, kx, ky)
+        if self.holes:
+            self._draw_holes(cr, a, b, c, d, e, kx, ky, screws=False)
         n = len(tp) if tp is not None else 0
         if n:
             self._draw_path(cr, a, b, c, d, e, kx, ky)
+        if self.holes:
+            self._draw_holes(cr, a, b, c, d, e, kx, ky, screws=True)
         self._draw_origin(cr, a, b, c, d, e, kx, ky)
 
     def _speed_groups(self):
@@ -523,6 +560,42 @@ class Preview(Gtk.DrawingArea):
                     cr.line_to(*corners[q])
         cr.stroke()
 
+    def _draw_holes(self, cr, a, b, c, d, e, kx, ky, screws):
+        """Empty holes (screws=False): thin grey rings of the hole's size on the stock top.
+        Screws (screws=True): the head as a short cylinder, orange, red when the job hits it."""
+        z0 = self.holes_z
+        ring = [(math.cos(t * math.pi / 12), math.sin(t * math.pi / 12)) for t in range(24)]
+
+        def outline(x, y, r, z):
+            for k, (cx, sy) in enumerate(ring):
+                px, py = x + r * cx, y + r * sy
+                p = (a * px + b * py + kx, c * px + d * py + e * z + ky)
+                (cr.move_to if k == 0 else cr.line_to)(*p)
+            cr.close_path()
+        cr.set_dash([])
+        if not screws:
+            cr.set_line_width(1.5)
+            cr.set_source_rgba(0.6, 0.65, 0.7, 0.55)
+            for h, x, y, sc, _cl in self.holes:
+                if not sc:
+                    outline(x, y, max(h.hole_d / 2.0, 1.0), z0)
+                    cr.stroke()
+            return
+        for h, x, y, sc, cl in self.holes:
+            if not sc:
+                continue
+            r, top = max(h.head_d / 2.0, h.hole_d / 2.0, 1.0), z0 + h.head_h
+            rgb = (1.0, 0.25, 0.25) if cl else (1.0, 0.62, 0.2)
+            cr.set_source_rgba(*rgb, 0.35)
+            outline(x, y, r, z0)
+            cr.fill()
+            cr.set_source_rgb(*rgb)
+            outline(x, y, r, top)
+            cr.fill_preserve()
+            cr.set_line_width(1.5)
+            cr.set_source_rgb(0.1, 0.1, 0.1)
+            cr.stroke()
+
     def _draw_load_legend(self, cr, w, h):
         """Bottom-left (the bottom right has the Run screen's Go to start): the green-to-red
         scale of the spindle load colours."""
@@ -586,6 +659,7 @@ class Preview(Gtk.DrawingArea):
             self._gesture_end()
 
     def _drag_begin(self, _g, _x, _y):
+        self._moved = False
         self._auto_fit = False
         self._start = (self.yaw, self.pitch)
         self.interacting = True
@@ -594,6 +668,9 @@ class Preview(Gtk.DrawingArea):
     def _drag_update(self, g, dx, dy):
         if self.zoom.is_recognized() or self._pinch is not None or self._pinch_hold:
             return
+        if not self._moved and math.hypot(dx, dy) < 12:
+            return                                       # still a tap
+        self._moved = True
         y0, p0 = self._start
         self.yaw = y0 + dx * 0.3
         self.pitch = max(0.0, min(90.0, p0 - dy * 0.3))
@@ -629,6 +706,13 @@ class Preview(Gtk.DrawingArea):
     def _tapped(self, _g, n_press, _x, _y):
         if n_press == 2:
             self.fit()
+
+    def _released(self, _g, n_press, x, y):
+        if n_press != 1 or self._moved or self._pinch is not None or self.on_hole is None:
+            return
+        h = self.hole_at(x, y)
+        if h is not None:
+            self.on_hole(h)
 
     def _scroll(self, _w, ev):
         f = {Gdk.ScrollDirection.UP: 1.15, Gdk.ScrollDirection.DOWN: 1 / 1.15}.get(ev.direction)

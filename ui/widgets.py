@@ -493,10 +493,10 @@ class Popups:
     # ------------------------------------------------------------ number pad
 
     def number(self, title, prompt, on_value, initial="", integer=False, negative=True, check=None,
-               positive=False):
+               positive=False, on_cancel=None):
         """on_value(float or int) after OK with a valid number; the popup closes first.
         check: a checkbox label under the pad (starts off); then on_value(value, checked).
-        positive: 0 isn't accepted."""
+        positive: 0 isn't accepted. on_cancel: fn() after Cancel (e.g. show the card it came from)."""
         pad = NumberPad(initial, integer=integer, negative=negative)
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         v.pack_start(label(title, "title"), False, False, 0)
@@ -518,7 +518,11 @@ class Popups:
                 on_value(val, box.get_active())
             else:
                 on_value(val)
-        v.pack_start(self._buttons(("Cancel", self.close, (), COMMON["cancel"]),
+        def cancel():
+            self.close()
+            if on_cancel is not None:
+                on_cancel()
+        v.pack_start(self._buttons(("Cancel", cancel, (), COMMON["cancel"]),
                                    ("OK", ok, ("yes",), COMMON["ok_value"])), False, False, 0)
         self._show(v)
         return pad

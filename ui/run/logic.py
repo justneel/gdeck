@@ -35,6 +35,7 @@ from comm.gcode.toolpath import build, fmt_duration
 from comm.routines import LoadRetract, ManualToolChange
 from comm.state import ToolChangeMode
 
+from ..bedholes import BedHoles
 from ..card import Prompt
 from comm.gcode.preprocess import ABORT_KEY
 from ..gcode_edit import resolve_job_gcode
@@ -101,6 +102,8 @@ class RunPanel:
         self.last_result = None            # 'complete' | 'aborted' | 'error'
         self.toolchange = None             # ManualToolChange routine while one runs
         self.tooling = Tooling(store)
+        self.bedholes = BedHoles(store, self.tooling)   # bed holes and the screws marked in them
+        self._screw_cache = None           # (key, (clashes, unknown tools))
         # Probe > Stock rotation (shared with the Machine / Probe screens through the panel)
         self.rotation = getattr(panel, "rotation", None) or StockRotation(store)
         # the way back to the work after jogging away (shared with the Machine screen's panel)
@@ -140,7 +143,7 @@ class RunPanel:
         """The box's starting state: the last choice, off while the feature is turned off."""
         return self.rapids_enabled() and bool(self.store.get("rapids_last"))
 
-    def load(self, path, rapids=None):
+    def load(self, path, rapids=None, remember=True):
         """Load a G-code file. Returns None or a message. Refused while a job runs.
         rapids: restore rapid moves (comm/gcode/rapids.py) in what is shown and run; the file on
         disk is untouched. True / False is remembered as the next default; None = that default
@@ -156,7 +159,7 @@ class RunPanel:
             rapids = self.rapids_default()
         else:
             rapids = bool(rapids) and self.rapids_enabled()
-            if self.rapids_enabled():
+            if self.rapids_enabled() and remember:
                 self.store.set("rapids_last", rapids)
         result = error = None
         if rapids:
@@ -416,6 +419,62 @@ class RunPanel:
         out = self.file.toolpath.outside(lo, hi)
         return self._outside_text(out, lo, hi) if out else None
 
+    # ------------------------------------------------------------ screws in the bed holes
+
+    def screw_clashes(self):
+        """(clashes, unknown tools) of the loaded file against the screws marked in the bed holes,
+        from the current work zero (comm/gcode/bedholes.clashes). ([], []) when nothing to check.
+        Cached: worked out again when the file, work zero, screws or bit sizes change."""
+        f, m = self.file, self.machine
+        off = getattr(m, "work_offset", None) if m is not None else None
+        bh = self.bedholes
+        if f is None or off is None or not bh.screwed_ids() or bh.map() is None:
+            return [], []
+        st = self.store
+        key = (id(f), round(off[0], 4), round(off[1], 4), tuple(bh.screwed_ids()), bh.base_z(),
+               id(bh.map()), repr(st.get("params")), repr(st.get("tools")), st.get("current_tool"),
+               st.get("current_unknown_dia"), st.get("current_tool_unknown"),
+               st.get("tool_track_diameter"), st.get("tool_track_number"))
+        if self._screw_cache is None or self._screw_cache[0] != key:
+            self._screw_cache = (key, bh.check(f.toolpath, off))
+        return self._screw_cache[1]
+
+    def screw_problem(self):
+        """None, or the warning text for moves that run into a marked screw."""
+        found, unknown = self.screw_clashes()
+        return self.bedholes.clash_text(found, unknown, self._units() == "in")
+
+    def hole_job(self, hole, hole_d, depth, bit_d):
+        """Write a drill / bore job for bed hole `hole` (from the current work zero) into the job
+        folder and load it. Returns (path, kind, None) or (None, None, message)."""
+        from ..files.logic import job_dir
+        from comm.gcode.bedholes import HoleJobError
+        if self.running():
+            return None, None, "A program is running."
+        m = self.machine
+        off = getattr(m, "work_offset", None) if m is not None else None
+        if off is None:
+            return None, None, "The work offset isn't known yet (connect to the controller)."
+        try:
+            lines, kind = self.bedholes.hole_job(hole, off, self.rotation.angle(), bit_d, hole_d,
+                                                 depth)
+        except HoleJobError as e:
+            return None, None, str(e)
+        folder = job_dir()
+        stem = "%s-X%g-Y%g" % (kind, hole.x, hole.y)
+        path, n = os.path.join(folder, stem + ".ngc"), 1
+        while os.path.exists(path):
+            n += 1
+            path = os.path.join(folder, "%s-%d.ngc" % (stem, n))
+        try:
+            os.makedirs(folder, exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write("\n".join(lines) + "\n")
+        except OSError as e:
+            return None, None, "Can't write %s: %s" % (os.path.basename(path), e.strerror)
+        why = self.load(path, rapids=False, remember=False)   # made with rapids already
+        return (None, None, why) if why else (path, kind, None)
+
     def envelope(self):
         """Machine travel in work coordinates (mm), as the controller counts work Z:
         work = machine - work offset - (Z only) tool length offset, the same as the Machine screen's
@@ -631,6 +690,9 @@ class RunPanel:
             elif not self.store.get("toolset_enable"):
                 out.append("The file changes tools; there is no tool setter, so you'll have to "
                            "re-zero Z after each change.")
+        screws = self.screw_problem()
+        if screws:
+            out.append(screws)
         return out
 
     def start(self, from_line=1):
