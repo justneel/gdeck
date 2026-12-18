@@ -22,6 +22,7 @@ from comm.state import SpindleMode, ToolChangeMode
 from .. import widgets as W
 from .. import controller as CTL
 from .. import features
+from .. import startup
 from ..topbar import TopBar
 from ..tooling import fmt_dia  # noqa: F401
 from . import presets as PR
@@ -1027,6 +1028,13 @@ class SettingsScreen(Gtk.Box):
                  "countdown, then homing at the slow speed only (%s)"
                  % (int(PARAMS.value("home.auto_countdown_s", st)),
                     getattr(CTL.package(st), "SLOW_HOME_NOTE", "not available")))
+        power_items = [power, power_after, auto_home]
+        if startup.present():
+            power_items.insert(0, self.check(
+                "Show the launcher at power-on", lambda: st.get(startup.SETTING),
+                lambda on: st.set(startup.SETTING, bool(on)) and None,
+                hint="Choose which software starts (the last one after a short countdown). Off: gDeck "
+                     "starts straight away; Exit then has a box to show it once"))
         firmware = self.row("Controller firmware", self.choice(
             [(controllers.get(n).LABEL, n) for n in controllers.CONTROLLERS],
             lambda: st.get("controller_firmware"),
@@ -1051,7 +1059,7 @@ class SettingsScreen(Gtk.Box):
         return self.page(self.section("Confirmations", *confirm),
                          self.section("Units and files", units, trash),
                          self.section("Bed holes", *self._bed_holes()),
-                         self.section("Power", power, power_after, auto_home),
+                         self.section("Power", *power_items),
                          self.section("Controller", firmware),
                          self.section("G-code added to every job", *jobs), job_hint)
 

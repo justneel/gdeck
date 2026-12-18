@@ -268,6 +268,48 @@ def main():
         settle(app, 8)
         checks.append(("exit: Shut down at once", calls and calls[-1][-3:] ==
                        ["/sbin/shutdown", "-h", "now"] and app.popups.current is None))
+        # Launcher box (ui/startup.py): only when started by the launcher with it turned off
+        once_file = os.path.join(app.store.dir, "show_launcher_once")
+
+        def launcher_box():
+            hits = find(app.popups.current, lambda w: isinstance(w, Gtk.CheckButton)
+                        and w.get_label() == "Show the launcher at the next start")
+            return hits[0] if hits else None
+        app._system()
+        settle(app, 8)
+        checks.append(("exit: no launcher box without a launcher", not launcher_box()))
+        app.popups.close()
+        os.environ["GDECK_LAUNCHER"] = "1"
+        app._system()
+        settle(app, 8)
+        checks.append(("exit: no launcher box while it shows anyway", not launcher_box()))
+        app.popups.close()
+        app.store.set("show_launcher", False)
+        app._system()
+        settle(app, 8)
+        box = launcher_box()
+        snap(win, "96_exit_launcher")
+        checks.append(("exit: launcher box, off by default", bool(box) and not box.get_active()))
+        button_labelled(app.popups.current, "Shut down").clicked()
+        settle(app, 8)
+        checks.append(("exit: box off -> no request", not os.path.exists(once_file)))
+        app._system()
+        settle(app, 8)
+        checks.append(("exit: box not remembered", not launcher_box().get_active()))
+        launcher_box().set_active(True)
+        button_labelled(app.popups.current, "Cancel").clicked()
+        settle(app, 8)
+        checks.append(("exit: ticked + Cancel -> no request", not os.path.exists(once_file)))
+        app._system()
+        settle(app, 8)
+        launcher_box().set_active(True)
+        button_labelled(app.popups.current, "Shut down").clicked()
+        settle(app, 8)
+        checks.append(("exit: ticked + Shut down -> launcher asked for once",
+                       os.path.exists(once_file)))
+        del os.environ["GDECK_LAUNCHER"]
+        app.store.set("show_launcher", True)
+        os.remove(once_file)
     finally:
         A.subprocess.call = real_call
         app.fake = True

@@ -15,7 +15,8 @@ RTS-X app.
   installs gDeck through the normal Settings → Software update → Update from file menu. Stock RTS-X
   stays byte-for-byte stock, including its own future updates.
 - **Startup selector.** At boot you choose Stock RTS-X or gDeck. The last choice is preselected and
-  starts by itself after a few seconds. You can switch back to stock at any time.
+  starts by itself after a few seconds. You can switch back to stock at any time. Setup →
+  Preferences can skip it and start gDeck straight away; Exit then offers it once at the next start.
 - **Built for RTS-X 1.6.3** on the Redline HMI's factory Pi image.
 
 > **Safety:** gDeck drives homing, probing, the tool setter and tool changes itself. Air-cut test
@@ -108,6 +109,8 @@ Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully che
 | Home all: option to keep the previous work zero | ⬜ |
 | Re-homing: X and Y travel home together, then each homes as usual (Setup → Machine; only when the machine is still homed) | ⬜ |
 | Exit → one card, Cancel / Shut down (green, right; no Reboot, no second question, owner 2026-12-03) | ⬜ |
+| Setup → Preferences → Power → "Show the launcher at power-on" (on by default; only when installed with the launcher): off = gDeck starts at power-on without the selector. The selector still shows if gDeck isn't installed or the last start failed | ⬜ |
+| Exit → "Show the launcher at the next start" (only while the launcher is turned off; off by default, not remembered): Shut down asks the selector to show once at the next power-on | ⬜ |
 | Exit → "Park near home first" (remembered, only once homed): before Shut down, moves to 5 mm from each X/Y/Z home end (a failed park shuts down anyway, without the quick homing next time); the next homing after power-on starts with its slow pass there, and homes at full speed if an axis isn't found within 15 mm | ⬜ |
 | Home by itself after a parked shutdown (Setup → Preferences → Power, off by default): at power-on, once the VFD answers, a 7 s countdown with Cancel / Home now, then Home all at the slow speed only; stock: only the 15 mm slow pass per axis; grblHAL: `$H` with the seek speed slowed to the slow speed, stopped after a time limit (30 s with the defaults). An axis not where it was parked stops the homing instead of a fast seek | ⬜ |
 | Turn off when not used (Setup → Preferences → Power, on by default, 30 min adjustable): after that long with no taps, gamepad or uploads and the machine still (never during a job, routine or with the spindle on), a 30 s countdown shows; unless Cancel is tapped the touchscreen shuts down (never parks) | ⬜ |

@@ -134,6 +134,7 @@ SCHEMA = {
     "mdi_keyboard": ("str", "gcode"),             # MDI typing: 'gcode' keypad | 'full' keyboard
     "auto_power_off": ("bool", True),             # shut down after a while unused (ui/idle.py)
     "auto_power_off_min": ("int", 30),            # ... this many minutes
+    "show_launcher": ("bool", True),              # launcher at power-on (ui/startup.py; read by it)
     # Which controller package gDeck talks to on the next connect (comm.controllers.CONTROLLERS).
     "controller_firmware": ("str", DEFAULT_CONTROLLER),
     # The machine settings (motors, travel, spindle, ...) are this machine's: set by an installer's
