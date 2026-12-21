@@ -1,11 +1,190 @@
 # gDeck
 
-**gDeck** is a touchscreen app for the **Onefinity Redline** controller, installed next to the stock
-RealTime CNC RTS-X app with a startup selector. This repo also holds the research, tools and fixes behind it.
+gDeck is a touchscreen app that runs a CNC router: jogging, probing, tool changes, job files, and a
+live 3D view of the cut. It's built for a portrait touchscreen mounted at the machine, and it brings
+features from industrial controls to hobby machines.
 
-- [`docs/custom-ui.md`](docs/custom-ui.md): gDeck itself (`ui/`), its communication layer (`comm/`, see
-  [`docs/comm-layer.md`](docs/comm-layer.md)) and the launcher (`launcher/`).
-- [`docs/protocol.md`](docs/protocol.md): USB protocol between the Redline touchscreen and the controller box.
+gDeck isn't tied to one machine. The screens, probing routines, and G-code tools don't depend on the
+controller, and each supported controller firmware is a separate package. The first supported machine
+is the Onefinity with the Redline controller. See [Supported controllers](#supported-controllers).
 
-RealTime's software is not included. You need your own copy of the official RTS-X update file.
-Nothing here has been run on real Redline hardware yet. Air-cut test anything that affects motion.
+<p align="center">
+  <img src="docs/img/run.png" width="31%" alt="Run screen with a job in progress and a 3D toolpath">
+  <img src="docs/img/machine.png" width="31%" alt="Machine screen with positions and jog controls">
+  <img src="docs/img/probe-route.png" width="31%" alt="Animated preview of a probing route">
+</p>
+
+<p align="center"><em>All screenshots show the real app running a sample job on its built-in simulated controller.</em></p>
+
+## Advanced features
+
+Many hobby CNC apps leave out these features, or need macros, add-ons, or a custom post processor to
+get them. In gDeck, they're built in.
+
+### Cut crooked stock without squaring it
+
+Touch two points along any edge of the workpiece. gDeck measures the angle and turns the whole job to
+match, including the preview and the travel check. You don't need to realign the board or change the
+file.
+
+### See how hard the spindle worked
+
+After a cut, color the toolpath by spindle load, from green to red, to find where the job pushed the
+bit too hard. You can also set a load limit: when the load stays above it, gDeck pauses the job and
+can raise the bit and stop the spindle. When you resume, the spindle returns to speed before the bit
+goes back into the cut. These features need a spindle that reports its load.
+
+<p align="center">
+  <img src="docs/img/stock-rotation.png" width="31%" alt="Measured stock angle of 1.2 degrees">
+  <img src="docs/img/spindle-load.png" width="31%" alt="Toolpath colored by spindle load">
+  <img src="docs/img/travel-check.png" width="31%" alt="Warning that a job leaves the machine's travel">
+</p>
+
+### Catch a job that doesn't fit before it starts
+
+When you load a file, gDeck compares it with the machine's travel, using your work zero and tool
+length. If the job doesn't fit, gDeck names the axis, shows how far past the end it goes, and doesn't
+let the job start.
+
+### Finish a cut that didn't go all the way through
+
+**Deeper final pass** creates a file that repeats only the lowest pass, deeper by the amount you enter.
+It keeps the original tool, feeds, and lead-ins, so you don't need to go back to your CAM software. It
+works with flat, constant-depth passes.
+
+### Restore rapid moves
+
+Fusion for Personal Use writes rapid moves as slow feed moves. gDeck finds the moves that can't be
+cutting and runs them as rapids again. Your original file doesn't change.
+
+### Return to the job around your clamps
+
+When you jog away to change a bit between files, gDeck remembers the path. **Go to start** follows the
+same path back, with heights corrected for the length of the new tool.
+
+### Use G-code that your controller doesn't support
+
+gDeck translates these features into moves that the controller understands, so they work even when the
+firmware doesn't have them:
+
+- **Drilling cycles:** `G73`, `G81`, `G82`, `G83`, `G85`, and `G89`
+- **Offsets and rotation:** `G52`, `G68`, `G69`, `G10 L2`, and `G10 L20`
+- **Variables and math:** `#1`, `#<depth>`, `[expressions]`, and functions such as `SIN` and `SQRT`
+
+### Connect it to your shop
+
+A JSON API and a live event stream let Home Assistant or your own scripts follow a job, send an alert
+for a tool change, or switch an output while no job is running.
+
+## All features
+
+### Run jobs
+
+- 3D preview that you can orbit, pan, and zoom by touch. Colors show the type of move, and finished
+  cuts turn gray.
+- Progress, time left, spindle speed and load, and feed and spindle overrides.
+- `M0` pauses that show the message from your program on a full-screen card.
+- Your own G-code at the start and end of every job, around tool changes, and after an abort. For
+  example, raise a dust boot before each tool change.
+- Options to run a job without the spindle or coolant for an air cut, and to delete a file after it runs.
+
+### Probe
+
+- X, Y, and Z from any of the four corners, or one axis at a time.
+- A probe block, or the bit directly on a conductive workpiece.
+- Hole center, with the measured diameter.
+- An animation of the route before anything moves.
+- The loaded tool's diameter, filled in from your tool list.
+
+### Change tools
+
+<p align="center">
+  <img src="docs/img/tool-change.png" width="31%" alt="Guided tool change card">
+  <img src="docs/img/tools.png" width="31%" alt="Tool list with cutting time">
+  <img src="docs/img/files.png" width="31%" alt="Job files on the touchscreen">
+</p>
+
+- Guided manual tool changes for `M6`: gDeck moves to the change position, tells you which bit to
+  install, measures it, and returns to the job.
+- Tool setter support, with a setup wizard.
+- A tool list with names and diameters. Tool numbers are optional.
+- Cutting time for each tool, so that you know when a bit is due for replacement.
+
+### Manage files
+
+- Folders, USB sticks, and a trash that you can restore files from.
+- A network drive for your job files that you can open from Finder on a Mac.
+- A prompt to reload when a new version of the open file arrives.
+
+### Watch from a browser
+
+<p align="center">
+  <img src="docs/img/web.png" width="62%" alt="Web page with live job status and toolpath">
+</p>
+
+- Live status, positions, spindle load, and toolpath on a phone or computer.
+- An on-page alert and a sound when the machine needs you.
+- Upload, organize, download, and restore job files.
+- **Hold** and **Abort** for the running job. Nothing on the page can start motion.
+
+### Jog and set up the machine
+
+- Step or joystick jogging on the screen, and gamepad support with configurable buttons.
+- Manual G-code entry (MDI) with a G-code keypad and history, plus 12 macros.
+- Work offsets `G54` to `G59`, with zero, go to zero, and home for each axis.
+- A checklist of what's left to do before you can cut.
+- Parking near home before shutdown, optional homing at power-on, and automatic power-off when idle.
+- About 45 adjustable parameters for probing, homing, drilling, and time limits.
+- Help for any button when you press and hold it.
+
+For more detail and the test status of each feature, see the [feature list](docs/features.md).
+
+## Supported controllers
+
+| Controller firmware | Status |
+| --- | --- |
+| RealTime CNC stock firmware (Onefinity Redline) | Supported. The default. |
+| [RTS-CE](https://github.com/RealTime-CNC/rts-ce), RealTime CNC's open-source grblHAL firmware | Supported. Select it in **Setup** > **Preferences**. |
+| Other grblHAL boards | Not available yet. gDeck includes a general grblHAL layer to build on. |
+
+To use gDeck on another machine, its controller firmware needs a package in
+[`comm/controllers/`](comm/controllers/). The package covers the connection, settings, and G-code that
+are specific to that firmware. The rest of gDeck stays the same. For details, see the
+[communication layer](docs/comm-layer.md).
+
+gDeck doesn't support automatic tool changers, a rotary (A) axis, `G92`, or starting a job from the
+middle of a file.
+
+## Try it without a machine
+
+gDeck includes a simulated controller, so you can explore the app on a computer. You need Python 3.11
+or later, GTK 3, and PyGObject. From the root of this repository, run the following command:
+
+```bash
+python3 -m ui.app --fake --no-web --scale 0.4 --settings-dir /tmp/gdeck
+```
+
+## Install on an Onefinity Redline
+
+gDeck installs next to the stock RTS-X app and doesn't change it. When the touchscreen starts, you
+choose which app to run, and you can remove gDeck from the same screen. For the steps, see
+[Build and install gDeck](docs/install.md).
+
+RealTime CNC's software isn't included. To build the installer, you need your own copy of the official
+RTS-X update file, or the `RTS1` folder from your machine.
+
+> **Warning:** gDeck moves real machinery. Before your first cut, and after you change a motion setting,
+> run an air cut with the spindle unplugged and keep the E-stop within reach. The **Hold** and **Abort**
+> buttons don't replace an E-stop.
+
+## Learn more
+
+| Topic | Where to look |
+| --- | --- |
+| The app and its screens | [`docs/custom-ui.md`](docs/custom-ui.md) |
+| Web page and API | [`docs/web-ui.md`](docs/web-ui.md) |
+| Controller packages and G-code translation | [`docs/comm-layer.md`](docs/comm-layer.md) |
+| Startup selector and installer | [`launcher/README.md`](launcher/README.md) |
+| Redline USB protocol | [`docs/protocol.md`](docs/protocol.md) |
+
+gDeck is an independent project. It isn't affiliated with or endorsed by Onefinity or RealTime CNC.
