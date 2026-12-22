@@ -173,13 +173,8 @@ python3 -m ui.app --fake --no-web --scale 0.4 --settings-dir /tmp/gdeck
 
 ## Install on an Onefinity Redline
 
-gDeck installs next to the stock RTS-X app and doesn't change it. When the touchscreen starts, you
-choose which app to run, and you can remove gDeck from the same screen. A setting lets you skip the
-choice and start gDeck right away. For the steps, see
-[Build and install gDeck](docs/install.md).
-
-RealTime CNC's software isn't included. To build the installer, you need your own copy of the official
-RTS-X update file, or the `RTS1` folder from your machine.
+There's no installer in this repository yet. gDeck is meant to run next to the stock RTS-X app without
+changing it.
 
 ## Learn more
 
@@ -188,7 +183,7 @@ RTS-X update file, or the `RTS1` folder from your machine.
 | The app and its screens | [`docs/custom-ui.md`](docs/custom-ui.md) |
 | Web page and API | [`docs/web-ui.md`](docs/web-ui.md) |
 | Controller packages and G-code translation | [`docs/comm-layer.md`](docs/comm-layer.md) |
-| Startup selector and installer | [`launcher/README.md`](launcher/README.md) |
+| Switching the controller firmware | [`docs/controller-firmware.md`](docs/controller-firmware.md) |
 | Redline USB protocol | [`docs/protocol.md`](docs/protocol.md) |
 
 ## License

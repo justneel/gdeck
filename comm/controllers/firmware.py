@@ -1,7 +1,7 @@
 """Which firmware is on the controller, and putting the stock one back.
 
-grblHAL replaces RealTime's bootloader (docs/install.md). Stock RTS-X can only update its
-firmware through that bootloader, so before stock RTS-X starts, the launcher calls
+grblHAL replaces RealTime's bootloader (docs/controller-firmware.md). Stock RTS-X can only update its
+firmware through that bootloader, so whatever starts stock RTS-X has to call
 restore_stock() when grblHAL is on the controller: grblHAL's $DFU jumps to the chip's ROM DFU
 bootloader, then the whole flash is written over USB:
 
@@ -153,7 +153,7 @@ def restore_stock(image, port=None, progress=None, timeout=15.0, sleep=time.slee
 # ------------------------------------------------------------------ stock -> grblHAL
 #
 # RealTime's bootloader only writes 0x0800C000 and up, and grblHAL has to replace the bootloader
-# (docs/install.md). So the way in without SW1 is a tiny image (dfu_jump.py) that RealTime's
+# (docs/controller-firmware.md). So the way in without SW1 is a tiny image (dfu_jump.py) that RealTime's
 # own bootloader accepts and starts, and that jumps to the chip's ROM DFU; grblHAL is then written
 # over everything over DFU. A failed or interrupted write leaves the ROM DFU reachable the same
 # way as ever (SW1 + USB); installing is refused unless the way back (stock backup) is in order.
@@ -278,7 +278,7 @@ def install_grblhal(grbl_image, backup, port=None, progress=None, timeout=20.0, 
         while not dfu.present():
             if time.monotonic() > end:
                 raise FirmwareError("the controller didn't enter its USB bootloader (it may need "
-                                    "SW1 + USB: docs/install.md)")
+                                    "SW1 + USB: docs/controller-firmware.md)")
             sleep(0.2)
     t = dfu.LibusbTransport()
     try:

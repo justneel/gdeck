@@ -1,22 +1,21 @@
 #!/bin/bash
 # Test-session helper, run on the Mac: deploy gDeck to the Redline's Pi and drive it over SSH.
 #
-#   tools/pi.sh deploy            stage ui/ comm/ host/ launcher/, compile-check, install into gDeck's folder (below),
+#   tools/pi.sh deploy            stage ui/ comm/ host/ (and launcher/ if you have it), compile-check, install into gDeck's folder (below),
 #                                 turn remote control on, restart gDeck if the machine is idle
 #   tools/pi.sh r <cmd> [k=v ...] gDeck remote control (ui/remote.py), e.g. r status, r raw line='$$'
 #   tools/pi.sh shot [out.png]    screenshot of the touchscreen, copied back (default work/pi-screen.png)
 #   tools/pi.sh log [n]           last n lines of launcher.log
 #   tools/pi.sh fw-stage <bin>    copy a firmware image to ~/.config/gdeck/firmware/grblhal.bin and the
 #                                 stock flash backup (STOCK_FLASH) if missing
-#   tools/pi.sh fw-install        flag install_grblhal and restart gDeck: launch.sh flashes before the
-#                                 selector (stock -> RealTime's bootloader -> jump image -> ROM DFU, or a
-#                                 controller already in ROM DFU after SW1), see docs/install.md
+#   tools/pi.sh fw-install        ask the launcher to flash that image at its next start, and restart gDeck
+#                                 (needs the launcher, which isn't in this repo)
 #   tools/pi.sh ssh <command>     anything else on the Pi
 #
 # The Pi's address: PI=user@host, or a line PI=user@host in tools/pi.local (git-ignored), which can
 # also set STOCK_FLASH, the stock flash backup fw-stage copies (default work/stock-flash.bin).
 # Where gDeck lives on the Pi depends on how it was installed:
-#   --install=rtcnc       ~/rtcnc/gdeck (the injector update file, inside RealTime's folder)
+#   --install=rtcnc       ~/rtcnc/gdeck (inside RealTime's folder)
 #   --install=standalone  ~/gdeck (gDeck separate from rtcnc/)
 # Without the flag (or GDECK_INSTALL=...), the Pi is asked: ~/rtcnc/gdeck if it exists, else ~/gdeck.
 # The flag goes first: tools/pi.sh --install=standalone deploy
@@ -83,15 +82,18 @@ restart_gdeck() {
 case "${1:-}" in
     deploy)
         stage=gdeck-stage
+        DIRS=(ui comm host)
+        if [ -d "$ROOT/launcher" ]; then DIRS+=(launcher); fi
         rsync -a --delete --exclude '__pycache__' --exclude 'tests/' \
-            -e "ssh -o BatchMode=yes" "$ROOT/ui" "$ROOT/comm" "$ROOT/host" "$ROOT/launcher" "$PI:$stage/"
+            -e "ssh -o BatchMode=yes" "${DIRS[@]/#/$ROOT/}" "$PI:$stage/"
         "${SSH[@]}" "set -e; cd $stage
-            chmod -R go-w ui comm host launcher
-            chmod 755 launcher/*.sh ui/run.sh launcher/selector.py launcher/hold_controller.py launcher/stock_firmware.py launcher/install_grblhal.py launcher/import_stock.py
-            for f in launcher/*.sh ui/run.sh; do bash -n \$f; done
-            /usr/bin/python3 -m compileall -q ui comm host launcher >/dev/null
+            chmod -R go-w ${DIRS[*]}
+            chmod 755 ui/run.sh
+            if [ -d launcher ]; then chmod 755 launcher/*.sh launcher/*.py; fi
+            for f in ui/run.sh \$(ls launcher/*.sh 2>/dev/null); do bash -n \$f; done
+            /usr/bin/python3 -m compileall -q ${DIRS[*]} >/dev/null
             /usr/bin/python3 -c 'import comm.controllers.rtsce.machine, ui.remote, comm.controllers.firmware'
-            cd ~; G=$G; mkdir -p \$G; for d in ui comm host launcher; do rm -rf \$G/\$d.old; [ -d \$G/\$d ] && mv \$G/\$d \$G/\$d.old; mv $stage/\$d \$G/\$d; done
+            cd ~; G=$G; mkdir -p \$G; for d in ${DIRS[*]}; do rm -rf \$G/\$d.old; [ -d \$G/\$d ] && mv \$G/\$d \$G/\$d.old; mv $stage/\$d \$G/\$d; done
             rm -rf \$G/*.old $stage
             echo \"\$(date +%F) $(git -C "$ROOT" rev-parse --short HEAD) (tools/pi.sh)\" > \$G/VERSION
             mkdir -p ~/.config/gdeck && touch ~/.config/gdeck/remote_control"
@@ -124,5 +126,5 @@ F.check_grblhal(img); print(\"firmware staged and checked:\", len(img), \"bytes\
         echo "flag set; gDeck has to exit for launch.sh to run the install"
         restart_gdeck ;;
     ssh) shift; "${SSH[@]}" "$*" ;;
-    *) sed -n '2,22p' "$0"; exit 2 ;;
+    *) sed -n '2,21p' "$0"; exit 2 ;;
 esac

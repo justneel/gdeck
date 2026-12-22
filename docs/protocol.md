@@ -358,8 +358,7 @@ Example frame, set Z to 15.0 mm: `01 0A 00 13 02 00 00 70 41 FF`.
   ~0.2 s later). `0x09` doesn't stop them for good. After a power-up they're off. RTS-X's connect
   (`0x09`, 0.5 s, `$I`, read) reads a push as the `$I` reply and gives up ("No controller detected",
   no `0x01` sent): stock RTS-X started after gDeck had homed never connected. Fix:
-  `launcher/hold_controller.py` sends `0x09` every 0.5 s from just before stock starts until RTS1
-  has the port open (tested on the machine: connected at once). Arming condition not pinned down
+  send `0x09` every 0.5 s from just before stock starts until RTS1 has the port open (tested on the machine: connected at once). Arming condition not pinned down
   (homing in gDeck in both failures; a session without homing switched fine).
 - **E-stop:** state → 10 (ESTOP); RTS-X sends `0x05` + `0x03`. On release the controller sends
   `0xBE` (motor errors bitmask) `08 08 08 00 02 04 08 00`, state → IDLE, and RTS-X repeats `0x05`,

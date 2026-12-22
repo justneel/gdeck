@@ -1,5 +1,5 @@
-"""The web page (served by ui/web/server.py). One file, no CDN, plain JS; a .py so the injector
-ships it (it only packs .py / .json / .sh). Layout: alert banner, live job card (progress,
+"""The web page (served by ui/web/server.py). One file, no CDN, plain JS; a .py so an
+installer ships it (they only pack .py / .json / .sh). Layout: alert banner, live job card (progress,
 top-view toolpath, feed / spindle / load, positions), Hold / Abort, then the job files.
 """
 

@@ -14,8 +14,8 @@ One module per kind of computer, each with the same names:
     WEB_PORT         port the web page listens on; WEB_PUBLIC_PORT the one people type (redirected
                      to WEB_PORT with iptables when they differ)
 
-The installer chooses the profile with the GDECK_HOST environment variable (launcher/launch.sh
-sets "redline-pi"); without it gDeck uses "generic".
+The installer chooses the profile with the GDECK_HOST environment variable ("redline-pi" on
+the Redline); without it gDeck uses "generic".
 """
 import importlib
 import os

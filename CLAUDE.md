@@ -1,8 +1,8 @@
 # gDeck
 
 A touchscreen app that runs a CNC router: jogging, probing, tool changes, job files and a live 3D view.
-The first supported machine is the **Onefinity with the Redline controller**, where gDeck installs next
-to the stock RTS-X app. "Redline" means the controller hardware; the software is only called gDeck.
+The first supported machine is the **Onefinity with the Redline controller**, where gDeck runs next to
+the stock RTS-X app. "Redline" means the controller hardware; the software is only called gDeck.
 
 - The **controller box** (RTS-1 / RTS-2) parses G-code and plans motion itself. The **touchscreen** is a
   Raspberry Pi that talks to it over USB serial.
@@ -16,6 +16,12 @@ to the stock RTS-X app. "Redline" means the controller hardware; the software is
   requests or issues. The only exception is `docs/protocol.md`, the USB protocol gDeck needs.
 - Private details of one machine or network (addresses, accounts, serial numbers). Use
   `CLAUDE.local.md` and `tools/pi.local`, which are git-ignored.
+
+## Launcher and installer
+
+The startup selector, the settings import and the update-file builder aren't in this repo while the way
+gDeck installs is reworked. Local copies (`launcher/`, `tools/build_injector.py`, `docs/install.md`) are
+git-ignored: don't commit them or describe how they work here. Code in the repo must run without them.
 
 ## Feature list
 
@@ -38,10 +44,6 @@ from `python3 ui/tests/render_readme.py docs/img`; render them again when a scre
   `docs/custom-ui.md`. The web page and API are in `ui/web/` (`docs/web-ui.md`).
 - `host/`: the computer gDeck runs on (screen, touch panel, power-off, web ports), one profile per kind,
   chosen by `GDECK_HOST`.
-- `launcher/`: startup selector (Stock RTS-X / gDeck), cron runner, one-time settings import, uninstall.
-  See `launcher/README.md`.
-- `tools/build_injector.py`: turns an official update file or an installed `RTS1/` folder into one that
-  also installs gDeck, with the official files byte-identical. Read `docs/install.md` first.
 - `tools/dfu-jump/`: source, build script and emulator test of `comm/controllers/dfu_jump.py`, the small
   program that installs grblHAL without the controller's SW1 button.
 - `tools/pi.sh`: deploy to a Pi over SSH and drive gDeck there (`ui/remote.py`).
@@ -58,12 +60,12 @@ from `python3 ui/tests/render_readme.py docs/img`; render them again when a scre
   overrides go straight to the controller. Stock's package translates what its firmware doesn't take.
 - **Every G-code check uses the selected controller's layer** (files, preview, macros, job G-code, MDI,
   jobs): a file can pass on one controller and fail on another.
-- **gDeck's settings are its own.** It never reads RTS-X's files. The installer copies RTS-X's settings
-  once at the first start (`launcher/import_stock.py`). The stock controller forgets its settings at
+- **gDeck's settings are its own.** It never reads RTS-X's files. An installer may write them once
+  before the first start. The stock controller forgets its settings at
   power-off, so gDeck pushes them on every connect. Motion stays off until they're confirmed.
 - **Stock RTS-X stays fully stock**, including its own updates.
-- **RTS-CE replaces RealTime's bootloader.** Choosing Stock at the selector must restore RealTime's
-  bootloader and firmware before RTS-X starts.
+- **RTS-CE replaces RealTime's bootloader.** RealTime's bootloader and firmware must be back
+  before stock RTS-X starts (`docs/controller-firmware.md`).
 - Logic goes in non-GTK modules, so it's unit-tested; GTK files only lay out. Controller polling runs on
   its own thread (`ui/mainlock.py`, one lock). Screen code must never wait in a loop for the machine.
 - New tunable numbers go in `comm/params.py`, not in constants.
@@ -84,5 +86,5 @@ from `python3 ui/tests/render_readme.py docs/img`; render them again when a scre
 ## Tests
 
 Run each file by itself, for example `python3 comm/tests/test_comm.py`. The files are
-`comm/tests/test_*.py`, `launcher/tests/test_*.py` and `ui/tests/test_*.py`. The UI tests need GTK 3 and
+`comm/tests/test_*.py` and `ui/tests/test_*.py`. The UI tests need GTK 3 and
 PyGObject. The `render_*.py` scripts draw the real screens offscreen as PNG files.

@@ -12,6 +12,11 @@ work/
 CLAUDE.local.md
 tools/pi.local
 
+# The launcher and installer: kept out of the repo while the way gDeck installs is reworked
+/launcher/
+/tools/build_injector.py
+/docs/install.md
+
 # Python / misc
 __pycache__/
 *.pyc

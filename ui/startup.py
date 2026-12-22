@@ -5,7 +5,7 @@
   gDeck straight away without showing anything. The launcher reads it from settings.json.
 - Exit's "Show the launcher at the next start" (shown only while the setting is off, default off,
   not remembered): Shut down then writes ONCE_FILE; the launcher shows itself at the next start and
-  removes it. The launcher uses the same two names (launcher/selector.py).
+  removes it. The launcher uses the same two names.
 """
 import os
 

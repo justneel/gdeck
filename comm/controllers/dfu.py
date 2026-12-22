@@ -8,7 +8,7 @@ libusb-1.0-0 but no dfu-util). Same requests dfu-util sends (ST AN3156, DfuSe ex
   GETSTATUS after every DNLOAD  (waits bwPollTimeout; the erase / write happens then)
   leave: set address, DNLOAD 0 bytes, GETSTATUS -> the ROM jumps to the address (manifest)
 
-Used by launcher/stock_firmware.py to put RealTime's bootloader and firmware back after grblHAL.
+Used by comm.controllers.firmware to put RealTime's bootloader and firmware back after grblHAL.
 The device side is the chip's ROM bootloader, so a failed or interrupted write can always be
 redone (SW1 + USB, or grblHAL's $DFU).
 

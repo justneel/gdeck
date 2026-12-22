@@ -277,7 +277,7 @@ These came up in the manuals but don't fit gDeck:
 - Thermal / warm-up compensation (no encoders to compensate on our machine).
 - Cutter comp 3D.
 - MTConnect-style machine data port (our HA API covers it).
-- Dropbox sync and auto-update over the internet (WebDAV + injector cover it).
+- Dropbox sync and auto-update over the internet (WebDAV covers the files).
 
 ## Sources
 

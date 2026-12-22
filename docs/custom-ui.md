@@ -1,6 +1,6 @@
 # gDeck (`ui/`)
 
-Our touchscreen app, started by the launcher's "gDeck" choice (`gdeck/ui/run.sh`). GTK 3 on the
+Our touchscreen app, started by `ui/run.sh`. GTK 3 on the
 Pi's system Python 3.11 (no extra packages), full screen, portrait 1080×1920. Talks to the controller
 only through `comm/` (`docs/comm-layer.md`).
 
@@ -57,9 +57,8 @@ choices, firmware labels, home ends, homing limits, traffic log) or from the com
 `ui/` is Setup → Backup's presets (`ui/settings/presets.py`, files in `~/.config/gdeck/presets/`).
 
 gDeck's settings are its own (`~/.config/gdeck/settings.json`); it never reads another program's.
-An installer may write them once before gDeck's first start: the Redline installer's
-`launcher/import_stock.py` copies stock RTS-X's settings and Onefinity presets the first time, and
-never again. Until the machine settings are confirmed (store `machine_set_up`: that import, or
+An installer may write them once before gDeck's first start: for example, copied from
+stock RTS-X. Until the machine settings are confirmed (store `machine_set_up`: that import, or
 Setup → Machine → **Settings are right**) nothing is pushed on connect and motion stays off
 (`ui/settings/connect.py`).
 
@@ -472,7 +471,7 @@ Files screen (Job files) shows a one-line banner at the top with the address (20
 
 **Why WebDAV, not SMB.** SMB would be the usual choice for Finder, but the factory image has no
 Samba (dpkg list: no samba, smbd or ksmbd-tools; only the cifs *client* and avahi), and nothing on
-the Pi runs apt. Samba would need ~25 bookworm arm64 .debs (~30 MB) shipped in the injector and
+the Pi runs apt. Samba would need ~25 bookworm arm64 .debs (~30 MB) shipped with gDeck and
 installed with `sudo dpkg -i` at first use, a root daemon, and a new ufw rule for 445: a lasting OS
 change outside `/home/rtcnc/rtcnc`, with stock RTS-X never asking for it. Finder mounts WebDAV
 natively, so the share is stdlib Python on the upload page's own server: nothing installed, no
