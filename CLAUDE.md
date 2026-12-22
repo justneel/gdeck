@@ -42,6 +42,8 @@ from `python3 ui/tests/render_readme.py docs/img`; render them again when a scre
   See `launcher/README.md`.
 - `tools/build_injector.py`: turns an official update file or an installed `RTS1/` folder into one that
   also installs gDeck, with the official files byte-identical. Read `docs/install.md` first.
+- `tools/dfu-jump/`: source, build script and emulator test of `comm/controllers/dfu_jump.py`, the small
+  program that installs grblHAL without the controller's SW1 button.
 - `tools/pi.sh`: deploy to a Pi over SSH and drive gDeck there (`ui/remote.py`).
 - `docs/protocol.md`: USB protocol between the touchscreen and the stock firmware.
 - `docs/bed-holes.md`, `examples/bed-holes/`: the hole file.
