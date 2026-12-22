@@ -100,6 +100,31 @@ class SequenceTests(unittest.TestCase):
         _, _, reached, _ = S.at(seq, seq.total)
         self.assertEqual(len(reached), 3)
 
+    def test_rod_route_is_the_routines(self):
+        from comm.routines import RodCenter
+        from comm.tests.test_routines import round_rod
+        seq = S.build("ROD", "workpiece", "FL", TD, DIMS, 25.0)
+        self.assertEqual(len(seq.contacts()), 5)                 # top, two in X, two in Y
+        m, fc, clock, ev, s = rig()
+        fc.homed = [True] * 4
+        fc.contacts = round_rod(CX, CY, TOP, 25.0, TD)
+        a = seq.legs[0].a
+        fc.mpos = [CX + a[0], CY + a[1], TOP + a[2], 0.0]
+        got, orig = [], fc._move
+
+        def move(target):
+            orig(target)
+            got.append(mach_inv(fc.mpos))
+        fc._move = move
+        m.run_routine(RodCenter(s, 25.0, TD))
+        run(m, clock, lambda: m.routine is None)
+        self.assertTrue(done(ev)[-1]["ok"], done(ev))
+        for lg in seq.legs:
+            if lg.b[2] == 10.0 and lg.b[:2] != (0.0, 0.0):
+                continue                     # the last lift: the routine makes it after the X repeat
+            self.assertTrue(any(all(abs(p - q) < 0.01 for p, q in zip(lg.b, g)) for g in got),
+                            (lg.b, got))
+
     def test_hole_and_z(self):
         seq = S.build("HOLE", "workpiece", "FL", 0.0, DIMS, 25.0)
         self.assertEqual(len(seq.contacts()), 4)

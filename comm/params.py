@@ -32,8 +32,8 @@ def _p(key, default, unit, lo, hi, group, label, hint, integer=False):
     return Param(key, default, unit, lo, hi, group, label, hint, integer)
 
 
-GROUPS = ("Probing", "Hole center", "Homing", "Tool setter and tool change", "Spindle",
-          "Load pause", "G-code", "Bed holes", "Screens and files")
+GROUPS = ("Probing", "Hole center", "Rod center", "Center by hand", "Homing",
+          "Tool setter and tool change", "Spindle", "Load pause", "G-code", "Bed holes", "Screens and files")
 
 PARAMS = (
     # ---------------------------------------------------------------- comm/routines/probing.py
@@ -86,6 +86,20 @@ PARAMS = (
        "The slow touch searches the back-off plus this."),
     _p("hole.move_timeout", 10.0, "s", 1.0, 120.0, "Hole center", "Return move time limit",
        "Time allowed to return to the start point / move to the center."),
+    # ---------------------------------------------------------------- comm/routines/rod.py
+    _p("rod.clearance", 10.0, "mm", 2.0, 100.0, "Rod center", "Move out past the rod",
+       "How far past the rod's side (plus the tool radius) the bit goes before lowering beside it. "
+       "Also how far off the middle the bit may start."),
+    _p("rod.depth", 8.0, "mm", 1.0, 100.0, "Rod center", "Touch depth on the rod",
+       "How far below the rod's top the bit goes to touch its sides."),
+    _p("rod.raise", 5.0, "mm", 0.5, 50.0, "Rod center", "Lift between sides",
+       "How far above the rod's top the bit crosses from one side to the other."),
+    _p("rod.top_search", 25.0, "mm", 1.0, 200.0, "Rod center", "Search for the top",
+       "How far down the bit searches for the rod's top before it gives up."),
+    # ---------------------------------------------------------------- ui/probe/hand.py
+    _p("hand.fit_warn", 0.1, "mm", 0.005, 5.0, "Center by hand", "Warn when a point is off by",
+       "Points marked by hand should lie on one circle. If one is further off than this, the "
+       "result is shown as a warning. It can still be used."),
     # ---------------------------------------------------------------- homing (controllers that home step by step)
     _p("home.overtravel_xy", 25.0, "mm", 0.0, 200.0, "Homing", "X / Y search past the travel",
        "The fast pass searches the whole travel plus this for the switch or stall."),

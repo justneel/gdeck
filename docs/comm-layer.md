@@ -14,7 +14,7 @@ comm/
   link.py           USB serial transport: find_port(usb_ids), SerialLink, TraceLink (debug log)
   gcode/            controller-neutral G-code: parse, modal state, preprocess, toolpath,
                     G-code -> G-code rewrites (drill cycles, G52) in extensions/
-  routines/         probing, hole center, tool setter, tool change, retract: G-code only
+  routines/         probing, hole / rod center, tool setter, tool change, retract: G-code only
   controllers/
     __init__.py     registry: get(name), gcode_layer(name); the face every controller has
                     (USB_IDS / find_port, connect_plan, SPINDLE_MODES, home_ends, trace_lines, ...)
@@ -168,6 +168,8 @@ The modules:
 | `homing.py` | Z, X, Y (A); switch hardware checks switches, stepper hardware the homed flag; adds per-move timeouts |
 | `probing.py` | Z / XYZ from any corner, block or workpiece; no rotary modes |
 | `hole.py` | Hole center: X, Y, X wall touches inside a hole, sets X0 Y0 at its center |
+| `rod.py` | Rod center from the outside: touches the top, then X, Y, X sides; sets X0 Y0 at its center |
+| `center.py` | Center from points marked by hand: circle fit, and setting X0 Y0 there without moving |
 | `toolset.py` | tool length (0x52) or spindle reference (0x77, keeps work Z) |
 | `toolchange.py` | two user waits (`waiting`: clear / change); skips measuring without a tool setter |
 

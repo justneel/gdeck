@@ -67,6 +67,7 @@ class Sequence:
     engrave: tuple = None      # (x, y, z, radius): circle engraved on the block's top
     metal: bool = False        # the workpiece conducts (probing on it, or a hole): drawn as metal
     hole: tuple = None         # (cx, cy, radius) in the top face
+    rod: tuple = None          # (cx, cy, radius, height below its top): stands on the slab, top at Z 0
     targets: list = field(default_factory=list)    # (x, y, z, radius) rings on a top face
     origin: tuple = None       # where zero ends up (x, y, z), or None
     legs: list = field(default_factory=list)
@@ -83,6 +84,10 @@ class Sequence:
         if self.hole:
             cx, cy, R = self.hole
             pts += [(cx + R, cy + R, 0.0), (cx - R, cy - R, 0.0)]
+        if self.rod:
+            cx, cy, R, deep = self.rod
+            pts = [(cx + sx * (R + 8), cy + sy * (R + 8), -deep) for sx in (1, -1) for sy in (1, -1)]
+            pts += [(cx, cy, 0.0)]
         if self.block:
             pts += self.block.points()
         for lp in self.lips:
@@ -119,7 +124,7 @@ def _timeline(seq):
 
 
 def build(mode, source, corner, tool_dia, dims, hole_dia=0.0, settings=None, lower_first=False):
-    """mode: XYZ / X / Y / Z / HOLE. dims: the probe block [x, y, thickness] (mm). settings:
+    """mode: XYZ / X / Y / Z / HOLE / ROD (hole_dia: the hole's or the rod's). dims: the probe block [x, y, thickness] (mm). settings:
     the store, for the Setup > Parameters values the routine uses (comm.params). lower_first
     (X / Y only): the bit starts above the top and goes down `lower` below it first."""
     def P(key):
@@ -127,7 +132,7 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0, settings=None, low
     SAFE_Z, side, clear = P("probe.safe_z"), P("probe.side_backoff"), P("probe.xy_clearance")
     ix, iy, _ = CORNERS[corner]
     r = float(tool_dia or 0.0) / 2.0
-    block = source == "block" and mode != "HOLE"
+    block = source == "block" and mode not in ("HOLE", "ROD")
     p = plan(source, corner, dims, settings)
     dx, dy, lower = p["dx"], p["dy"], p["lower"]
     xd, yd, top = p["x_dim"], p["y_dim"], p["z_set"]
@@ -136,7 +141,12 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0, settings=None, low
         lo, hi = sorted((i * a, i * b))
         return lo, hi
 
-    if mode == "HOLE":
+    if mode == "ROD":
+        R = (hole_dia or 25.0) / 2.0
+        deep = P("rod.depth") + 12.0                 # drawn height of the rod above the slab
+        half = R + 2 * r + P("rod.clearance") + 15.0
+        slab = Box(-half, half, -half, half, -deep - 10.0, -deep)
+    elif mode == "HOLE":
         slab = Box(-SPAN / 2, SPAN / 2, -SPAN / 2, SPAN / 2, -THICK, 0.0)
     else:
         x0, x1 = span(ix, 0, SPAN)
@@ -145,6 +155,37 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0, settings=None, low
     seq = Sequence(ix, iy, -1 if block and mode in ("XYZ", "X", "Y") else 1, r, slab,
                    metal=not block)
     b = _Builder(seq)
+
+    if mode == "ROD":
+        seq.rod = (0.0, 0.0, R, deep)
+        up, low, out = P("rod.raise"), -P("rod.depth"), R + r + P("rod.clearance")
+        off = min(P("probe.backoff"), P("rod.clearance") / 2)
+        cx, cy = -0.25 * R, 0.2 * R                  # over the rod, a little off its middle
+        b.start((cx, cy, START_HEIGHT))
+        b.go("Z", (cx, cy, 0.0), (cx, cy, 0.0))
+        b.go("X", (cx, cy, up))
+        for ax, other in (("X", cy), ("Y", 0.0)):    # (the last X pass repeats the first)
+            wall = math.sqrt(max((R + r) ** 2 - other ** 2, 0.0))
+            c0 = cx if ax == "X" else cy             # each pass starts around the bit's own spot
+
+            def pt(v, z):
+                return (v, other, z) if ax == "X" else (0.0, v, z)
+            for d in (1, -1):
+                b.go(ax, pt(c0 + d * out, up))
+                b.go(ax, pt(c0 + d * out, low))
+                k = R / (R + r)                      # on the line from the rod's center to the bit's
+                t = pt(d * wall, low)
+                b.go(ax, t, (t[0] * k, t[1] * k, low))
+                b.go(ax, pt(d * (wall + off), low))
+                b.go(ax, pt(d * (wall + off), up))
+        ze = max(up, P("probe.safe_z"))
+        b.go("Y", (b.pos[0], b.pos[1], ze))
+        b.go("Y", (0.0, 0.0, ze))
+        seq.origin = (0.0, 0.0, 0.0)
+        seq.targets.append((cx, cy, 0.0, r))
+        seq.steps = [("Z", "top"), ("X", "sides"), ("Y", "sides")]
+        _timeline(seq)
+        return seq
 
     if mode == "HOLE":
         R = (hole_dia or 25.0) / 2.0

@@ -326,6 +326,56 @@ def main():
     settle(app)
     snap(win, "44_probe_hole_done")
     checks.append(("hole center ok", bool(app.probe.result and app.probe.result[0])))
+    # Rod center
+    from test_routines import round_rod
+    app.probe.set_mode("ROD")
+    app.probe.set_rod_diameter(25.0)
+    settle(app)
+    snap(win, "44b_probe_rod")
+    ps.start_btn.clicked()
+    settle(app, 2.0)
+    snap(win, "44c_rod_animation")
+    fake.mpos = [303.0, 198.0, -30.0, 0.0]
+    fake.contacts = round_rod(300.0, 200.0, -40.0, 25.0, app.probe.tool_diameter()[0])
+    button_labelled(app.popups.current, "Probe").clicked()
+    wait(app, lambda: app.probe.result is not None, 90)
+    checks.append(("rod center ok", bool(app.probe.result and app.probe.result[0])))
+    # By hand: the guide, the result card, the warning
+    ps.hand_btns[True].clicked()
+    settle(app)
+    snap(win, "44d_rod_by_hand")
+    wait(app, lambda: app.conn.machine.status["state"] == P.MachState.IDLE, 10)
+    for mode, snaps in (("ROD", "e"), ("HOLE", "h")):
+        app.probe.set_mode(mode)
+        settle(app)
+        ps.start_btn.clicked()
+        settle(app)
+        snap(win, "44%s_%s_hand_point_1" % (snaps, mode.lower()))
+        for i, (dx, dy) in enumerate(((16, 0), (0, 16), (-16, 0), (0, -16.0 if mode == "ROD"
+                                                                else -16.6))):
+            fake.mpos = [300.0 + dx, 200.0 + dy, -48.0, 0.0]
+            settle(app)
+            if i == 2:
+                snap(win, "44%s_%s_hand_point_3" % (snaps, mode.lower()))
+            ps.start_btn.clicked()
+            wait(app, lambda: len(app.probe.hand.points) == i + 1, 5)
+        settle(app)
+        snap(win, "44%s_%s_hand_result" % (snaps, mode.lower()))
+        checks.append(("%s by hand: result card" % mode, app.popups.current is not None))
+        if mode == "ROD":
+            button_labelled(app.popups.current, "Set X0 Y0").clicked()
+            wait(app, lambda: app.probe.result is not None, 10)
+            checks.append(("rod by hand sets zero", app.probe.result[0] and
+                           abs(fake.offset[0] - 300.0) < 0.01 and not app.probe.hand.on))
+        else:
+            button_labelled(app.popups.current, "Back to points").clicked()
+            settle(app)
+            snap(win, "44h_hole_hand_done")
+            ps.stop_btn.clicked()
+            settle(app)
+            button_labelled(app.popups.current, "Discard").clicked()
+            checks.append(("cancel leaves the guide", not app.probe.hand.on))
+    app.probe.set_by_hand(False)
     app.probe.set_mode("XYZ")
 
     # Stock rotation (owner, 2026-12-16)

@@ -1,4 +1,4 @@
-"""gDeck-driven machine routines: probing (corners, hole center), tool setter, manual tool change.
+"""gDeck-driven machine routines: probing (corners, hole / rod center), tool setter, manual tool change.
 
 gDeck runs these, not the controller: it puts the controller into a "system mode", then moves it
 step by step, reading back when moves start and stop, probe / tool setter results and machine
@@ -301,6 +301,8 @@ def _rel(x, y, z, a):
 
 from .probing import Probing        # noqa: E402,F401
 from .hole import HoleCenter        # noqa: E402,F401
+from .rod import RodCenter          # noqa: E402,F401
+from .center import SetCenter       # noqa: E402,F401
 from .angle import EdgeTouch        # noqa: E402,F401
 from .toolset import ToolSetter     # noqa: E402,F401
 from .toolchange import ManualToolChange   # noqa: E402,F401

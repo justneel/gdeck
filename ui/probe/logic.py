@@ -1,9 +1,11 @@
 """The Probe screen's behaviour, without GTK (unit-tested).
 
-Choices (remembered): X/Y/Z, X only, Y only, Z only, or hole center; probe block or directly on a conductive
+Choices (remembered): X/Y/Z, X only, Y only, Z only, hole center or rod center; probe block or directly on a conductive
 workpiece; which corner (front-left, front-right, back-left, back-right). Start runs
 comm.routines.Probing. Hole center (conductive workpiece only) asks for the approximate hole
-diameter, which limits how far each search goes, and runs comm.routines.HoleCenter.
+diameter, which limits how far each search goes, and runs comm.routines.HoleCenter. Rod center is
+the same from the outside (comm.routines.RodCenter). Both can also be done by hand, on any
+material (center_by_hand): the guide in ui/probe/hand.py.
 
 Tool diameter for X/Y (ui/tooling.py): with "Use tool diameter for probing" on, the loaded tool's
 diameter. If it has none, the screen asks at Start (ask_diameter()); in table / diameter mode the
@@ -32,20 +34,23 @@ so touching the block to the bit shows "Touching". Check it before every probe r
 from comm import state as P
 from comm.state import REVERSIBLE
 from comm.state import MANUAL_OK
-from comm.routines import EdgeTouch, HoleCenter, Probing
+from comm.routines import EdgeTouch, HoleCenter, Probing, RodCenter, SetCenter
 from comm.routines.angle import EDGES, EDGE_NAMES, corner_edges, edge_angle, edge_axis
 from comm.routines.probing import CORNERS, single_lower_to
 from comm.routines.probing import plan as probing_plan
 
 from .. import features
 from . import sequence as seqmod
+from .hand import HandCenter
 from ..stock_rotation import StockRotation
 from ..tooling import Tooling
 
 SOURCES = (("block", "Probe block"), ("workpiece", "On the workpiece"))
 MODES = (("XYZ", "X, Y and Z"), ("X", "X only"), ("Y", "Y only"), ("HOLE", "Hole center"),
+         ("ROD", "Rod center"),
          ("Z", "Z only"))
-AXIS_MODES = ("XYZ", "X", "Y", "HOLE")     # the drop-down's choices (they set X and / or Y zero)
+CENTER_MODES = ("HOLE", "ROD")
+AXIS_MODES = ("XYZ", "X", "Y", "HOLE", "ROD")     # the drop-down's choices (they set X and / or Y zero)
 GRID = (("BL", "BR"), ("FL", "FR"))       # top view: back row, front row
 
 
@@ -72,6 +77,7 @@ class ProbePanel:
         self.routine = None
         self.result = None                 # (ok, text) of the last run
         self.shifts = {}                   # last run: axis -> how far zero moved, mm
+        self.hand = HandCenter(machine, store, lambda: self.tool_diameter()[0])
 
     @property
     def machine(self):
@@ -121,6 +127,26 @@ class ProbePanel:
     def set_hole_diameter(self, mm):
         self.store.set("probe_hole_diameter", float(mm) if mm else 0.0)
 
+    def rod_diameter(self):
+        return self.store.get("probe_rod_diameter")
+
+    def set_rod_diameter(self, mm):
+        self.store.set("probe_rod_diameter", float(mm) if mm else 0.0)
+
+    def round_diameter(self):
+        """The approximate diameter of what the mode probes (hole or rod), 0 = not set."""
+        return (self.rod_diameter() if self.mode == "ROD" else self.hole_diameter()) or 0.0
+
+    def set_round_diameter(self, mm):
+        (self.set_rod_diameter if self.mode == "ROD" else self.set_hole_diameter)(mm)
+
+    def by_hand(self):
+        """Hole / Rod center marked by hand instead of probed."""
+        return self.mode in CENTER_MODES and bool(self.store.get("probe_center_by_hand"))
+
+    def set_by_hand(self, on):
+        self.store.set("probe_center_by_hand", bool(on))
+
     def set_diameter(self, mm):
         self.diameter = float(mm) if mm else None
 
@@ -143,7 +169,7 @@ class ProbePanel:
     def needs_diameter(self):
         """An X / Y / hole probe with no known tool diameter: ask for one at Start (never
         guessed). Z only never asks: the touch is straight down, the diameter isn't used."""
-        return self.mode != "Z" and self.tool_diameter()[0] <= 0
+        return self.mode != "Z" and not self.by_hand() and self.tool_diameter()[0] <= 0
 
     def ask_diameter(self):
         """What to ask when the diameter is missing: (text, checkbox label or None)."""
@@ -158,7 +184,7 @@ class ProbePanel:
 
     def reverse_rpm(self):
         """rpm for the X/Y reverse spin, or 0 (setting off, or Z only)."""
-        if not features.PROBE_SPIN or self.mode == "Z" or not self.store.get("probe_reverse_spin"):
+        if not features.PROBE_SPIN or self.mode == "Z" or self.by_hand() or not self.store.get("probe_reverse_spin"):
             return 0
         return int(self.store.get("probe_reverse_rpm"))
 
@@ -171,6 +197,11 @@ class ProbePanel:
 
     def _description(self):
         name = CORNERS[self.corner][2].lower()
+        if self.by_hand():
+            return ("Any material, no probe needed: you turn the bit by hand and mark four points "
+                    "where it touches. Start guides you.")
+        if self.mode == "ROD":
+            return "Bit over the rod, near its middle. It touches the top, then the sides."
         if self.mode == "HOLE":
             return "Bit in the hole, near the middle and below its top edge."
         if self.mode == "Z":
@@ -189,7 +220,7 @@ class ProbePanel:
         to ask_diameter(), if any)."""
         dia = float(diameter) if diameter and diameter > 0 else self.tool_diameter()[0]
         return seqmod.build(self.mode, self.source, self.corner, dia,
-                            self.store.get("probe_dimensions"), self.hole_diameter() or 0.0,
+                            self.store.get("probe_dimensions"), self.round_diameter(),
                             settings=self.store)
 
     def rotation_note(self):
@@ -203,7 +234,7 @@ class ProbePanel:
         name = CORNERS[self.corner][2].lower()
         return {"XYZ": "X0 Y0 Z0 = %s corner" % name, "X": "X0 = %s" % self.edge_name(),
                 "Y": "Y0 = %s" % self.edge_name(), "Z": "Z0 = top of the workpiece",
-                "HOLE": "X0 Y0 = hole center"}[self.mode]
+                "HOLE": "X0 Y0 = hole center", "ROD": "X0 Y0 = rod center"}[self.mode]
 
     # ------------------------------------------------------------ run
 
@@ -240,9 +271,10 @@ class ProbePanel:
         if rpm and self.store.get("spindle_mode") not in REVERSIBLE:
             return ("Reverse spin while probing needs a VFD spindle: turn it off in Setup → "
                     "General → Probe, or set the Spindle Mode.")
-        if self.mode == "HOLE":
+        if self.mode in CENTER_MODES:
+            cls = RodCenter if self.mode == "ROD" else HoleCenter
             try:
-                r = HoleCenter(self.store, self.hole_diameter(), dia, reverse_rpm=rpm)
+                r = cls(self.store, self.round_diameter(), dia, reverse_rpm=rpm)
             except ValueError as e:
                 return str(e)
         else:
@@ -259,6 +291,41 @@ class ProbePanel:
             self.corner_touches = None       # the stock or the zero may have moved
             # a new X / Y zero: the stock rotation belongs to the old one (the screen said so)
             self.rotation.clear()
+        return None
+
+    # ------------------------------------------------------------ center by hand
+
+    def hand_begin(self):
+        """Start opens the guide. Returns None or a message. Nothing moves."""
+        why = self.hand.begin(self.mode == "ROD")
+        if why is None:
+            self.result, self.shifts = None, {}
+        return why
+
+    def hand_cancel(self):
+        self.hand.cancel()
+        self.result = None
+
+    def hand_use(self):
+        """X0 Y0 at the marked center (nothing moves). Returns None or a message."""
+        h = self.hand
+        if h.fit is None:
+            return "Mark the points first."
+        why = h.why_not()
+        if why:
+            return why
+        text = "%s center set as X0 Y0." % h.what().capitalize()
+        if h.fit["diameter"] is not None:
+            text += " Diameter %.3f mm." % h.fit["diameter"]
+        r = SetCenter(self.store, h.fit["center"], text)
+        try:
+            self.machine.run_routine(r)
+        except RuntimeError as e:
+            return str(e)
+        self.routine = r
+        self.result, self.shifts = None, {}
+        self.corner_touches = None           # a new X / Y zero, as after a probe
+        self.rotation.clear()
         return None
 
     # ------------------------------------------------------------ stock rotation
@@ -481,6 +548,7 @@ class ProbePanel:
         return ""
 
     def on_event(self, kind, **info):
+        self.hand.on_event(kind, info)
         if kind == "routine_done" and info.get("name") == "probing" and \
                 isinstance(self.routine, EdgeTouch):
             r, self.routine = self.routine, None
@@ -488,6 +556,8 @@ class ProbePanel:
             return
         if kind == "routine_done" and info.get("name") == "probing" and self.routine is not None:
             r, self.routine = self.routine, None
+            if isinstance(r, SetCenter) and info["ok"]:
+                self.hand.cancel()             # done; after a failure the points are still there
             self.shifts = dict(getattr(r, "shifts", {})) if info["ok"] else {}
             if info["ok"] and isinstance(r, Probing) and r.mode in ("XYZ", "X", "Y"):
                 edges = corner_edges(r.corner)

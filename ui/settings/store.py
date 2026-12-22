@@ -95,6 +95,8 @@ SCHEMA = {
     "probe_source": ("str", "block"),
     "probe_corner": ("str", "FL"),
     "probe_hole_diameter": ("float", 0.0),        # mm, Hole center: approximate hole diameter
+    "probe_rod_diameter": ("float", 0.0),         # mm, Rod center: approximate rod diameter
+    "probe_center_by_hand": ("bool", False),      # Hole / Rod center: mark points by hand (no probe)
     "probe_reverse_spin": ("bool", False),        # ours: bit spins in reverse during X/Y searches
     "probe_reverse_rpm": ("int", 6000),           # rpm for that
     "stock_rotation_enabled": ("bool", True),     # Probe > Stock rotation offered (Setup > General > Probe)

@@ -183,6 +183,23 @@ def _ring(cr, v, c, z, r, color, width=3, dash=None, fill=None):
     cr.set_dash([])
 
 
+def _rod(cr, v, rod):
+    """A metal rod standing on the slab, its top at Z 0."""
+    cx, cy, R, deep = rod
+    tx, ty = v((cx, cy, 0.0))
+    _bx, by = v((cx, cy, -deep))
+    k = R * v.k
+    _ring(cr, v, (cx, cy), -deep, R, (*METAL_X, 1), width=1, fill=(*METAL_X, 1))
+    cr.set_source_rgb(*METAL_X)
+    cr.rectangle(tx - k, ty, 2 * k, by - ty)
+    cr.fill()
+    for f, a in ((-0.55, 0.20), (-0.4, 0.12), (0.62, 0.08)):         # light along its side
+        cr.set_source_rgba(1, 1, 1, a)
+        cr.rectangle(tx + f * k, ty, 0.12 * k, by - ty + 0.5 * k)
+        cr.fill()
+    _ring(cr, v, (cx, cy), 0.0, R, (0.72, 0.75, 0.79, 1), width=2, fill=(*METAL_TOP, 1))
+
+
 def _bit(cr, v, tip, r, glow=0.0):
     """The bit: an orange cutter on a grey collet, standing on `tip`."""
     x, y, z = tip
@@ -288,6 +305,12 @@ def draw(cr, w, h, seq, t):
     if seq.hole:
         cx, cy, R = seq.hole
         _ring(cr, v, (cx, cy), 0.0, R, (0.05, 0.06, 0.07, 1), width=2, fill=(0.05, 0.06, 0.07, 1))
+    rod_behind = False
+    if seq.rod:                              # a standing rod: the bit is behind it when farther back
+        rod_behind = pos[1] > seq.rod[1] + 1e-6 and pos[2] < -0.1
+        if rod_behind:
+            _bit(cr, v, pos, seq.bit_r, flash)
+        _rod(cr, v, seq.rod)
     # the planned route, faint and dashed
     cr.set_line_width(2)
     cr.set_dash([8, 7])
@@ -301,13 +324,13 @@ def draw(cr, w, h, seq, t):
         if z <= 0:
             _ring(cr, v, (x, y), z, rad + 1.5, (*GREEN, 1.0), width=3, fill=(*GREEN, 0.25))
     # the block, and the bit in front of or behind it
-    bit_behind = False
+    bit_behind = rod_behind
     if seq.block:
         b = seq.block
         bc = ((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, 0)
         bit_behind = v.depth(pos) > v.depth(bc) and pos[2] < b.z1 - 0.1 and not (
             b.x0 - 1 <= pos[0] <= b.x1 + 1 and b.y0 - 1 <= pos[1] <= b.y1 + 1 and pos[2] > b.z1)
-    if bit_behind:
+    if bit_behind and not rod_behind:
         _bit(cr, v, pos, seq.bit_r, flash)
     if seq.block:
         # the block and its lips, far to near (a front lip covers the block's front face)

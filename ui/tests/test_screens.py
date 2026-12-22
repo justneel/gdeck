@@ -843,6 +843,111 @@ class ProbeToolsTests(unittest.TestCase):
         self.assertIn("X 30.000 mm, Y 30.000 mm", rig.probe.result[1])
         self.assertEqual([struct.unpack("<f", p[1:5])[0] for p in rig.fake.sent(0x13)], [0.0, 0.0])
 
+    def test_rod_center_from_the_panel(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "comm", "tests"))
+        from test_routines import round_rod
+        rig = Rig()
+        rig.probe.set_mode("ROD")
+        self.assertIn("rod diameter", rig.probe.start(6.0))
+        rig.probe.set_round_diameter(20.0)
+        self.assertEqual((rig.probe.rod_diameter(), rig.probe.hole_diameter()), (20.0, 0.0))
+        rig.fake.mpos = [50.0, 60.0, -30.0, 0.0]
+        rig.fake.contacts = round_rod(52.0, 58.5, -40.0, 20.0, 6.0)
+        self.assertIsNone(rig.probe.start(6.0))
+        rig.until(lambda: rig.probe.result is not None)
+        self.assertTrue(rig.probe.result[0], rig.probe.result)
+        self.assertIn("X 20.000 mm, Y 20.000 mm", rig.probe.result[1])
+        self.assertAlmostEqual(rig.fake.offset[0], 52.0, 2)
+        self.assertAlmostEqual(rig.fake.offset[1], 58.5, 2)
+
+    def mark(self, rig, x, y, z=-40.0):
+        rig.fake.mpos = [x, y, z, 0.0]
+        rig.run(10)
+        n = len(rig.probe.hand.points)
+        self.assertIsNone(rig.probe.hand.mark())
+        rig.until(lambda: rig.probe.hand.reading is None)
+        return len(rig.probe.hand.points) - n
+
+    def by_hand(self, mode="HOLE"):
+        rig = Rig()
+        rig.probe.set_mode(mode)
+        rig.probe.set_by_hand(True)
+        self.assertFalse(rig.probe.needs_diameter())        # the center doesn't need it
+        self.assertIsNone(rig.probe.hand_begin())
+        return rig, rig.probe.hand
+
+    def test_center_by_hand(self):
+        for mode, size in (("HOLE", 26.0), ("ROD", 14.0)):
+            rig, h = self.by_hand(mode)
+            rig.probe.set_diameter(6.0)
+            rig.store.set("tool_track_diameter", False)
+            for i, (dx, dy) in enumerate(((10, 0), (0, 10), (-10, 0), (0, -10))):
+                self.assertEqual(h.side(), ("right", "back", "left", "front")[i])
+                self.assertIsNone(h.fit)
+                self.assertEqual(self.mark(rig, 50 + dx, 40 + dy), 1)
+            self.assertFalse(h.shown)                        # the screen shows the result once
+            self.assertAlmostEqual(h.fit["center"][0], 50.0, 3)
+            self.assertFalse(h.fit["warn"])
+            if h.fit["diameter"] is not None:
+                self.assertAlmostEqual(h.fit["diameter"], size, 3)
+            moves = len(rig.fake.sent(0x25)) + len(rig.fake.sent(0x20))
+            self.assertIsNone(rig.probe.hand_use())
+            rig.until(lambda: rig.probe.result is not None)
+            self.assertTrue(rig.probe.result[0], rig.probe.result)
+            self.assertAlmostEqual(rig.fake.offset[0], 50.0, 2)
+            self.assertAlmostEqual(rig.fake.offset[1], 40.0, 2)
+            self.assertEqual(len(rig.fake.sent(0x25)) + len(rig.fake.sent(0x20)), moves)
+            self.assertEqual(rig.fake.mpos[:2], [50.0, 30.0])     # the bit stayed
+            self.assertFalse(h.on)
+
+    def test_center_by_hand_uses_the_tool_diameter_for_the_size(self):
+        rig, h = self.by_hand("ROD")
+        h._tool = lambda: 6.0
+        h.restart()
+        for dx, dy in ((10, 0), (0, 10), (-10, 0), (0, -10)):
+            self.mark(rig, 50 + dx, 40 + dy)
+        self.assertAlmostEqual(h.fit["diameter"], 14.0, 3)
+        h.rod = False
+        h._refit()
+        self.assertAlmostEqual(h.fit["diameter"], 26.0, 3)
+        h._tool = lambda: 8.0                                  # another bit: the marks don't fit it
+        h.check()
+        self.assertEqual(h.points, [])
+        self.assertIn("tool diameter changed", h.error)
+
+    def test_center_by_hand_warns_undoes_and_adds(self):
+        rig, h = self.by_hand()
+        for dx, dy in ((10, 0), (0, 10), (-10, 0), (0, -11)):
+            self.mark(rig, 50 + dx, 40 + dy)
+        self.assertTrue(h.fit["warn"])
+        h.undo()
+        self.assertIsNone(h.fit)
+        self.assertEqual(self.mark(rig, 40.0, 40.0), 0)          # the same spot as point 3
+        self.assertIn("same spot as point 3", h.error)
+        self.mark(rig, 50.0, 30.0)
+        self.assertFalse(h.fit["warn"])
+        self.mark(rig, 50 + 7.0711, 40 + 7.0711)                # a fifth one
+        self.assertEqual(len(h.points), 5)
+        self.assertAlmostEqual(h.fit["center"][1], 40.0, 3)
+
+    def test_center_by_hand_refusals(self):
+        rig, h = self.by_hand()
+        rig.machine.status["spindle_on"] = True
+        self.assertIn("spindle off", h.mark())
+        rig.machine.status["spindle_on"] = False
+        rig.panel.step(dx=1)
+        self.assertIn("jog", h.mark())                         # still moving
+        rig.until(lambda: not h.moving())
+        rig.run(10)
+        self.mark(rig, 60.0, 40.0)
+        h.on_event("routine_done", {"name": "homing", "ok": True})
+        self.assertEqual(h.points, [])
+        self.assertIn("homed", h.error)
+        rig = Rig(homed=False)
+        rig.probe.set_mode("HOLE")
+        rig.probe.set_by_hand(True)
+        self.assertIn("Home", rig.probe.hand_begin())
+
     def test_reverse_spin_for_hole_from_the_panel(self):
         sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "comm", "tests"))
         from test_routines import round_hole

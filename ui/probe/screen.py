@@ -1,11 +1,15 @@
 """The Probe screen: GTK layout; behaviour is logic.py (ProbePanel).
 
-Top: what to probe (a drop-down: X, Y and Z / X only / Y only / Hole center; then Z only; the
+Top: what to probe (a drop-down: X, Y and Z / X only / Y only / Hole center / Rod center; then Z only; the
 drop-down button's first tap picks what it shows, a tap while it's picked opens the list), with what
 (probe block / the workpiece), which corner or edge (a top-view picture you tap; for a hole, a
 picture of the touches), the hole diameter, and one line with the tool diameter and the live probe
 test. Middle: the Start button and progress. Bottom: the shared jog pad to put the bit in place.
 Start opens a confirmation with a 3D animation of the route (ui/probe/anim.py).
+
+Hole / Rod center: "With the probe" (conductive) or "By hand" (any material). By hand, Start swaps
+the top section for a guide (ui/probe/hand.py): a picture with the side to touch next, Mark point
+1..4 on the green button, and a result card that sets X0 Y0. Nothing moves but the owner's jogs.
 
 Under Start: the "Stock rotation" strip (None / the angle, Clear, Measure stock rotation), unless Setup turns
 the feature off. Measure… swaps the top section for the guided two-touch measurement (four
@@ -29,7 +33,8 @@ from ..topbar import TopBar  # noqa: E402
 from ..tooling import fmt_dia, fmt_tool_dia  # noqa: E402
 from .anim import ProbeAnim  # noqa: E402
 from . import topview as TV  # noqa: E402
-from .logic import AXIS_MODES, MODES, SOURCES  # noqa: E402
+from .hand import ANGLES, NEEDED  # noqa: E402
+from .logic import AXIS_MODES, CENTER_MODES, MODES, SOURCES  # noqa: E402
 
 
 SOURCE_HELP = {
@@ -39,13 +44,17 @@ SOURCE_HELP = {
 }
 MODE_HELP = {
     "Z": "Probe the top only: sets Z zero.",
-    "HOLE": "Finds the centre of a hole in a conductive workpiece and sets X0 Y0 there.",
+    "HOLE": "Finds the centre of a hole and sets X0 Y0 there: with the probe (conductive "
+            "workpiece) or by hand (any material).",
+    "ROD": "Finds the centre of a round rod from the outside and sets X0 Y0 there: with the probe "
+           "(conductive rod) or by hand (any material).",
 }
 AXIS_MODE_HELP = {
     "XYZ": "Probe a corner: finds X, Y and Z and sets the work zero there.",
     "X": "Probe an X face only: sets X zero.",
     "Y": "Probe a Y face only: sets Y zero.",
     "HOLE": MODE_HELP["HOLE"],
+    "ROD": MODE_HELP["ROD"],
 }
 EDGE_HELP = {
     "back": "Measure along the back edge: two touches moving in Y.",
@@ -53,6 +62,99 @@ EDGE_HELP = {
     "left": "Measure along the left edge: two touches moving in X (for stock standing up and down).",
     "right": "Measure along the right edge: two touches moving in X (for stock standing up and down).",
 }
+
+
+HAND_HELP = {
+    False: "The machine touches it with the bit. It must conduct: probe clip on the bit, ground "
+           "clip on the workpiece.",
+    True: "You turn the bit by hand and mark four points where it touches. Works on any material; "
+          "no probe needed.",
+}
+
+
+def draw_round(cr, w, h, rod, metal, spots=(), bit=None):
+    """Top view of a hole in the stock, or of a rod standing on it. spots: [(degrees, label,
+    'done' | 'next' | 'todo')] around the wall; bit: degrees where the bit touches, or None.
+    Returns (center x, y, radius) on the screen."""
+    pw, ph = min(w * 0.62, 640), h * 0.9
+    x0, y0 = (w - pw) / 2, (h - ph) / 2
+    TV.stock(cr, x0, y0, pw, ph, metal and not rod)
+    cx, cy, rad = w / 2, h / 2, ph * (0.24 if rod else 0.38)
+    cr.new_path()
+    cr.arc(cx, cy, rad, 0, 2 * math.pi)
+    if rod:
+        cr.set_source_rgb(*(TV.METAL if metal else (0.72, 0.58, 0.38)))
+        cr.fill_preserve()
+        cr.set_source_rgb(*(TV.METAL_EDGE if metal else (0.88, 0.74, 0.52)))
+        cr.set_line_width(3)
+        cr.stroke()
+    else:
+        cr.set_source_rgb(0.05, 0.06, 0.07)
+        cr.fill()
+    cr.select_font_face("Sans", 0, 1)
+    cr.set_font_size(24)
+    for deg, label, state in spots:
+        c, sn = math.cos(math.radians(deg)), -math.sin(math.radians(deg))
+        cr.set_source_rgb(*((0.43, 0.84, 0.54) if state == "done" else (1.0, 0.6, 0.15)))
+        cr.new_path()
+        cr.arc(cx + c * rad, cy + sn * rad, 9, 0, 2 * math.pi)
+        if state == "todo":
+            cr.set_line_width(3)
+            cr.stroke()
+        else:
+            cr.fill()
+        # the number on the side of the wall the bit isn't on
+        k = rad + (-26 if rod else 26)
+        ext = cr.text_extents(label)
+        cr.set_source_rgb(0.95, 0.96, 0.98)
+        cr.move_to(cx + c * k - ext.width / 2 - ext.x_bearing,
+                   cy + sn * k - ext.height / 2 - ext.y_bearing)
+        cr.show_text(label)
+    if bit is not None:
+        br = 15
+        k = rad + (br if rod else -br)
+        cr.new_path()
+        cr.arc(cx + math.cos(math.radians(bit)) * k, cy - math.sin(math.radians(bit)) * k, br, 0,
+               2 * math.pi)
+        cr.set_source_rgb(1.0, 0.6, 0.15)
+        cr.fill()
+    cr.set_source_rgb(0.9, 0.92, 0.94)                    # the center it finds
+    cr.set_line_width(2)
+    for dx, dy in ((1, 0), (0, 1)):
+        cr.move_to(cx - dx * 14, cy - dy * 14)
+        cr.line_to(cx + dx * 14, cy + dy * 14)
+    cr.stroke()
+    return cx, cy, rad
+
+
+class RoundPicture(Gtk.DrawingArea):
+    """The by-hand guide's picture: the points marked (green), the one to touch next with the
+    bit on it (orange), the ones to come (outlines)."""
+
+    def __init__(self, probe):
+        super().__init__()
+        self.probe = probe
+        self.set_size_request(-1, 300)
+        self.connect("draw", self._draw)
+
+    def spots(self):
+        """[(degrees, label, state)] for draw_round, and the bit's angle or None."""
+        h = self.probe.hand
+        n = len(h.points)
+        out = [(a, str(i + 1), "done" if i < n else "next" if i == n else "todo")
+               for i, a in enumerate(ANGLES)]
+        if h.fit:
+            x, y = h.fit["center"]                       # all marked: where they really are
+            out = [(math.degrees(math.atan2(p[1] - y, p[0] - x)), str(i + 1), "done")
+                   for i, p in enumerate(h.points)]
+        return out, (ANGLES[n] if n < NEEDED else None)
+
+    def _draw(self, _w, cr):
+        cr.set_source_rgb(0.05, 0.06, 0.07)
+        cr.paint()
+        spots, bit = self.spots()
+        draw_round(cr, self.get_allocated_width(), self.get_allocated_height(),
+                   self.probe.hand.rod, False, spots, bit)
 
 
 class EdgePicture(Gtk.DrawingArea):
@@ -171,7 +273,7 @@ class CornerPicker(Gtk.DrawingArea):
         return {c: self._corner_xy(c) for c in CORNERS}
 
     def _press(self, _w, ev):
-        if self.probe.mode in ("HOLE", "Z"):
+        if self.probe.mode in CENTER_MODES + ("Z",):
             return
         if self.probe.mode in ("X", "Y"):
             x0, y0, pw, ph = self._geom()
@@ -191,6 +293,16 @@ class CornerPicker(Gtk.DrawingArea):
         w, h = self.get_allocated_width(), self.get_allocated_height()
         cr.set_source_rgb(0.05, 0.06, 0.07)
         cr.paint()
+        if self.probe.mode in CENTER_MODES and (self.probe.by_hand() or self.probe.mode == "ROD"):
+            hand = self.probe.by_hand()
+            draw_round(cr, w, h, self.probe.mode == "ROD", not hand,
+                       [(a, str(i + 1) if hand else "", "todo") for i, a in enumerate(ANGLES)])
+            cr.set_source_rgb(0.9, 0.92, 0.94)
+            cr.select_font_face("Sans", 0, 0)
+            cr.set_font_size(24)
+            cr.move_to(16, 30)
+            cr.show_text(self.probe.zero_text())
+            return
         if self.probe.mode == "HOLE":
             self._draw_hole(cr, w, h)
             return
@@ -319,6 +431,12 @@ class ProbeScreen(Gtk.Box):
         # invisible (owner couldn't find "On the workpiece", 2026-11-24).
         self.src_row.show_all()
         self.src_row.set_no_show_all(True)        # hidden for a hole: always the workpiece
+        self.hand_btns = self._seg(setup, ((False, "With the probe"), (True, "By hand")),
+                                   probe.set_by_hand, HAND_HELP)
+        self.hand_row = self.hand_btns[True].get_parent()
+        self.hand_row.show_all()
+        self.hand_row.set_no_show_all(True)       # only for a hole / rod center
+        self.hand_row.hide()                      # now: hidden pages count for the window's height
         self.picker = CornerPicker(probe, self.refresh)
         setup.pack_start(self.picker, False, False, 0)
         self.desc = W.label("", "small", wrap=True)
@@ -331,9 +449,9 @@ class ProbeScreen(Gtk.Box):
         self.hole = W.label("", "small")
         self.hole.set_hexpand(True)
         self.hole_row.pack_start(self.hole, True, True, 0)
-        self.hole_row.pack_end(W.button("Hole diameter…", self._hole_diameter, "seg", help=(
-            "Roughly how big the hole is, so the search moves far enough.")),
-                               False, False, 0)
+        self.hole_btn = W.button("Hole diameter…", self._hole_diameter, "seg", help=(
+            "Roughly how big the hole or rod is, so the bit moves far enough."))
+        self.hole_row.pack_end(self.hole_btn, False, False, 0)
         self.hole_row.show_all()
         self.hole_row.set_no_show_all(True)       # only for a hole
         setup.pack_start(self.hole_row, False, False, 0)
@@ -349,12 +467,18 @@ class ProbeScreen(Gtk.Box):
         row.pack_start(self.dia_btn, False, False, 0)
         self.touch = W.label("", "pill")
         row.pack_end(self.touch, False, False, 0)
-        row.pack_end(W.label("Probe test", "small"), False, False, 0)
+        self.touch_label = W.label("Probe test", "small")
+        row.pack_end(self.touch_label, False, False, 0)
         self.angle_box = self._angle_section()
         top.pack_start(self.angle_box, False, False, 0)
         self.angle_box.show_all()
         self.angle_box.set_no_show_all(True)
         self.angle_box.hide()                     # until Measure… (also keeps the screen's height)
+        self.hand_box = self._hand_section()
+        top.pack_start(self.hand_box, False, False, 0)
+        self.hand_box.show_all()
+        self.hand_box.set_no_show_all(True)
+        self.hand_box.hide()                      # until Start, by hand
         top.pack_start(row, False, False, 0)
         body.pack_start(W.section(top), False, False, 0)
 
@@ -379,12 +503,12 @@ class ProbeScreen(Gtk.Box):
         body.pack_start(self.jogpad, True, True, 0)
         body.set_margin_bottom(8)
 
-    def _seg(self, parent, items, setter):
+    def _seg(self, parent, items, setter, helps=SOURCE_HELP):
         row = Gtk.Box(spacing=0, homogeneous=True)
         btns = {}
         for key, text in items:
             b = W.button(text, lambda k=key: (setter(k), self.picker.queue_draw(), self.refresh()),
-                         "seg", help=SOURCE_HELP.get(key))
+                         "seg", help=helps.get(key))
             btns[key] = b
             row.pack_start(b, True, True, 0)
         parent.pack_start(row, False, False, 0)
@@ -392,13 +516,13 @@ class ProbeScreen(Gtk.Box):
 
     def _modes(self, parent):
         """[X, Y and Z ▾] [Z only]: the first is a drop-down of X, Y and Z / X only / Y only /
-        Hole center (owner, 2026-12-16: fewer buttons on top)."""
+        Hole center / Rod center (owner, 2026-12-16: fewer buttons on top)."""
         row = Gtk.Box(spacing=0, homogeneous=True)
         names = dict(MODES)
         btns = {}
         self.axes_btn = W.button("", self._pick_axes, "seg", help=(
-            "Probe a corner, an edge or a hole. First tap picks what it shows; tap it again to "
-            "choose X, Y and Z, X only, Y only or Hole center."))
+            "Probe a corner, an edge, a hole or a rod. First tap picks what it shows; tap it again to "
+            "choose X, Y and Z, X only, Y only, Hole center or Rod center."))
         row.pack_start(self.axes_btn, True, True, 0)
         for key in ("Z",):
             b = W.button(names[key], lambda k=key: (self.probe.set_mode(k), self.picker.queue_draw(),
@@ -435,21 +559,31 @@ class ProbeScreen(Gtk.Box):
                              initial_mm=d or 0.0, imperial=imperial, allow_none=False)
 
     def _hole_diameter(self):
-        self.popups.diameter("Hole diameter", "Approximate diameter of the hole. Each search goes at "
-                             "most this far, so don't enter much more than it is.",
-                             lambda mm: (self.probe.set_hole_diameter(mm), self.refresh()),
-                             initial_mm=self.probe.hole_diameter() or 0.0,
+        rod = self.probe.mode == "ROD"
+        text = ("Approximate diameter of the rod. The bit goes down beside it at this size plus some "
+                "room, so don't enter less than it is." if rod else
+                "Approximate diameter of the hole. Each search goes at "
+                "most this far, so don't enter much more than it is.")
+        self.popups.diameter("Rod diameter" if rod else "Hole diameter", text,
+                             lambda mm: (self.probe.set_round_diameter(mm), self.refresh()),
+                             initial_mm=self.probe.round_diameter(),
                              imperial=self.panel.units() == "in", allow_none=False)
 
     def _start(self):
         if self.probe.angle_on:
             self._angle_touch()
             return
+        if self.probe.hand.on:
+            self._report_hand(self.probe.hand.mark())
+            return
+        if self.probe.by_hand():
+            self._report_hand(self.probe.hand_begin())
+            return
         ok, why = self.probe.can_start()
         if not ok:
             self.popups.message("Can't probe", why)
             return
-        if self.probe.mode == "HOLE" and not self.probe.hole_diameter():
+        if self.probe.mode in CENTER_MODES and not self.probe.round_diameter():
             self._hole_diameter()          # ask first; Start again after
             return
         if not self.probe.needs_diameter():
@@ -479,8 +613,9 @@ class ProbeScreen(Gtk.Box):
                 else ("in" if imperial else "mm")
             chips.pack_start(W.label("Tool ⌀ %s" % fmt_tool_dia(dia, unit, imperial), "dia-hl", "big"),
                              False, False, 0)
-        if p.mode == "HOLE":
-            chips.pack_start(W.label("Hole ⌀ %s" % fmt_dia(p.hole_diameter(), imperial), "chip"),
+        if p.mode in CENTER_MODES:
+            chips.pack_start(W.label("%s ⌀ %s" % ("Rod" if p.mode == "ROD" else "Hole", fmt_dia(
+                p.round_diameter(), imperial)), "chip"),
                              False, False, 0)
         chips.pack_start(W.label(p.zero_text(), "chip"), False, False, 0)
         box.pack_start(chips, False, False, 0)
@@ -489,6 +624,7 @@ class ProbeScreen(Gtk.Box):
                        False, False, 0)
         # the title says block or workpiece (owner, 2026-12-16: a chip was too easy to miss)
         title = ("Probe the hole center" if p.mode == "HOLE" else
+                 "Probe the rod center" if p.mode == "ROD" else
                  "Probe with the block" if p.source == "block" else
                  "Probe directly on the workpiece")
         self.popups.card(title, box,
@@ -497,6 +633,113 @@ class ProbeScreen(Gtk.Box):
     def _report(self, msg):
         if msg:
             self.popups.message("Can't probe", msg)
+
+    # ------------------------------------------------------------ center by hand
+
+    def _report_hand(self, msg):
+        if msg:
+            self.popups.message("Can't mark points now", msg)
+        self.refresh()
+
+    def _hand_section(self):
+        """The top section during the by-hand guide."""
+        v = W.vbox(10)
+        head = Gtk.Box(spacing=16)
+        self.hand_title = W.label("", "title")
+        head.pack_start(self.hand_title, False, False, 0)
+        self.hand_step = W.label("", "small")
+        self.hand_step.set_valign(Gtk.Align.END)
+        head.pack_end(self.hand_step, False, False, 0)
+        v.pack_start(head, False, False, 0)
+        self.hand_pic = RoundPicture(self.probe)
+        v.pack_start(self.hand_pic, False, False, 0)
+        self.hand_text = W.label("", wrap=True)
+        self.hand_text.set_max_width_chars(60)
+        v.pack_start(self.hand_text, False, False, 0)
+        row = Gtk.Box(spacing=10, homogeneous=True)
+        self.hand_undo = W.button("Remove last point", lambda: (self.probe.hand.undo(),
+                                                                self.refresh()), "seg",
+                                  help="Takes back the last point you marked.")
+        self.hand_again = W.button("Start again", lambda: (self.probe.hand.restart(),
+                                                           self.refresh()), "seg",
+                                   help="Clears all the points and starts at point 1.")
+        self.hand_show = W.button("Show result", lambda: (self.probe.hand.show_result(),
+                                                          self.refresh()), "seg",
+                                  help="Shows the center worked out from the points.")
+        for b in (self.hand_undo, self.hand_again, self.hand_show):
+            row.pack_start(b, True, True, 0)
+        v.pack_start(row, False, False, 0)
+        return v
+
+    def _hand_cancel(self):
+        def leave():
+            self.probe.hand_cancel()
+            self.refresh()
+        n = len(self.probe.hand.points)
+        if not n:
+            leave()
+            return
+        self.popups.confirm("Discard the points?", "The %d point%s you marked will be lost. X0 Y0 "
+                            "stays as it is." % (n, "" if n == 1 else "s"), leave,
+                            yes="Discard", no="Keep marking")
+
+    def _show_hand_result(self):
+        """The center worked out from the marks: always confirmed; a warning when one is off."""
+        h = self.probe.hand
+        f = h.fit
+        imperial = self.panel.units() == "in"
+        k, u, nd = (25.4, "in", 4) if imperial else (1.0, "mm", 3)
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        title = W.label(("⚠ Check the points" if f["warn"] else "%s center found" %
+                         h.what().capitalize()), "title")
+        W.set_class(title, "warn-title", f["warn"])
+        v.pack_start(title, False, False, 0)
+        if f["diameter"] is not None:
+            v.pack_start(W.label("⌀ %.*f %s" % (nd, f["diameter"] / k, u), "big-angle", xalign=0.5),
+                         False, False, 0)
+        v.pack_start(W.label("Machine position X %.*f  Y %.*f %s. The worst of %d points is "
+                             "%.*f %s off the circle." % (
+                                 nd, f["center"][0] / k, nd, f["center"][1] / k, u, len(h.points),
+                                 nd, f["worst"] / k, u), wrap=True), False, False, 0)
+        for line in h.result_notes():
+            v.pack_start(W.label(line, "small", wrap=True), False, False, 0)
+        note = self.probe.rotation.zero_note() if self.probe.rotation.active() else ""
+        if note:
+            v.pack_start(W.label(note, "note", wrap=True), False, False, 0)
+
+        def back():
+            self.popups.close()
+            self.refresh()
+
+        def use():
+            self.popups.close()
+            self._report_hand(self.probe.hand_use())
+        v.pack_start(self.popups._buttons(
+            ("Back to points", back, (), "Nothing is set. Remove or add points."),
+            ("Set X0 Y0 anyway" if f["warn"] else "Set X0 Y0", use,
+             ("warn-yes",) if f["warn"] else ("yes",),
+             "Makes this center X0 Y0. The bit doesn't move.")), False, False, 0)
+        W.set_class(self.popups._show(v), "warn-card", f["warn"])
+
+    def _refresh_hand(self, running):
+        h = self.probe.hand
+        n = len(h.points)
+        self.hand_title.set_text("%s center by hand" % h.what().capitalize())
+        self.hand_step.set_text("Point %d of %d" % (n + 1, NEEDED) if n < NEEDED else
+                                "%d points marked" % n)
+        self.hand_text.set_text(h.text())
+        self.hand_undo.set_sensitive(n > 0 and not running)
+        self.hand_again.set_sensitive(n > 0 and not running)
+        self.hand_show.set_sensitive(h.fit is not None and not running)
+        self.hand_pic.queue_draw()
+        self.start_btn.get_child().set_text("Mark point %d" % (n + 1))
+        self.stop_btn.get_child().set_text("Cancel")
+        W.set_class(self.stop_btn, "calm", True)
+        self.start_btn.set_sensitive(h.reading is None and not running)
+        self.stop_btn.set_sensitive(not running)
+        if h.fit is not None and not h.shown and self.popups.current is None:
+            h.shown = True
+            self._show_hand_result()
 
     # ------------------------------------------------------------ stock rotation
 
@@ -576,6 +819,9 @@ class ProbeScreen(Gtk.Box):
 
     def _stop(self):
         p = self.probe
+        if p.hand.on:
+            self._hand_cancel()
+            return
         if p.angle_on and not p.running():
             p.angle_cancel()                       # Cancel: back to zeroing, nothing changed
             self.refresh()
@@ -688,11 +934,23 @@ class ProbeScreen(Gtk.Box):
         self.dia.set_text("Tool ⌀ %s" % fmt_tool_dia(d, unit, imperial) if d else "Tool ⌀ not set")
         self.dia.set_visible(True)
         self.dia_btn.set_visible(not p.uses_tool_diameter())
-        hole = p.mode == "HOLE"
-        self.src_row.set_visible(not hole)
-        self.hole_row.set_visible(hole)
-        hd = p.hole_diameter()
-        self.hole.set_text("Hole ⌀ %s" % fmt_dia(hd, imperial) if hd else "Hole ⌀ not set")
+        p.hand.check()
+        # smaller for a hole / rod, whose page has more rows (it must fit 1920 px)
+        want = 200 if p.mode in CENTER_MODES else 300
+        if self.picker.get_size_request()[1] != want:
+            self.picker.set_size_request(-1, want)
+        center, by_hand = p.mode in CENTER_MODES, p.by_hand()
+        self.src_row.set_visible(not center)
+        self.hand_row.set_visible(center)
+        for k, b in self.hand_btns.items():
+            W.set_class(b, "selected", k == by_hand)
+        self.hole_row.set_visible(center and not by_hand)
+        hd, what = p.round_diameter(), "Rod" if p.mode == "ROD" else "Hole"
+        self.hole.set_text("%s ⌀ %s" % (what, fmt_dia(hd, imperial)) if hd else
+                           "%s ⌀ not set" % what)
+        self.hole_btn.get_child().set_text("%s diameter…" % what)
+        self.touch.set_visible(not by_hand or p.angle_on)
+        self.touch_label.set_visible(not by_hand or p.angle_on)
         t = p.touching()
         self.touch.set_text("TOUCHING" if t else "not touching" if t is not None else "?")
         for c in ("ready", "busy", "bad", "warn"):
@@ -704,9 +962,11 @@ class ProbeScreen(Gtk.Box):
         angle = p.angle_on and rot.enabled()
         if p.angle_on and not rot.enabled():
             p.angle_cancel()
-        self.setup_box.set_visible(not angle)
+        hand = p.hand.on and not angle
+        self.setup_box.set_visible(not angle and not hand)
+        self.hand_box.set_visible(hand)
         self.angle_box.set_visible(angle)
-        self.rot_strip.set_visible(rot.enabled() and not angle)
+        self.rot_strip.set_visible(rot.enabled() and not angle and not hand)
         self.rot_value.set_text(("%s (%s)" % (rot.fmt(rot.angle()), EDGE_NAMES.get(
             (rot.info() or {}).get("edge"), "measured"))) if rot.active() else "None")
         self.rot_clear.set_visible(rot.active())
@@ -740,15 +1000,20 @@ class ProbeScreen(Gtk.Box):
             if p.angle_pending is not None and self._angle_asked is not p.angle_pending:
                 self._angle_asked = p.angle_pending
                 self._show_angle_result()
+        elif hand:
+            self._refresh_hand(running)
         else:
-            self.start_btn.get_child().set_text("Probe")
+            self.start_btn.get_child().set_text("Start" if by_hand else "Probe")
             self.stop_btn.get_child().set_text("Stop")
             W.set_class(self.stop_btn, "calm", False)
             self.start_btn.set_sensitive(ok and not running)
             self.stop_btn.set_sensitive(running)
         st = p.status() or ("" if ok else why)
-        self.status.set_text(st)
         res = p.result
+        if hand and not running and not (res and not res[0]):
+            st = p.hand.error or p.hand.why_not()
+            res = (False, st) if p.hand.error else None
+        self.status.set_text(st)
         W.set_class(self.status, "danger", bool(res and not res[0]) and not running)
         W.set_class(self.status, "ok-text", bool(res and res[0]) and not running)
         self.jogpad.refresh(v)

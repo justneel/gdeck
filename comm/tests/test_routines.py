@@ -15,7 +15,9 @@ from comm.controllers.rts import protocol as P                                  
 from comm.controllers.rts.fake import FakeController                             # noqa: E402
 from comm.controllers.rts.machine import Machine                                 # noqa: E402
 from comm.controllers.rts.homing import Homing
-from comm.routines import HoleCenter, ManualToolChange, Probing, ToolSetter   # noqa: E402
+from comm.routines import (HoleCenter, ManualToolChange, Probing, RodCenter, SetCenter,  # noqa: E402
+                           ToolSetter)
+from comm.routines.center import fit_circle   # noqa: E402
 from comm.routines.probing import plan                           # noqa: E402
 from comm.controllers.rts.settings import Hardware                               # noqa: E402
 
@@ -724,6 +726,138 @@ class HoleTests(unittest.TestCase):
             HoleCenter(s, 8.0, 6.35)
         with self.assertRaises(ValueError):
             HoleCenter(s, 0, 6.35)
+
+
+def round_rod(cx, cy, top, dia, td):
+    """fake contacts for a standing rod: its top under the bit, its sides below the top."""
+    import math
+    r = (dia + td) / 2              # how close the bit center gets to the rod center
+
+    def side(ax, d):
+        def f(start):
+            other = start[1 - ax] - (cy, cx)[ax]
+            if abs(other) >= r or start[2] >= top:
+                return start[ax] + d * 1e6               # passes beside / over it
+            return (cx, cy)[ax] - d * math.sqrt(r * r - other * other)
+        return f
+
+    def down(start):
+        return top if math.hypot(start[0] - cx, start[1] - cy) < r else -1e6
+    return {(0, +1): side(0, +1), (0, -1): side(0, -1), (1, +1): side(1, +1),
+            (1, -1): side(1, -1), (2, -1): down}
+
+
+class RodTests(unittest.TestCase):
+    CX, CY, TOP = 300.4, 200.7, -60.0
+
+    def rig(self, start=(0, 0), dia=25.0, td=6.0, rod=None, at=None, **over):
+        m, fc, clock, ev, s = rig(**over)
+        fc.homed = [True] * 4
+        cx, cy = at or (self.CX, self.CY)
+        fc.contacts = round_rod(cx, cy, self.TOP, dia if rod is None else rod, td)
+        fc.mpos = [cx + start[0], cy + start[1], self.TOP + 12.0, 0.0]
+        self.path = [list(fc.mpos)]
+        orig = fc._move
+
+        def move(target):
+            orig(target)
+            self.path.append(list(fc.mpos))
+        fc._move = move
+        r = RodCenter(s, dia, td)
+        m.run_routine(r)
+        run(m, clock, lambda: m.routine is None)
+        return r, fc, ev
+
+    def test_finds_center_from_off_center_start(self):
+        for start in ((0, 0), (4, -5), (-6.5, 3), (0, 9)):
+            r, fc, ev = self.rig(start)
+            self.assertTrue(done(ev)[-1]["ok"], (start, done(ev)))
+            self.assertAlmostEqual(fc.offset[0], self.CX, 2, start)
+            self.assertAlmostEqual(fc.offset[1], self.CY, 2, start)
+            self.assertAlmostEqual(r.diameters["X"], 25.0, 2, start)
+            self.assertAlmostEqual(r.diameters["Y"], 25.0, 2, start)
+            self.assertAlmostEqual(fc.mpos[0], self.CX, 2)          # ends over the center
+            self.assertAlmostEqual(fc.mpos[1], self.CY, 2)
+            self.assertAlmostEqual(fc.mpos[2], self.TOP + 10.0)      # probe.safe_z above the top
+            self.assertEqual([p[0] for p in fc.sent(0x13)], [0, 1])  # X and Y zero only, not Z
+            self.assertIn("X 25.000 mm", r.summary())
+
+    def test_never_moves_through_the_rod(self):
+        import math
+        for start in ((0, 0), (4, -5)):
+            self.rig(start)
+            for a, b in zip(self.path, self.path[1:]):
+                for k in range(21):
+                    p = [u + (w - u) * k / 20 for u, w in zip(a, b)]
+                    if p[2] < self.TOP - 1e-6:
+                        self.assertGreaterEqual(math.hypot(p[0] - self.CX, p[1] - self.CY),
+                                                15.5 - 1e-3, (a, b))
+                if abs(a[0] - b[0]) + abs(a[1] - b[1]) > 1e-3:   # sideways and down never together
+                    self.assertAlmostEqual(a[2], b[2], 3)
+
+    def test_stops_going_down_when_the_rod_is_bigger_than_entered(self):
+        r, fc, ev = self.rig(dia=25.0, rod=60.0)
+        self.assertFalse(done(ev)[-1]["ok"])
+        self.assertIn("going down", done(ev)[-1]["message"])
+        self.assertAlmostEqual(fc.mpos[2], self.TOP)                 # stopped on the rod
+        self.assertEqual(fc.sent(0x13), [])
+
+    def test_top_not_found(self):
+        r, fc, ev = self.rig(start=(40, 0))
+        self.assertFalse(done(ev)[-1]["ok"])
+        self.assertIn("top of the rod wasn't found", done(ev)[-1]["message"])
+        self.assertGreaterEqual(fc.mpos[2], self.TOP + 12.0 - 25.0 - 1e-6)
+
+    def test_refuses_when_there_is_no_room_to_go_around(self):
+        r, fc, ev = self.rig(at=(15.0, 200.0))
+        self.assertIn("too close to the end of X travel", done(ev)[-1]["message"])
+        self.assertEqual(len(self.path), 1)                          # nothing moved
+
+    def test_needs_diameters(self):
+        for args in ((0, 6.0), (25.0, 0)):
+            with self.assertRaises(ValueError):
+                RodCenter(Settings(SETTINGS), *args)
+
+
+class FitCircleTests(unittest.TestCase):
+    @staticmethod
+    def on(cx, cy, r, *degs):
+        import math
+        return [(cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a)))
+                for a in degs]
+
+    def test_exact(self):
+        for degs in ((0, 90, 180, 270), (10, 130, 250), (0, 40, 95, 200, 310)):
+            x, y, r, worst = fit_circle(self.on(812.3, 41.7, 9.5, *degs))
+            self.assertAlmostEqual(x, 812.3, 6)
+            self.assertAlmostEqual(y, 41.7, 6)
+            self.assertAlmostEqual(r, 9.5, 6)
+            self.assertLess(worst, 1e-6)
+
+    def test_small_errors_average_out_and_show(self):
+        pts = self.on(100.0, 50.0, 20.0, 0, 90, 180, 270)
+        pts[0] = (pts[0][0] + 0.1, pts[0][1])
+        x, y, r, worst = fit_circle(pts)
+        self.assertLess(abs(x - 100.0), 0.06)
+        self.assertLess(abs(y - 50.0), 0.01)
+        self.assertGreater(worst, 0.01)
+
+    def test_refuses_what_gives_no_center(self):
+        for pts in ([(0, 0), (1, 0)], [(0, 0), (1, 0), (2, 0), (3, 0)], [(5, 5)] * 4,
+                    self.on(0, 0, 10, 0, 20, 40, 60)):
+            with self.assertRaises(ValueError):
+                fit_circle(pts)
+
+    def test_set_center_moves_nothing(self):
+        m, fc, clock, ev, s = rig()
+        fc.homed = [True] * 4
+        fc.mpos = [310.0, 200.0, -30.0, 0.0]
+        m.run_routine(SetCenter(s, (300.4, 200.7), "ok"))
+        run(m, clock, lambda: m.routine is None)
+        self.assertTrue(done(ev)[-1]["ok"], done(ev))
+        self.assertAlmostEqual(fc.offset[0], 300.4, 2)
+        self.assertAlmostEqual(fc.offset[1], 200.7, 2)
+        self.assertEqual(fc.sent(0x25) + fc.sent(0x20), [])
 
 
 class ToolTests(unittest.TestCase):

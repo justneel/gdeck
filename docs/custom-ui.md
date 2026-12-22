@@ -298,6 +298,24 @@ least 3 mm wider than the bit. Tool diameter is optional (only the reported diam
 Result: "Hole center set as X0 Y0. Diameter X …, Y …". Fake controller only (`round_hole()` in
 `comm/tests/test_routines.py` simulates a round hole); air-cut test first.
 
+**Rod center** (`comm/routines/rod.py`): the same from the outside of a conductive rod. The bit starts
+over the rod, roughly central; the approximate diameter is `probe_rod_diameter`. It touches the top (at
+most `rod.top_search` down; Z zero isn't changed), then for each side: up `rod.raise`, out past it by
+`rod.clearance`, down to `rod.depth` below the top, in to touch. The move down is a probing move, so a
+rod bigger than entered stops the bit and fails the run. It ends `probe.safe_z` above the top, over the
+center. Refused before moving if X / Y travel has no room to go around. TODO(hw): here a probing move
+that touches nothing is followed by more moves (every other routine ends there); not tried on the
+stock controller. Fake controller only; air-cut test first.
+
+**Hole / Rod center by hand** (`ui/probe/hand.py`, `comm/routines/center.py`): for work that doesn't
+conduct. "By hand" (`probe_center_by_hand`, remembered) makes Start swap the top section for a guide.
+The user turns the bit by hand, steps it in until it just stops turning freely, and taps Mark, four
+times around. Each mark is the bit's center with its edge on the wall, so the marks lie on a circle
+around the same center whatever the bit's diameter; the least-squares circle gives it, and the fourth
+mark (three always fit) shows a bad one, as a warning above `hand.fit_warn`. A mark needs two equal
+position reports with no jog moving, and the spindle off. gDeck moves nothing: Set X0 Y0 only sets the
+zero, and the bit stays. Fake controller only.
+
 **Account for workpiece alignment** (labeled "Stock rotation" in the app; 2026-12-16, owner's design after a look at Centroid ProbeApp, Mach4, UCCNC,
 ioSender, PathPilot): a "Stock rotation" strip under the Probe button shows the angle (or None)
 with Clear and **Measure…**. Measure swaps the top panel for a guided measurement: four named

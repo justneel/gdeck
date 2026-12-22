@@ -99,7 +99,9 @@ for a tool change, or switch an output while no job is running.
 
 - X, Y, and Z from any of the four corners, or one axis at a time.
 - A probe block, or the bit directly on a conductive workpiece.
-- Hole center, with the measured diameter.
+- Hole center, or the center of a rod from the outside, with the measured diameter.
+- Hole and rod center by hand, for wood and other materials that don't conduct: a guide has you mark
+  four points where the bit just touches.
 - An animation of the route before anything moves.
 - The loaded tool's diameter, filled in from your tool list.
 
