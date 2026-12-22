@@ -191,6 +191,16 @@ RTS-X update file, or the `RTS1` folder from your machine.
 | Startup selector and installer | [`launcher/README.md`](launcher/README.md) |
 | Redline USB protocol | [`docs/protocol.md`](docs/protocol.md) |
 
+## License
+
+Copyright © 2026 Neel
+
+gDeck is free software. You can redistribute it and change it under the terms of the
+[GNU General Public License](LICENSE), version 3 or, at your option, any later version. gDeck comes with
+no warranty.
+
+The license doesn't cover RealTime CNC's software, which isn't part of this repository.
+
 ## Disclaimer
 
 gDeck is experimental software. Use it at your own risk. The author isn't liable for any damages that
