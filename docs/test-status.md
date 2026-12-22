@@ -1,6 +1,6 @@
 <!--
 Internal test record. Keep it current: every session that adds, removes or tests a feature updates this
-file, and docs/features.md (the public list, no test status) when what users see changes. Status marks:
+file, and the feature list in README.md when what users see changes. Status marks:
   ✅ tested on the owner's machine   🔶 used on the machine, not fully checked   ⬜ not run on a machine yet
 Only the owner running it on the machine earns ✅. Emulator, fake controller and renders are ⬜.
 -->
@@ -8,7 +8,7 @@ Only the owner running it on the machine earns ✅. Emulator, fake controller an
 # gDeck test status
 
 What has been run on the owner's machine (Onefinity, Redline controller, RTS-X 1.6.3), feature by
-feature, with development notes. The feature list for users is [features.md](features.md).
+feature, with development notes.
 
 Status marks: ✅ tested on my machine · 🔶 used on my machine, not fully checked · ⬜ not run on a machine yet
 

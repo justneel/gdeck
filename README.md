@@ -175,7 +175,6 @@ RTS-X update file, or the `RTS1` folder from your machine.
 
 | Topic | Where to look |
 | --- | --- |
-| Every feature | [`docs/features.md`](docs/features.md) |
 | The app and its screens | [`docs/custom-ui.md`](docs/custom-ui.md) |
 | Web page and API | [`docs/web-ui.md`](docs/web-ui.md) |
 | Controller packages and G-code translation | [`docs/comm-layer.md`](docs/comm-layer.md) |
