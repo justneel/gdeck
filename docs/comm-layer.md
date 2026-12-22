@@ -2,8 +2,7 @@
 
 What our custom UI uses to talk to the controller. Python 3.11 stdlib only (the Pi's system Python;
 no pyserial, so the link uses termios). It drives the owner's real controller (stock firmware since
-2026-11-23); the automated tests use a fake one (`comm/controllers/rts/fake.py`). What has been
-checked on the machine is in `docs/test-status.md`.
+2026-11-23); the automated tests use a fake one (`comm/controllers/rts/fake.py`).
 
 ## Layout (2026-12-01)
 
