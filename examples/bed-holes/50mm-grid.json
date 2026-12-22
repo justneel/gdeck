@@ -1,0 +1,8 @@
+{
+  "name": "50 mm grid, M6",
+  "defaults": {"hole_d": 6.0, "thread": "M6", "head_d": 13.0, "head_h": 3.0},
+  "grids": [
+    {"origin": [151.17, 180.0], "pitch": 50, "cols": [0, 1, 4, 5, 6, 9, 10], "rows": 10}
+  ],
+  "holes": []
+}

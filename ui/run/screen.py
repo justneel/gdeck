@@ -119,6 +119,7 @@ class RunScreen(Gtk.Overlay):
         ov = Gtk.Overlay()
         self.view = Preview()
         ov.add(self.view)
+        self.view.on_hole = self._hole_card
         bar = Gtk.Box(spacing=8)
         bar.set_halign(Gtk.Align.END)
         bar.set_valign(Gtk.Align.START)
@@ -134,6 +135,12 @@ class RunScreen(Gtk.Overlay):
             "for the normal colours. The data stays until you load another file or start the next "
             "run."))
         bar.pack_start(self.load_btn, False, False, 0)
+        # Bed holes (ui/bedholes.py): show / hide them; tap one for its card
+        self.holes_btn = W.button("Hide holes", self._toggle_holes, "seg", help=(
+            "Shows or hides the bed holes from the hole file (Setup > Preferences > Bed holes). "
+            "Tap a hole to mark a screw in it (the job is checked against marked screws) or to "
+            "make a job that drills or bores it."))
+        bar.pack_start(self.holes_btn, False, False, 0)
         # Expand: the preview takes the file card's and Feed / Spindle's room (readability).
         self.expand_btn = W.button("Expand", self._toggle_expand, "seg", help=(
             "Makes the preview bigger by hiding the file card and the feed / spindle overrides. "
@@ -322,6 +329,103 @@ class RunScreen(Gtk.Overlay):
         if why:
             self.popups.message("Can't make a deeper pass", why)
 
+    # ------------------------------------------------------------ bed holes
+
+    def _toggle_holes(self):
+        st = self.run.store
+        st.set("bedholes_show", not st.get("bedholes_show"))
+        self.refresh()
+
+    def _hole_card(self, hole):
+        bh = self.run.bedholes
+        screwed = bh.has_screw(hole)
+        imperial = self.panel.units() == "in"
+        k, u, d = (MM_PER_IN, "in", 3) if imperial else (1.0, "mm", 2)
+        text = "Machine X%.*f Y%.*f %s · hole ⌀%.*f %s%s%s" % (
+            d, hole.x / k, d, hole.y / k, u, d, hole.hole_d / k, u,
+            (" (%s)" % hole.thread) if hole.thread else "",
+            (" · head ⌀%.*f × %.*f %s" % (d, hole.head_d / k, d, hole.head_h / k, u))
+            if hole.head_d else "")
+        opts = [("Remove screw" if screwed else "Screw in",
+                 lambda: (bh.set_screw(hole, not screwed), self.refresh()),
+                 "Unmarks this hole." if screwed else
+                 "Marks a screw in this hole: the job is checked so the bit keeps clear of its head.")]
+        if not self.run.running():
+            opts.append(("Drill / bore…", lambda: self._hole_bit(hole),
+                         "Makes a small job that drills or bores this hole from the current work "
+                         "zero (Z0 = top of the material) and loads it."))
+        if bh.screwed_ids():
+            opts.append(("Remove all screws", lambda: self.popups.confirm(
+                "Remove all screws", "Unmark every screw (%d)?" % len(bh.screwed_ids()),
+                lambda: (bh.clear_screws(), self.refresh()), yes="Remove all"),
+                "Unmarks every hole."))
+        self.popups.choose("Bed hole", text, opts)
+
+    def _hole_bit(self, hole):
+        form = self.run.bedholes.job_form(hole, self.run.tooling.current_diameter(),
+                                          self.panel.units() == "in")
+        self._hole_form(form)
+
+    def _hole_form(self, form):
+        """Drill / bore card: mm / in switch on top, then every value (tap to change it in that
+        unit), what it will do, Make job."""
+        hole = form.hole
+        v = W.vbox(10)
+        v.pack_start(W.label("Hole at machine X%g Y%g, from the current work zero (Z0 = top of "
+                             "the material)." % (hole.x, hole.y), wrap=True), False, False, 0)
+        units = Gtk.Box(spacing=0, homogeneous=True)
+        for text, u in (("mm", "mm"), ("in", "in")):
+            b = W.button(text, lambda u=u: (form.set_units(u), self._hole_form(form)), "seg",
+                         help="Shows and types every size, feed and height in %s." %
+                         ("millimetres" if u == "mm" else "inches"))
+            W.set_class(b, "selected", form.units == u)
+            units.pack_start(b, True, True, 0)
+        row = Gtk.Box(spacing=16)
+        row.pack_start(W.label("Units"), True, True, 0)
+        row.pack_end(units, False, False, 0)
+        v.pack_start(row, False, False, 0)
+        for key, label, kind, param in form.FIELDS:
+            r = Gtk.Box(spacing=16)
+            r.pack_start(W.label(label + ("" if param is None else "  ·  saved"), wrap=True),
+                         True, True, 0)
+            r.pack_end(W.button(form.text(key), lambda k=key: self._hole_field(form, k), "setval",
+                                help="Change %s." % label.lower()), False, False, 0)
+            v.pack_start(r, False, False, 0)
+        v.pack_start(W.label("\"saved\": also kept in Setup > Parameters > Bed holes for the next "
+                             "hole.", "hint", wrap=True), False, False, 0)
+        why = form.problem()
+        v.pack_start(W.label(form.summary(), "danger" if why else "hint", wrap=True),
+                     False, False, 0)
+        kind = form.kind()
+
+        def make():
+            if form.problem():
+                self.popups.message("Drill / bore", form.problem(),
+                                    on_close=lambda: self._hole_form(form))
+                return
+            _path, _kind, err = self.run.hole_job(hole, form.mm("hole_d"), form.mm("depth"),
+                                                  form.mm("bit_d"))
+            if err:
+                self.popups.message("Can't make the job", err)
+            self.refresh()
+        self.popups.card("Drill" if kind == "drill" else "Bore" if kind == "bore" else "Drill / bore",
+                         v, make, yes="Make job", no="Cancel",
+                         yes_help="Writes the job to the job folder and loads it here: check the "
+                                  "preview, then Start.")
+
+    def _hole_field(self, form, key):
+        back = lambda: self._hole_form(form)            # noqa: E731
+
+        def got(val):
+            why = form.set(key, val)
+            if why:
+                self.popups.message(form.LABEL[key], why, on_close=back)
+            else:
+                back()
+        self.popups.number(form.LABEL[key], "%s (%s):" % (form.LABEL[key], form.unit(key)), got,
+                           initial=form.number(key), integer=form.KIND[key] == "rpm",
+                           negative=False, on_cancel=back)
+
     def _abort(self):
         if not self.run.running():
             return
@@ -364,10 +468,27 @@ class RunScreen(Gtk.Overlay):
         travel = None if self.run.running() else self.run.travel_problem()
         if travel:
             parts.append(travel)
+        screws = None if self.run.running() else self.run.screw_problem()
+        if screws:
+            parts.append(screws)
         text = "\n\n".join(parts)
         if text != self.problems.get_text() or bool(text) != self.problems.get_visible():
             self.problems.set_text(text)
             self.problems.set_visible(bool(text))
+
+    def _show_holes(self, m):
+        bh = self.run.bedholes
+        hm = bh.map()
+        off = getattr(m, "work_offset", None) if m is not None else None
+        self.holes_btn.set_visible(hm is not None)
+        self.holes_btn.set_label("Hide holes" if bh.show() else "Show holes")
+        if hm is None or off is None or not bh.show():
+            self.view.set_holes([])
+            return
+        screwed = set(bh.screwed_ids())
+        hit = set() if self.run.running() else {c.hole.id for c in self.run.screw_clashes()[0]}
+        self.view.set_holes([(h, h.x - off[0], h.y - off[1], h.id in screwed, h.id in hit)
+                             for h in hm.holes], bh.base_z())
 
     def _ask_clear_rotation(self):
         rot = self.run.rotation
@@ -425,6 +546,7 @@ class RunScreen(Gtk.Overlay):
         self.view.set_progress(line if (run.running() or run.last_result) else 0, tool_pos,
                                live=run.running())   # at most one redraw a second while running
         self.view.set_envelope(*self._envelope())
+        self._show_holes(m)
         imperial = v.units == "in"
         if m is not None:
             k = MM_PER_IN if imperial else 1.0

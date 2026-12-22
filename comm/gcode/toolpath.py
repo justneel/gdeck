@@ -20,6 +20,10 @@ class Toolpath:
         self.kind = bytearray()       # 0 rapid, 1 cut
         self.line = array("i")        # source line number per segment
         self.feed = array("f")        # feed mm/min per segment (0 for rapids)
+        self.tool = array("i")        # tool in the spindle per segment: the T of the last M6,
+                                      # -1 = whatever was in at the start
+        self.known = bytearray()      # 1 = the segment starts where the program put the bit (every
+                                      # axis set since the start / G28 / G53), 0 = assumed start
         self.lo = [math.inf] * 3      # bounds of cutting moves
         self.hi = [-math.inf] * 3
         self.move_lo = [math.inf] * 3  # bounds of every move (rapids too), per axis only once the
@@ -81,6 +85,8 @@ def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0), total=None):
     units, absolute, motion, feed, plane = 1.0, True, 0, 1000.0, "XY"
     secs = 0.0
     rapid = max(float(rapid_mm_min), 1.0)
+    tool, next_tool = -1, -1
+    start_known = False
 
     def mark(p):
         for i in range(3):
@@ -99,6 +105,8 @@ def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0), total=None):
         tp.kind.append(1 if cut else 0)
         tp.line.append(n)
         tp.feed.append(feed if cut else 0.0)
+        tp.tool.append(tool)
+        tp.known.append(1 if start_known else 0)
         mark(b)
         if cut:
             tp.cut_mm += d
@@ -141,6 +149,10 @@ def build(lines, rapid_mm_min=5000.0, start=(0.0, 0.0, 0.0), total=None):
             feed = b.words["F"] * units
         if "T" in b.words and int(b.words["T"]) not in tp.tools:
             tp.tools.append(int(b.words["T"]))
+        if "T" in b.words:
+            next_tool = int(b.words["T"])
+        if "M6" in codes:
+            tool = next_tool
         for c in codes:
             if c in ("G0", "G1", "G2", "G3"):
                 motion = int(c[1:])

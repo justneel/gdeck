@@ -225,7 +225,7 @@ def build(mode, source, corner, tool_dia, dims, hole_dia=0.0, settings=None, low
         b.go("Y", (px, ctr_y - dy * side, zl))
         ze = max(zl, top + SAFE_Z)
         b.go("Z", (px, ctr_y - dy * side, ze))
-        b.go("Z", (0.0, 0.0, ze))                  # then over the new X0 Y0
+        b.go("Z", (face_x, face_y, ze))            # then over the block's tip / X0 Y0
         seq.steps = [("Z", "top"), ("X", "face"), ("Y", "face")]
         seq.origin = (0.0, 0.0, top)
     else:

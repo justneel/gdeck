@@ -22,6 +22,7 @@ from comm.state import SpindleMode, ToolChangeMode
 from .. import widgets as W
 from .. import controller as CTL
 from .. import features
+from .. import startup
 from ..topbar import TopBar
 from ..tooling import fmt_dia  # noqa: F401
 from . import presets as PR
@@ -1027,6 +1028,13 @@ class SettingsScreen(Gtk.Box):
                  "countdown, then homing at the slow speed only (%s)"
                  % (int(PARAMS.value("home.auto_countdown_s", st)),
                     getattr(CTL.package(st), "SLOW_HOME_NOTE", "not available")))
+        power_items = [power, power_after, auto_home]
+        if startup.present():
+            power_items.insert(0, self.check(
+                "Show the launcher at power-on", lambda: st.get(startup.SETTING),
+                lambda on: st.set(startup.SETTING, bool(on)) and None,
+                hint="Choose which software starts (the last one after a short countdown). Off: gDeck "
+                     "starts straight away; Exit then has a box to show it once"))
         firmware = self.row("Controller firmware", self.choice(
             [(controllers.get(n).LABEL, n) for n in controllers.CONTROLLERS],
             lambda: st.get("controller_firmware"),
@@ -1050,9 +1058,60 @@ class SettingsScreen(Gtk.Box):
             "machine: air-cut test a job first.")
         return self.page(self.section("Confirmations", *confirm),
                          self.section("Units and files", units, trash),
-                         self.section("Power", power, power_after, auto_home),
+                         self.section("Bed holes", *self._bed_holes()),
+                         self.section("Power", *power_items),
                          self.section("Controller", firmware),
                          self.section("G-code added to every job", *jobs), job_hint)
+
+    def _bed_holes(self):
+        """Bed holes (ui/bedholes.py): the hole file, where Z0 is, the stock thickness."""
+        from ..bedholes import BedHoles
+        from ..files.logic import job_dir, usb_dirs
+        from ..tooling import Tooling
+        st = self.store
+        bh = BedHoles(st, Tooling(st))
+        status = W.label("", "hint", wrap=True)
+        self._refreshers.append(lambda: status.set_text(bh.summary()))
+
+        def installed(src):
+            why = bh.install(src)
+            if why:
+                self.pop.message("Hole file", why)
+            self.refresh()
+
+        def pick():
+            files = BedHoles.candidates([job_dir()] + usb_dirs())
+            if not files:
+                self.pop.message("Hole file", "No .json files in the job folder or on a USB stick. "
+                                 "Copy the hole file there (USB stick or the network share) and "
+                                 "try again.")
+                return
+            self.pop.choose("Load hole file", "Pick the hole file. It's checked, then copied in "
+                            "(the file you pick stays as it is).",
+                            [(os.path.basename(p), lambda p=p: installed(p)) for p in files[:20]])
+
+        def remove():
+            self.pop.confirm("Remove hole file", "Stop using the hole file? The marked screws are "
+                             "cleared too.", lambda: (bh.remove(), self.refresh()), yes="Remove")
+        load = self.row("Hole file", W.button("Load…", pick, "seg", help=(
+            "Picks a hole file (.json) from the job folder or a USB stick and uses it.")),
+            "Holes in the bed for hold-down screws, in machine coordinates. Shown on the Run "
+            "screen; tap one there to mark a screw or drill it.")
+        rm = self.row("Remove the hole file", W.button("Remove", remove, "seg", help=(
+            "Stops using the hole file (asks first).")))
+        self._refreshers.append(lambda: rm.set_sensitive(bh.map() is not None or bool(bh.error)))
+        z0 = self.row("Z0 is on", self.choice(
+            [("Stock top", "stock"), ("Bed", "bed")], lambda: st.get("bedholes_z0"),
+            lambda v: st.set("bedholes_z0", v) and None, segmented=True),
+            "Screw heads sit on the workpiece. With Z0 on the bed, gDeck needs the stock "
+            "thickness to know where they are.")
+        thick = self.row("Stock thickness", self.value_button(
+            lambda: self.ed.fmt_len(st.get("bedholes_stock_thickness")),
+            "Stock thickness", "Thickness of the workpiece ({unit}), used when Z0 is on the bed.",
+            lambda v: st.set("bedholes_stock_thickness", self.ed.to_mm(float(v))) and None,
+            negative=False), "Only when Z0 is on the bed")
+        self._refreshers.append(lambda: thick.set_sensitive(st.get("bedholes_z0") == "bed"))
+        return [load, status, rm, z0, thick]
 
     def _parameters(self):
         """The parameter table (comm/params.py): numbers that were fixed in the code, one row each,

@@ -35,6 +35,7 @@ from .motor_alarm import MotorAlarmSettle  # noqa: E402
 from comm import controllers  # noqa: E402
 
 from . import features  # noqa: E402
+from . import startup  # noqa: E402
 from . import widgets as W
 from .help import COMMON  # noqa: E402
 from .files import logic as F  # noqa: E402
@@ -316,9 +317,16 @@ class App:
             hint = "Only available once the machine is homed%s. " % (
                 "" if why == "Home first" else " and idle (now: %s)" % why) + hint
         v.pack_start(W.label(hint, "hint", wrap=True), False, False, 0)
+        # Launcher turned off in Setup: show it once at the next start (default off, not kept).
+        once = None
+        if startup.offer_once(self.store):
+            once = Gtk.CheckButton(label="Show the launcher at the next start")
+            v.pack_start(once, False, False, 0)
+            v.pack_start(W.label("To choose other software at power-on, this time only.", "hint",
+                                 wrap=True), False, False, 0)
         v.pack_start(self.popups._buttons(
             ("Cancel", self.popups.close, (), COMMON["cancel"]),
-            ("Shut down", self._shutdown, ("yes",),
+            ("Shut down", lambda: self._shutdown(bool(once and once.get_active())), ("yes",),
              "Shuts the touchscreen computer down safely (parking first if ticked). Wait until "
              "the screen goes dark before switching the machine off.")), False, False, 0)
         self.popups._show(v)
@@ -560,17 +568,21 @@ class App:
     def _will_park(self):
         return bool(self.store.get("park_before_power_off")) and not self.panel.park_unavailable()
 
-    def _shutdown(self):
+    def _shutdown(self, launcher_once=False):
         """Exit > Shut down: the computer's power-off command (host profile's SHUTDOWN), parking
         near home first when the Exit checkbox is on and the machine is
         homed. A park that fails still shuts down (after a short note); it isn't remembered as
         parked, so the next homing is the normal one. Stop on the Parking card stops the move and
-        shuts nothing down."""
+        shuts nothing down. launcher_once: Exit's "Show the launcher at the next start" (asked for
+        only when the shutdown really runs)."""
         self.popups.close()
         verb = "Shut down"
         cmd = list(host.current().SHUTDOWN)
 
         def run():
+            if launcher_once and not startup.request_once(self.store.dir):
+                print("%s gdeck: could not ask for the launcher at the next start"
+                      % time.strftime("%F %T"), flush=True)
             if self.fake:
                 print("(fake controller: not running %s)" % " ".join(cmd), flush=True)
             else:
@@ -814,6 +826,8 @@ class App:
     def _rotation_cleared(self):
         """The stock rotation ended because the X / Y work offset changed: say so once."""
         rot = self.panel.rotation
+        if self.autohome.counting or (self.autohome.wanted() and self.autohome.ready()):
+            return                       # auto-home first: the notice waits (owner, 2026-12-18)
         if rot.last_cleared and self.popups.current is None:
             self.popups.message("Stock rotation cleared", rot.last_cleared + " The stock rotation "
                                 "belongs to the old zero, so jobs run as in the file again. "

@@ -8,7 +8,8 @@ workpiece face (to the travel limit), back 2, fine 2.5, G10 L20 sets the axis so
 chosen corner of the workpiece; then the same for Y. Every run ends by raising Z to probe.safe_z (10 mm)
 above the top of what was touched: Z zero on a workpiece, the block's top on a block (owner,
 2026-12-14: a 15 mm block put Z zero + 10 below the bit, so nothing lifted). Never lowering it, and
-not past the travel limit. X, Y and Z then moves over the new X0 Y0 at that height.
+not past the travel limit. X, Y and Z then moves at that height over the corner of the faces it
+touched: X0 Y0 on a workpiece, the block's inner corner (its tip) on a block.
 plan() holds the geometry.
 The distances above are the defaults of Setup > Parameters > Probing (comm.params, "probe.*").
 
@@ -426,16 +427,19 @@ class Probing(Routine):
                 return
             self.state = "GO_ZERO"
         elif st == "GO_ZERO":
-            # X, Y and Z: over the new X0 Y0 at the raised height (owner, 2026-12-17). Machine
-            # X / Y of work zero from where each touch set it, so no wait for the new offsets.
+            # X, Y and Z: at the raised height over the corner of the touched faces: X0 Y0 on a
+            # workpiece, the block's tip (work x_dim, y_dim into the workpiece) on a block (owner,
+            # 2026-12-20). Machine X / Y of work zero from where each touch set it, so no wait
+            # for the new offsets.
             if self.mode != "XYZ" or "X" not in self.touches or "Y" not in self.touches:
                 self.finish(True, "Probing complete")
                 return
-            self.status = "Moving to X0 Y0"
-            self.move_to(round(self.touches["X"][0] - self.results["X"], 3),
-                         round(self.touches["Y"][1] - self.results["Y"], 3), self.end_z, mp[3])
+            self.status = "Moving over the block" if self.source == "block" else "Moving to X0 Y0"
+            self.move_to(round(self.touches["X"][0] - self.results["X"] - p["dx"] * p["x_dim"], 3),
+                         round(self.touches["Y"][1] - self.results["Y"] - p["dy"] * p["y_dim"], 3),
+                         self.end_z, mp[3])
             self.state = "WAIT_ZERO"
-            self.set_timeout(move_s, "Failed to move to X0 Y0")
+            self.set_timeout(move_s, "Failed to move over the corner")
         elif st == "WAIT_ZERO":
             if self.steppers_running:
                 return

@@ -46,6 +46,13 @@ When you load a file, gDeck compares it with the machine's travel, using your wo
 length. If the job doesn't fit, gDeck names the axis, shows how far past the end it goes, and doesn't
 let the job start.
 
+### Keep the bit clear of your hold-down screws
+
+If your bed has threaded holes, gDeck can draw them in the 3D preview. Tap a hole to mark a screw, and
+gDeck checks the loaded job against the screw heads, using each bit's size, and warns you before the job
+starts. You can also tap a hole to create a job that drills or bores it. For the hole file format, see
+[Bed holes](docs/bed-holes.md).
+
 ### Finish a cut that didn't go all the way through
 
 **Deeper final pass** creates a file that repeats only the lowest pass, deeper by the amount you enter.
@@ -165,7 +172,8 @@ python3 -m ui.app --fake --no-web --scale 0.4 --settings-dir /tmp/gdeck
 ## Install on an Onefinity Redline
 
 gDeck installs next to the stock RTS-X app and doesn't change it. When the touchscreen starts, you
-choose which app to run, and you can remove gDeck from the same screen. For the steps, see
+choose which app to run, and you can remove gDeck from the same screen. A setting lets you skip the
+choice and start gDeck right away. For the steps, see
 [Build and install gDeck](docs/install.md).
 
 RealTime CNC's software isn't included. To build the installer, you need your own copy of the official
