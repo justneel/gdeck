@@ -21,11 +21,11 @@ is the Onefinity with the Redline controller. See [Supported controllers](#suppo
 Many hobby CNC apps leave out these features, or need macros, add-ons, or a custom post processor to
 get them. In gDeck, they're built in.
 
-### Cut crooked stock without squaring it
+### Account for workpiece alignment
 
-Touch two points along any edge of the workpiece. gDeck measures the angle and turns the whole job to
-match, including the preview and the travel check. You don't need to realign the board or change the
-file.
+Your workpiece doesn't need to sit square on the table. Touch two points along any edge, and gDeck measures the angle and turns the whole job to
+match, including the preview and the travel check. You don't need to reposition the workpiece or
+change the file.
 
 ### See how hard the spindle worked
 
@@ -35,7 +35,7 @@ can raise the bit and stop the spindle. When you resume, the spindle returns to 
 goes back into the cut. These features need a spindle that reports its load.
 
 <p align="center">
-  <img src="docs/img/stock-rotation.png" width="31%" alt="Measured stock angle of 1.2 degrees">
+  <img src="docs/img/stock-rotation.png" width="31%" alt="Measured workpiece angle of 1.2 degrees">
   <img src="docs/img/spindle-load.png" width="31%" alt="Toolpath colored by spindle load">
   <img src="docs/img/travel-check.png" width="31%" alt="Warning that a job leaves the machine's travel">
 </p>

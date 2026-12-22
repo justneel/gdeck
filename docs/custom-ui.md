@@ -298,7 +298,7 @@ least 3 mm wider than the bit. Tool diameter is optional (only the reported diam
 Result: "Hole center set as X0 Y0. Diameter X …, Y …". Fake controller only (`round_hole()` in
 `comm/tests/test_routines.py` simulates a round hole); air-cut test first.
 
-**Stock rotation** (2026-12-16, owner's design after a look at Centroid ProbeApp, Mach4, UCCNC,
+**Account for workpiece alignment** (labeled "Stock rotation" in the app; 2026-12-16, owner's design after a look at Centroid ProbeApp, Mach4, UCCNC,
 ioSender, PathPilot): a "Stock rotation" strip under the Probe button shows the angle (or None)
 with Clear and **Measure…**. Measure swaps the top panel for a guided measurement: four named
 edge buttons around a picture (back / front edge = Y touches, left / right = X touches, so wide
