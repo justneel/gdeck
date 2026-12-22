@@ -161,17 +161,19 @@ On the stock firmware, homing, probing, tool setting and manual tool changes run
 the controller in a system mode (`0x0A`), moves it step by step (`0x25` move to machine position, `0x20` move by a
 distance) and reads back STEPPERS_STARTED / STOPPED, probe and tool setter status codes, home
 switches (`0xBF`) and machine position (`0xD8`), with a timeout per step.
-The modules:
 
 | Module | Notes |
 | --- | --- |
-| `homing.py` | Z, X, Y (A); switch hardware checks switches, stepper hardware the homed flag; adds per-move timeouts |
 | `probing.py` | Z / XYZ from any corner, block or workpiece; no rotary modes |
 | `hole.py` | Hole center: X, Y, X wall touches inside a hole, sets X0 Y0 at its center |
 | `rod.py` | Rod center from the outside: touches the top, then X, Y, X sides; sets X0 Y0 at its center |
 | `center.py` | Center from points marked by hand: circle fit, and setting X0 Y0 there without moving |
 | `toolset.py` | tool length (0x52) or spindle reference (0x77, keeps work Z) |
 | `toolchange.py` | two user waits (`waiting`: clear / change); skips measuring without a tool setter |
+
+Homing isn't here: each controller has its own (`machine.homing_routine()`). On stock it's
+`comm/controllers/rts/homing.py`: Z, X, Y (A), where switch hardware checks the
+switches and stepper hardware the homed flag, with a timeout per move. grblHAL homes itself (`$H`).
 
 **They speak G-code** (2026-11-30), like the rest of gDeck: `Machine.routine_gcode(line)` with
 `G53 G0/G1` (machine-position moves), `G91 G0/G1` (relative), `G38.3` (probing; the routine picks
