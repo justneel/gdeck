@@ -1,4 +1,4 @@
-# Web interface v2 (2026-11-25, built; fake controller only)
+# Web interface v2 (built 2026-11-25)
 
 Forum requests (Home Assistant patch for RTS-X, "remote UI needs a kill switch", file manager
 asks) and the owner's "more robust web interface". Today `ui/web/server.py` is **upload only**

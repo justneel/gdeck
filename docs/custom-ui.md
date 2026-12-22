@@ -5,8 +5,9 @@ Pi's system Python 3.11 (no extra packages), full screen, portrait 1080×1920. T
 only through `comm/` (`docs/comm-layer.md`).
 
 Status 2026-11-15: all six screens built (Machine, Run, Probe, Files, Tools, Setup), plus homing,
-macros, gamepad jogging and a web upload page. Tested headless and rendered offscreen against the
-fake controller only; **nothing has run on the Pi or the machine yet**.
+macros, gamepad jogging and a web upload page. In use on the owner's machine since 2026-11-23
+(connecting, homing, jogging, jobs, tool changes); what has been checked there, feature by feature,
+is in `docs/test-status.md`. "Fake controller only" below dates from when each part was written.
 
 ```
 ui/
@@ -485,7 +486,8 @@ moves during a job or routine); letting go or unplugging the pad stops.
 
 ## Unverified (needs the machine)
 
-Everything above runs against `comm/controllers/rts/fake.py` only. In particular:
+Written before the first runs on the machine; `docs/test-status.md` has what was checked since. To
+confirm there:
 
 - **Homing, probing, the tool setter and tool changes move the machine on their own. Air-cut test
   each with the spindle unplugged, hand on the E-stop.** Which IDENT hardware type the Redline

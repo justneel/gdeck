@@ -1,8 +1,9 @@
 # Communication layer (`comm/`)
 
 What our custom UI uses to talk to the controller. Python 3.11 stdlib only (the Pi's system Python;
-no pyserial, so the link uses termios). Status 2026-11-14: built and tested against a fake controller
-(`comm/controllers/rts/fake.py`); **not run against the real controller yet**.
+no pyserial, so the link uses termios). It drives the owner's real controller (stock firmware since
+2026-11-23); the automated tests use a fake one (`comm/controllers/rts/fake.py`). What has been
+checked on the machine is in `docs/test-status.md`.
 
 ## Layout (2026-12-01)
 
