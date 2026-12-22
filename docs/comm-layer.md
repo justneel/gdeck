@@ -121,7 +121,8 @@ line that only reads parameters set by earlier run-time lines resolves without w
 lines can't be drill cycles or run under G52. A resolve error stops the job (cycle stop + abort,
 `error` event with `code=None`). MDI keeps its own parameters (`GcodeLayer.mdi_params`).
 
-Planned: G92 / G92.1 (owner reports firmware G92 doesn't work), G38.2 probing (Pi-driven), G43 tool length, O-word subroutines / loops / if (`ngc.py` refuses them).
+Planned: G92 / G92.1 (owner reports firmware G92 doesn't work), G38.2 probing (Pi-driven), G43
+tool length, O-word subroutines / loops / if (`ngc.py` refuses them).
 
 ## Controller settings
 
@@ -157,9 +158,9 @@ runs. Decoding: `docs/protocol.md`. Events: `offsets`, `homed`, `done` (`job=` '
 
 ## Pi-driven routines (`comm/routines/`)
 
-On the stock firmware, homing, probing, tool setting and manual tool changes run on the Pi: gDeck puts
-the controller in a system mode (`0x0A`), moves it step by step (`0x25` move to machine position, `0x20` move by a
-distance) and reads back STEPPERS_STARTED / STOPPED, probe and tool setter status codes, home
+On the stock firmware, homing, probing, tool setting and manual tool changes run on the Pi: gDeck
+puts the controller in a system mode (`0x0A`), moves it step by step (`0x25` move to machine position,
+`0x20` move by a distance) and reads back STEPPERS_STARTED / STOPPED, probe and tool setter status codes, home
 switches (`0xBF`) and machine position (`0xD8`), with a timeout per step.
 
 | Module | Notes |
