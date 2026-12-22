@@ -39,7 +39,7 @@ class Protocol(unittest.TestCase):
         self.assertTrue(st["spindle_on"])
 
     def test_status_lite_from_capture(self):
-        # Real payloads, USB capture 2026-11-16 (docs/protocol.md "Seen in a USB capture").
+        # Real payloads, USB capture 2026-11-16 (docs/protocol.md).
         seek = bytes.fromhex("0805 00000000 00000000 3d0ae7bf 00000000 00c02845 0020ee45 00")
         st = P.decode_status_lite(seek)                       # Z homing seek (0x20)
         self.assertEqual((st["state"], st["sysmode"]), (P.MachState.SYSTEM_CTRL, P.SysMode.JOG_DISTANCE))

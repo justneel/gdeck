@@ -206,7 +206,8 @@ system mode (`0x0B`). `Machine.abort()` aborts it. All of them move the machine:
   clears it (emits `m0_resume`). TODO(hw): the real controller's state at M0 (RTS-X expects STARVED
   or HOLD) and that PAUSE_STARTED comes for streamed lines.
 - `spindle["load"]`: % from SPINDLE_CURRENT (`0xD3`) bytes 2-3 (|torque| / 10, as RTS-X).
-- G-code layer: `T3 M6` is sent as `T3` then `M6`; the last F word is re-sent after an M6 (RTS-X does this); `comm/gcode/toolpath.py` builds the preview / size / time estimate.
+- G-code layer: `T3 M6` is sent as `T3` then `M6`; the last F word is re-sent after an M6 (RTS-X
+  does this); `comm/gcode/toolpath.py` builds the preview / size / time estimate.
 
 ## Unverified (TODO(hw) in the code)
 
@@ -220,9 +221,8 @@ system mode (`0x0B`). `Machine.abort()` aborts it. All of them move the machine:
 
 `comm/controllers/grblhal/` is grblHAL on any board and knows no board: no USB IDs, outputs from
 aux port 0, faulted motors from grblHAL's `$SDS` (`[MOTORFAULT:…]`). It isn't in the registry by
-itself (no generic board tried yet). `comm/controllers/rtsce/`
-(setting value `rtsce`) is RealTime's RTS-CE: its dialect without NGC (gDeck works out `#` lines, as
-on stock), the tool setter as grblHAL probe `P1` (from `$I`'s `PROBES=`, generic), outputs from aux
+itself (no generic board tried yet). `comm/controllers/rtsce/` (setting value `rtsce`) is
+RealTime's RTS-CE: its dialect without NGC (gDeck works out `#` lines, as on stock), the tool setter as grblHAL probe `P1` (from `$I`'s `PROBES=`, generic), outputs from aux
 port 0, a `$I` check for `[PLUGIN:RTS-CE …]` and its `$RTS` report. `GrblMachine` has the same interface as `Machine` (the
 setting Setup → Preferences → Controller firmware picks one at connect). Text protocol with Grbl
 character-counting streaming, real-time bytes for hold / resume / overrides / jog cancel, and the

@@ -9,7 +9,7 @@ import copy
 import json
 import os
 
-from comm.controllers import DEFAULT as DEFAULT_CONTROLLER, RENAMED as RENAMED_CONTROLLERS
+from comm.controllers import CONTROLLERS, DEFAULT as DEFAULT_CONTROLLER
 
 AXES = "XYZA"
 
@@ -263,9 +263,8 @@ class Store:
         if data.pop("_imported_from", None) and "machine_set_up" not in data:
             data["machine_set_up"] = True
         data.pop("_imported_mtime", None)
-        fw = data.get("controller_firmware")
-        if fw in RENAMED_CONTROLLERS:
-            data["controller_firmware"] = RENAMED_CONTROLLERS[fw]
+        if data.get("controller_firmware", DEFAULT_CONTROLLER) not in CONTROLLERS:
+            data["controller_firmware"] = DEFAULT_CONTROLLER      # a controller gDeck no longer has
         for k, v in data.items():
             if k not in SCHEMA or k in NOT_PERSISTED:
                 continue

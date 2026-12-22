@@ -2,8 +2,8 @@
 """DfuSe client (comm/controllers/dfu.py) against a simulated STM32 ROM DFU bootloader, and firmware
 detection / stock image checks (comm/controllers/firmware.py): python3 comm/tests/test_dfu.py
 
-Optional real-data check (skipped when absent; RealTime's files are never in the repo):
-  a stock flash backup and RTS-X's fw/RTS-1.bin under work/
+Optional real-data check (skipped when absent; RealTime's files are never in the repo): set
+GDECK_STOCK_BACKUP to a stock flash backup and GDECK_RTSX_FW to the matching RTS-X's fw/RTS-1.bin.
 """
 import os
 import struct
@@ -18,8 +18,8 @@ from comm.controllers import dfu, firmware as F                  # noqa: E402
 from comm.controllers.rts.fake import FakeController                 # noqa: E402
 from comm.controllers.rtsce.fake import FakeRtsce as FakeGrbl  # noqa: E402
 
-BACKUP = os.path.join(ROOT, "work", "stock-flash.bin")
-APP = os.path.join(ROOT, "work", "1.6.3", "unpacked", "RTS1", "_internal", "fw", "RTS-1.bin")
+BACKUP = os.environ.get("GDECK_STOCK_BACKUP", F.STOCK_BACKUP)
+APP = os.environ.get("GDECK_RTSX_FW", F.RTSX_FIRMWARE)
 
 
 class FakeRomDfu:
@@ -137,7 +137,7 @@ class Images(unittest.TestCase):
             F.stock_image(fake_boot(), bytes(app))                    # CRC mismatch
         self.assertEqual(F.app_version(fake_app((1, 7, 11))), (1, 7, 11))
 
-    @unittest.skipUnless(os.path.exists(BACKUP) and os.path.exists(APP), "no stock backup / RTS-X files")
+    @unittest.skipUnless(os.path.exists(BACKUP) and os.path.exists(APP), "no stock backup / RTS-X firmware file")
     def test_real_image_equals_the_factory_flash(self):
         with open(BACKUP, "rb") as f, open(APP, "rb") as g:
             backup, app = f.read(), g.read()
@@ -213,9 +213,10 @@ GRBL = None
 
 
 def fake_grbl_image(size=0x20000):
-    img = bytearray(b"\x00" * size)                     # PlatformIO pads sector 1 with zeros
+    img = bytearray(b"\x01" * size)
     struct.pack_into("<II", img, 0, 0x20010000, 0x08008001)
     img[0x9000:0x9000 + 18] = b"[FIRMWARE:grblHAL]"
+    img[0xA000:0xA000 + 11] = b"rts-ce-rts2"
     return bytes(img)
 
 
@@ -293,17 +294,14 @@ class Install(unittest.TestCase):
         self.assertTrue(reset & 1 and 0x0800C400 <= reset < 0x0800C400 + len(F.dfu_jump.CODE))
 
     def test_rtsce_image_kept_as_built(self):
-        img = bytearray(fake_grbl_image())
-        img[0x4000:0x4010] = b"\x01" * 16                  # RTS-CE has code in sector 1
-        img += b"[RTS:board=RTS-2,image=rts-ce-rts2,board_ok="
-        self.assertEqual(F.check_grblhal(bytes(img)), bytes(img))
-        rts1 = bytes(img).replace(b"rts-ce-rts2", b"rts-ce-rts1")
-        with self.assertRaises(F.FirmwareError):
-            F.check_grblhal(rts1)
+        img = fake_grbl_image()
+        self.assertEqual(F.check_grblhal(img), img)
+        with self.assertRaisesRegex(F.FirmwareError, "RTS-1"):
+            F.check_grblhal(img.replace(b"rts-ce-rts2", b"rts-ce-rts1"))
+        with self.assertRaisesRegex(F.FirmwareError, "isn't RTS-CE"):
+            F.check_grblhal(img.replace(b"rts-ce-rts2", b"some-other-"))
 
-    def test_grblhal_image_checks_and_clears_the_settings_sector(self):
-        img = F.check_grblhal(fake_grbl_image())
-        self.assertEqual(set(img[0x4000:0x8000]), {0xFF})
+    def test_bad_grblhal_images_refused(self):
         for bad in (b"\x00" * 100, fake_grbl_image().replace(b"[FIRMWARE:grblHAL]", b"[FIRMWARE:other ]"),
                     fake_boot() + fake_app()):
             with self.assertRaises(F.FirmwareError):

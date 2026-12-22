@@ -4,7 +4,7 @@ What $I says about the build:
   - EXPR in [NEWOPT:] (NGC expressions compiled in, the owner's build): the G-code layer switches
     to the dialect with ngc on, so #parameters / expressions / O-codes go to the controller as
     written instead of being worked out by gDeck.
-  - a version with "-gdeck" (github.com/justneel/rts-ce, 1.0.0-gdeck1 on): the RTS-2's servo
+  - a version with "-gdeck" (RTS-CE plus gDeck's additions): the RTS-2's servo
     driver alarms raise alarm 17 and $SDS names the driver, so motor faults are asked for as on
     generic grblHAL. RealTime's 1.0.0 doesn't read those inputs: no query (its $SDS only errors).
 """

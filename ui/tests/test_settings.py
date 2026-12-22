@@ -69,6 +69,13 @@ class Wire(unittest.TestCase):
         st.set("controller_firmware", "rtsce")
         self.assertEqual(Store(d).get("controller_firmware"), "rtsce")
 
+    def test_unknown_controller_becomes_the_default(self):
+        """A saved controller this version doesn't have (removed or misspelled) falls back to stock."""
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "settings.json"), "w") as f:
+            json.dump({"controller_firmware": "no-such-controller"}, f)
+        self.assertEqual(Store(d).get("controller_firmware"), "stock")
+
     def test_file_checks_follow_the_selected_controller(self):
         """The same file can pass on one controller and fail on another: every check goes through
         the selected controller's G-code layer (ui/controller.py)."""
@@ -81,7 +88,7 @@ class Wire(unittest.TestCase):
         grbl = gcode_layer(st).translate_program(prog, ModalState())
         self.assertFalse(stock.ok)
         self.assertTrue(grbl.ok, grbl.errors)
-        self.assertEqual(gcode_layer(st).dialect.firmware, "grblHAL")
+        self.assertEqual(gcode_layer(st).dialect.firmware, "RTS-CE 1.0.0")
 
     def test_modify_setting_matches_rtsx(self):
         # RTS-X: bytearray([130, num, axis]) + struct.pack('i'|'f', value), framed
@@ -218,7 +225,7 @@ class ConnectPlan(unittest.TestCase):
         lines, block, note = connect.plan(self.store, self.controllers.get("rtsce"))
         self.assertIsNone(block)
         self.assertIn("$101=200", lines)
-        self.assertIn("grblHAL set-up", note)
+        self.assertIn("RTS-CE set-up", note)
 
 
 class Edits(unittest.TestCase):

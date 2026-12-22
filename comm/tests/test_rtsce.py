@@ -58,7 +58,7 @@ class Package(unittest.TestCase):
 
 
 class GdeckBuild(unittest.TestCase):
-    """The owner's build (github.com/justneel/rts-ce, 1.0.0-gdeck1): NGC expressions and servo
+    """RTS-CE with gDeck's additions (1.0.0-gdeck1): NGC expressions and servo
     driver alarms."""
 
     def test_expr_switches_to_controller_ngc(self):
@@ -270,7 +270,7 @@ class GenericGrblhal(unittest.TestCase):
         clock = Clock()
         events = []
         m = grblhal.machine_class()(fake, clock=clock,
-                                         on_event=lambda k, **i: events.append((k, i)))
+                                    on_event=lambda k, **i: events.append((k, i)))
         m.start()
         run(m, clock, 5)
         self.assertIsNone(m.probes)

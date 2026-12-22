@@ -7,21 +7,26 @@
 #   tools/pi.sh shot [out.png]    screenshot of the touchscreen, copied back (default work/pi-screen.png)
 #   tools/pi.sh log [n]           last n lines of launcher.log
 #   tools/pi.sh fw-stage <bin>    copy a firmware image to ~/.config/gdeck/firmware/grblhal.bin and the
-#                                 stock flash backup (from work/) if missing
+#                                 stock flash backup (STOCK_FLASH) if missing
 #   tools/pi.sh fw-install        flag install_grblhal and restart gDeck: launch.sh flashes before the
 #                                 selector (stock -> RealTime's bootloader -> jump image -> ROM DFU, or a
 #                                 controller already in ROM DFU after SW1), see docs/install.md
 #   tools/pi.sh ssh <command>     anything else on the Pi
 #
-# Set PI=user@host to the Pi's address.
+# The Pi's address: PI=user@host, or a line PI=user@host in tools/pi.local (git-ignored), which can
+# also set STOCK_FLASH, the stock flash backup fw-stage copies (default work/stock-flash.bin).
 # Where gDeck lives on the Pi depends on how it was installed:
 #   --install=rtcnc       ~/rtcnc/gdeck (the injector update file, inside RealTime's folder)
 #   --install=standalone  ~/gdeck (gDeck separate from rtcnc/)
 # Without the flag (or GDECK_INSTALL=...), the Pi is asked: ~/rtcnc/gdeck if it exists, else ~/gdeck.
 # The flag goes first: tools/pi.sh --install=standalone deploy
 set -euo pipefail
-PI=${PI:?set PI=user@host}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+ENV_PI=${PI:-}
+if [ -f "$ROOT/tools/pi.local" ]; then . "$ROOT/tools/pi.local"; fi
+PI=${ENV_PI:-${PI:-}}
+STOCK_FLASH=${STOCK_FLASH:-$ROOT/work/stock-flash.bin}
+case "${1:-}" in ""|-h|--help) ;; *) : "${PI:?set PI=user@host, or put it in tools/pi.local}" ;; esac
 SSH=(ssh -o ConnectTimeout=8 -o BatchMode=yes "$PI")
 
 INSTALL=${GDECK_INSTALL:-}
@@ -105,7 +110,7 @@ case "${1:-}" in
         "${SSH[@]}" 'mkdir -p ~/.config/gdeck/firmware'
         scp -q -o BatchMode=yes "$bin" "$PI:.config/gdeck/firmware/grblhal.bin"
         if ! "${SSH[@]}" 'test -s ~/.config/gdeck/firmware/stock-flash.bin'; then
-            scp -q -o BatchMode=yes "$ROOT/work/stock-flash.bin" "$PI:.config/gdeck/firmware/stock-flash.bin"
+            scp -q -o BatchMode=yes "$STOCK_FLASH" "$PI:.config/gdeck/firmware/stock-flash.bin"
             echo "stock flash backup copied"
         fi
         "${SSH[@]}" 'cd ~/'"$G"' && python3 -c "
@@ -119,5 +124,5 @@ F.check_grblhal(img); print(\"firmware staged and checked:\", len(img), \"bytes\
         echo "flag set; gDeck has to exit for launch.sh to run the install"
         restart_gdeck ;;
     ssh) shift; "${SSH[@]}" "$*" ;;
-    *) sed -n '2,20p' "$0"; exit 2 ;;
+    *) sed -n '2,22p' "$0"; exit 2 ;;
 esac

@@ -159,7 +159,6 @@ def restore_stock(image, port=None, progress=None, timeout=15.0, sleep=time.slee
 # way as ever (SW1 + USB); installing is refused unless the way back (stock backup) is in order.
 
 JUMP_BLOCK = 0x4000                          # the bootloader writes 16 KB blocks
-SECTOR1 = (0x4000, 0x8000)                   # grblHAL's settings sector (old bootloader code on stock)
 
 
 def jump_image():
@@ -176,9 +175,8 @@ def jump_image():
 
 
 def check_grblhal(image):
-    """A grblHAL build as written at 0x08000000. One that keeps
-    its settings in flash: sector 1 (its settings) is set to 0xFF: on stock it holds the old bootloader's code, and the
-    PlatformIO build pads it with zeros. RTS-CE (rts-ce-rts2.bin): unchanged, its settings are in the EEPROM and sector 1 is code."""
+    """The grblHAL image to write at 0x08000000, unchanged: RTS-CE for the RTS-2 (rts-ce-rts2.bin),
+    the only grblHAL firmware gDeck supports on this controller."""
     if not 0x8000 < len(image) <= dfu.FLASH_SIZE:
         raise FirmwareError("the grblHAL image has an odd size (%d bytes)" % len(image))
     sp, reset = struct.unpack_from("<II", image, 0)
@@ -188,13 +186,11 @@ def check_grblhal(image):
         raise FirmwareError("that is RealTime's flash, not a grblHAL image")
     if b"[FIRMWARE:grblHAL]" not in image:
         raise FirmwareError("the image isn't a grblHAL build")
-    if b"rts-ce-rts1" in image and b"rts-ce-rts2" not in image:
-        raise FirmwareError("that is RTS-CE for the RTS-1; this controller needs rts-ce-rts2.bin")
-    if b"rts-ce-rts2" in image:
-        # RTS-CE keeps its settings in the I2C EEPROM and has program code in sector 1: as built.
-        return image
-    a, b = SECTOR1
-    return image[:a] + b"\xFF" * (b - a) + image[b:]
+    if b"rts-ce-rts2" not in image:
+        if b"rts-ce-rts1" in image:
+            raise FirmwareError("that is RTS-CE for the RTS-1; this controller needs rts-ce-rts2.bin")
+        raise FirmwareError("the image isn't RTS-CE for the RTS-2 (rts-ce-rts2.bin)")
+    return image
 
 
 def _reply(link, good, bad, timeout, sleep):
@@ -216,9 +212,8 @@ def _drain(link):
 
 
 def flash_through_bootloader(link, image, progress=None, sleep=time.sleep):
-    """RTS-X's own flashing sequence: erase the app area, blank check,
-    then 16 KB blocks with *A <addr> / *P <data>, the same with *V to verify; *J then starts the
-    image. `image` goes to 0x0800C000 and is a multiple of 16 KB. Answers are '*' + a letter,
+    """The bootloader's update sequence: erase the app area, blank check, then 16 KB blocks with
+    *A <addr> / *P <data>, the same with *V to verify; *J then starts the image. `image` goes to 0x0800C000 and is a multiple of 16 KB. Answers are '*' + a letter,
     upper case for success (the blank check too: *B = blank), 2 s timeouts like RTS-X (erase longer)."""
     progress = progress or (lambda *a: None)
     if len(image) % JUMP_BLOCK:

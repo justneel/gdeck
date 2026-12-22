@@ -1,7 +1,6 @@
 """grblHAL on any board: Grbl text protocol, G-code run natively. Nothing here knows a board:
 a board's extras (its USB IDs, spindles, outputs, own $ commands) go in its own package that
-builds on this one. Not in the registry by
-itself yet: no generic grblHAL board has been tried."""
+builds on this one. Not in the registry by itself yet: no generic grblHAL board has been tried."""
 NAME = "grblhal"
 SLOW_HOME_FROM_PARK = "time"   # homing_routine(slow_only=True): $H at the slow speed, stopped after a time limit
 LABEL = "grblHAL"

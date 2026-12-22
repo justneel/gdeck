@@ -8,6 +8,10 @@ _internal/
 dis/
 work/
 
+# Private notes and settings of one computer
+CLAUDE.local.md
+tools/pi.local
+
 # Python / misc
 __pycache__/
 *.pyc

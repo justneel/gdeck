@@ -32,7 +32,6 @@ CONTROLLERS = ("stock", "rtsce")
 _PACKAGES = {"stock": "rts", "rtsce": "rtsce"}
 # comm/controllers/grblhal/ is generic grblHAL, the base for rtsce (RealTime's RTS-CE);
 # add it here to offer it by itself.
-RENAMED = {}      # old setting value -> new one
 DEFAULT = "stock"
 
 

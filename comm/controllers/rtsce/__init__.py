@@ -3,8 +3,8 @@
 (comm/controllers/grblhal/) plus what this firmware does its own way:
 
   - its dialect: no #parameters / expressions on the controller (built without NGC), so gDeck
-    works them out as on stock; no M7, M67, M68. A build reporting EXPR (the owner's
-    1.0.0-gdeck1, github.com/justneel/rts-ce) runs them itself: the layer switches at connect
+    works them out as on stock; no M7, M67, M68. A build reporting EXPR (e.g. a
+    build made with NGC on) runs them itself: the layer switches at connect
   - the tool setter is its own grblHAL probe: G38 ... P1 (GrblMachine picks it from $I's PROBES=)
   - OUT0-OUT3 are aux outputs P0-P3
   - $RTS board report; no servo driver alarms in RealTime's 1.0.0 (so no motor errors to show);
