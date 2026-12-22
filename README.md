@@ -137,8 +137,6 @@ for a tool change, or switch an output while no job is running.
 - About 45 adjustable parameters for probing, homing, drilling, and time limits.
 - Help for any button when you press and hold it.
 
-For more detail and the test status of each feature, see the [feature list](docs/features.md).
-
 ## Supported controllers
 
 | Controller firmware | Status |
@@ -173,10 +171,6 @@ choose which app to run, and you can remove gDeck from the same screen. For the 
 RealTime CNC's software isn't included. To build the installer, you need your own copy of the official
 RTS-X update file, or the `RTS1` folder from your machine.
 
-> **Warning:** gDeck moves real machinery. Before your first cut, and after you change a motion setting,
-> run an air cut with the spindle unplugged and keep the E-stop within reach. The **Hold** and **Abort**
-> buttons don't replace an E-stop.
-
 ## Learn more
 
 | Topic | Where to look |
@@ -186,5 +180,10 @@ RTS-X update file, or the `RTS1` folder from your machine.
 | Controller packages and G-code translation | [`docs/comm-layer.md`](docs/comm-layer.md) |
 | Startup selector and installer | [`launcher/README.md`](launcher/README.md) |
 | Redline USB protocol | [`docs/protocol.md`](docs/protocol.md) |
+
+## Disclaimer
+
+gDeck is experimental software. Use it at your own risk. The author isn't liable for any damages that
+result from its use.
 
 gDeck is an independent project. It isn't affiliated with or endorsed by Onefinity or RealTime CNC.
