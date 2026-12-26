@@ -265,6 +265,8 @@ class ThreadedAppTests(unittest.TestCase):
         fake.mpos = [300.0, 200.0, -10.0, 0.0]
         fake.offset = [250.0, 180.0, -40.0, 0.0]
         self.fake = fake
+        # the machine hears it with a later status poll, however busy this computer is
+        self.assertTrue(self.loop(lambda: all((self.app.conn.machine.homed or [False])[:3]), 10))
         self.path = os.path.join(os.environ["GDECK_JOB_DIR"], "square.nc")
         with open(self.path, "w") as f:
             f.write("G21 G90\nG0 Z5\nG1 Z-1 F300\n" +

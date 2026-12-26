@@ -31,6 +31,7 @@ from comm import params as PARAMS  # noqa: E402
 from comm import link as L  # noqa: E402
 from comm import state as P  # noqa: E402
 import host  # noqa: E402
+from host.update import updater as U  # noqa: E402
 from .motor_alarm import MotorAlarmSettle  # noqa: E402
 from comm import controllers  # noqa: E402
 
@@ -262,10 +263,12 @@ class App:
         self._pad_watch = None
         self.network = Network()
         self.network.web_port = None
+        self.updater = U.Updater(self.store.dir)
         self.settings = SettingsScreen(self.editor, self.popups, network=self.network,
                                        gamepad=self.gamepad, on_restart=lambda: self.quit(0),
                                        pick_file=lambda title, fn: pick_file(self.popups, title, fn),
-                                       on_setter_setup=self._setter_setup)
+                                       on_setter_setup=self._setter_setup,
+                                       updater=self.updater, busy=self._update_blocked)
         self.setter_wizard = SetterSetup(self.panel, self.store)
         self.setter_screen = SetterSetupScreen(self.setter_wizard, self.panel, self.popups,
                                                on_close=self._setter_closed, tool_text=tool_text)
@@ -580,6 +583,7 @@ class App:
         cmd = list(host.current().SHUTDOWN)
 
         def run():
+            self.updater.confirm()           # shut down by the user: a new version works
             if launcher_once and not startup.request_once(self.store.dir):
                 print("%s gdeck: could not ask for the launcher at the next start"
                       % time.strftime("%F %T"), flush=True)
@@ -652,6 +656,17 @@ class App:
         if self.store.problems:
             self.popups.message("Settings", "Some settings couldn't be read and use defaults:\n"
                                 + "\n".join(self.store.problems[:6]))
+
+        if self.updater.on_trial():          # the first start after an update (ui/run.sh)
+            GLib.timeout_add(U.CONFIRM_S * 1000, lambda: self.updater.confirm() and False)
+        went_back = self.updater.take_result()
+        if went_back:
+            print("%s gdeck: %s" % (time.strftime("%F %T"), went_back), flush=True)
+            self.popups.message("Updates", went_back)
+
+    def _update_blocked(self):
+        """Setup > Updates: no install while the machine does anything or a job is on, held too."""
+        return machine_busy(self.conn.machine) or self.run.running()
 
     def _check_gamepad(self):
         """Hot-plug: open a gamepad when one appears; reads go through a GLib fd watch."""

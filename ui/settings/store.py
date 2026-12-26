@@ -141,6 +141,7 @@ SCHEMA = {
     "mdi_keyboard": ("str", "gcode"),             # MDI typing: 'gcode' keypad | 'full' keyboard
     "auto_power_off": ("bool", True),             # shut down after a while unused (ui/idle.py)
     "auto_power_off_min": ("int", 30),            # ... this many minutes
+    "update_channel": ("str", "stable"),          # Setup > Updates: 'stable' | 'development'
     "show_launcher": ("bool", True),              # launcher at power-on (ui/startup.py; read by it)
     # Which controller package gDeck talks to on the next connect (comm.controllers.CONTROLLERS).
     "controller_firmware": ("str", DEFAULT_CONTROLLER),
@@ -218,6 +219,7 @@ class Store:
         self.values = {k: copy.deepcopy(d) for k, (_kind, d) in SCHEMA.items()}
         self.problems = []                  # what couldn't be read (shown once, logged)
         self._listeners = []
+        self.frozen = False                 # True once an update has settings.json (host/update/)
         if os.path.exists(self.path):
             self._load()
         else:
@@ -281,6 +283,8 @@ class Store:
                 self.problems.append(str(e))
 
     def save(self):
+        if self.frozen:
+            return
         os.makedirs(self.dir, exist_ok=True)
         data = dict(self.values)
         tmp = self.path + ".tmp"

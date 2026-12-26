@@ -1,0 +1,84 @@
+# gDeck's releases (docs/releases.md). Runs the tests, then publishes the package gDeck updates from:
+#   push to main    replaces the package in the "Development" pre-release (tag "development")
+#   tag v1.2.3      a normal release
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: debian:12          # the touchscreen's system: Python 3.11, GTK 3
+    steps:
+      - name: Install Python, GTK and a virtual display
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git python3 python3-gi \
+            python3-gi-cairo gir1.2-gtk-3.0 libusb-1.0-0 fonts-dejavu-core xvfb xauth
+      - uses: actions/checkout@v7
+      - name: Run the tests
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          xvfb-run -a -s "-screen 0 1080x1920x24" tools/run_tests.sh
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Get the tags as they were pushed (with their messages)
+        run: git fetch --force --tags origin
+
+      - name: Publish the stable release
+        if: github.ref_type == 'tag'
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$GITHUB_REF_NAME isn't on main"; exit 1
+          fi
+          python3 tools/build_release.py stable "$GITHUB_REF_NAME" out
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes-file out/notes.md out/gdeck-*.tar.gz out/gdeck.json
+
+      - name: Replace the development release
+        if: github.ref_type == 'branch'
+        run: |
+          # An older commit whose tests finished late must not replace a newer one.
+          old=$(git rev-parse -q --verify 'refs/tags/development^{commit}' || true)
+          if [ -n "$old" ] && [ "$old" != "$GITHUB_SHA" ] \
+              && git merge-base --is-ancestor "$GITHUB_SHA" "$old"; then
+            echo "A newer commit is already published."; exit 0
+          fi
+          python3 tools/build_release.py development out
+          package=$(basename out/gdeck-*.tar.gz)
+          if ! gh release view development >/dev/null 2>&1; then
+            gh release create development --prerelease --target "$GITHUB_SHA" \
+              --title Development --notes-file out/notes.md
+          fi
+          # The package first, then the manifest that names it, then the old packages: a gDeck that
+          # checks in between always finds a manifest and package that belong together.
+          gh release upload development "out/$package" --clobber
+          gh release upload development out/gdeck.json --clobber
+          gh release edit development --prerelease --title Development --notes-file out/notes.md
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/development" -f sha="$GITHUB_SHA" -F force=true
+          gh release view development --json assets --jq '.assets[].name' \
+            | { grep '^gdeck-.*\.tar\.gz$' || true; } | { grep -vxF "$package" || true; } \
+            | while read -r name; do gh release delete-asset development "$name" --yes; done

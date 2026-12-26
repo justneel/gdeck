@@ -157,6 +157,12 @@ for a tool change, or switch an output while no job is running.
 - About 45 adjustable parameters for probing, homing, drilling, and time limits.
 - Help for any button when you press and hold it.
 
+### Update gDeck
+
+- Check for a new version and install it from **Setup** > **Updates**, with the release notes on screen.
+- Choose stable releases or the newest development version.
+- Go back to the version you had before. If a new version doesn't start, gDeck goes back by itself.
+
 ## Supported controllers
 
 | Controller firmware | Status |
@@ -185,7 +191,8 @@ python3 -m ui.app --fake --no-web --scale 0.4 --settings-dir /tmp/gdeck
 ## Install on an Onefinity Redline
 
 There's no installer in this repository yet. gDeck is meant to run next to the stock RTS-X app without
-changing it.
+changing it. After gDeck is installed, it can update itself from the
+[releases](https://github.com/justneel/gdeck/releases).
 
 ## Learn more
 
@@ -195,6 +202,7 @@ changing it.
 | Web page and API | [`docs/web-ui.md`](docs/web-ui.md) |
 | Controller packages and G-code translation | [`docs/comm-layer.md`](docs/comm-layer.md) |
 | Switching the controller firmware | [`docs/controller-firmware.md`](docs/controller-firmware.md) |
+| Releases and updates | [`docs/releases.md`](docs/releases.md) |
 | Redline USB protocol | [`docs/protocol.md`](docs/protocol.md) |
 
 ## License

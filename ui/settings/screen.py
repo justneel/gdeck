@@ -18,6 +18,7 @@ from gi.repository import Gtk
 from comm import controllers
 from comm import params as PARAMS
 from comm.state import SpindleMode, ToolChangeMode
+from host.update.updater import Updater
 
 from .. import widgets as W
 from .. import controller as CTL
@@ -27,11 +28,12 @@ from ..topbar import TopBar
 from ..tooling import fmt_dia  # noqa: F401
 from . import presets as PR
 from .editor import MICROSTEPS
+from .updates import UpdatesPage
 
 AXES = "XYZA"
 RAIL_WIDTH = 230
 CATEGORIES = ("Machine", "Spindle", "Tools", "Probe", "Jogging", "I/O", "Network", "Preferences",
-              "Parameters", "Backup", "Debug")
+              "Parameters", "Backup", "Updates", "Debug")
 GDECK_DIR = os.path.expanduser("~/rtcnc/gdeck")
 USB_DIR = "/media/usb"
 
@@ -58,13 +60,15 @@ def pretty(text):
 
 class SettingsScreen(Gtk.Box):
     def __init__(self, editor, popups, network=None, gamepad=None, on_restart=None,
-                 pick_file=None, on_setter_setup=None):
+                 pick_file=None, on_setter_setup=None, updater=None, busy=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.network, self.gamepad, self.on_restart = network, gamepad, on_restart
         W.style(self, "screen")
         self.ed, self.pop, self.store = editor, popups, editor.store
         self.pick_file = pick_file           # pick_file(title, on_path): job file chooser
         self.on_setter_setup = on_setter_setup   # fn() -> error string or None: opens the wizard
+        self.updates = UpdatesPage(self, updater or Updater(self.store.dir), busy or (lambda: False),
+                                   on_restart or (lambda: None))
         self._refreshers = []          # fn() that re-read the store into one widget
         self._busy = False             # set while refreshing: ignore toggled signals
         self.controller_only = []      # widgets needing a connected controller
@@ -87,7 +91,8 @@ class SettingsScreen(Gtk.Box):
                     "Probe": self._probe, "Jogging": self._jogging, "I/O": self._io,
                     "Network": self._network, "Preferences": self._preferences,
                     "Parameters": self._parameters,
-                    "Backup": self._backup, "Debug": self._debug}
+                    "Backup": self._backup, "Updates": self.updates.build,
+                    "Debug": self._debug}
         for name in CATEGORIES:
             self.stack.add_named(builders[name](), name)
             b = W.button(name, lambda n=name: self.show_page(n), "railitem",
@@ -1256,19 +1261,13 @@ class SettingsScreen(Gtk.Box):
             "Restart gDeck", "Close gDeck and start it again (the selector shows for 5 s)? Nothing "
             "moves.", self.on_restart, yes="Restart") if self.on_restart else None, "seg",
             help="Closes gDeck and starts it again (through the selector). Nothing moves.")
-        version = "?"
-        try:
-            version = open(os.path.join(GDECK_DIR, "VERSION")).read().strip()
-        except OSError:
-            pass
         return self.page(
             self.section("Job testing", nospin, nocool,
                          self.hint("These switch off again every time gDeck starts. While one is on, "
                                    "Start warns about it.")),
             self.section("Controller (live)", self.debug_state, trace),
             self.section("Logs", self.debug_info, head=export),
-            self.section("gDeck", self.row("Version", W.label(version, "small")),
-                         self.row("Restart gDeck", restart)))
+            self.section("gDeck", self.row("Restart gDeck", restart)))
 
     def tick(self):
         """Called about once a second while Setup is shown: the Debug page's live readout."""

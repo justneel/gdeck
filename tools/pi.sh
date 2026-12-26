@@ -95,7 +95,10 @@ case "${1:-}" in
             /usr/bin/python3 -c 'import comm.controllers.rtsce.machine, ui.remote, comm.controllers.firmware'
             cd ~; G=$G; mkdir -p \$G; for d in ${DIRS[*]}; do rm -rf \$G/\$d.old; [ -d \$G/\$d ] && mv \$G/\$d \$G/\$d.old; mv $stage/\$d \$G/\$d; done
             rm -rf \$G/*.old $stage
-            echo \"\$(date +%F) $(git -C "$ROOT" rev-parse --short HEAD) (tools/pi.sh)\" > \$G/VERSION
+            v=\"\$(date +%F) $(git -C "$ROOT" rev-parse --short HEAD) (tools/pi.sh)\"
+            echo \"\$v\" > \$G/VERSION
+            printf '{\"version\": \"%s\", \"commit\": \"%s\", \"time\": %s}' \"\$v\" $(git -C "$ROOT" log -1 --format='%H %ct') > \$G/release.json
+            rm -f \$G/.update/trial
             mkdir -p ~/.config/gdeck && touch ~/.config/gdeck/remote_control"
         echo "installed in ~/$G; remote control flag set"
         restart_gdeck ;;

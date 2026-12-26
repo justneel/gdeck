@@ -28,6 +28,7 @@ ui/
   files/   logic.py   job files, USB, trash (no GTK)                                  screen.py
   tools/   logic.py   tool, tool setter, tool change, tool table, spindle, outputs    screen.py
   settings/ store.py, editor.py, connect.py, presets.py, network.py, screen.py
+           updates.py  Updates page (the updater itself: host/update/, docs/releases.md)
   web/     server.py  upload page (stdlib http.server, port 80 via a redirect to 8000)
            dav.py     job-files share for a Mac's Finder (WebDAV on the same server)
   tooling.py          tool in the spindle: tool-change modes, names, diameters, the tool-change card
@@ -458,7 +459,7 @@ No ATC in this version; the tool setter is supported. Setup > Tool > Manual Tool
 
 Redesigned 2026-11-23 (owner: "looks very similar to the stock UI"; colours must match the rest of
 gDeck). A category rail on the left (Machine, Spindle, Tools, Probe, Jogging, I/O, Network,
-Preferences, Parameters, Backup, Debug), one scrolling page each. Sections with a small grey header and hairline rows
+Preferences, Parameters, Backup, Updates, Debug), one scrolling page each. Sections with a small grey header and hairline rows
 (name + hint left, control right); green switches instead of checkboxes; segmented buttons or a list
 of choices instead of radio buttons; values in the Machine screen's grey buttons, trailing zeros
 trimmed. Machine = one axis table (X/Y/Z columns) for motion, travel and homing, with a min / s
