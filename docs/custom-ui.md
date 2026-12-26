@@ -233,6 +233,11 @@ drops it down right below itself (`Popups.dropdown`), not a centred dialog.
 - **Preview:** cairo, no OpenGL needed (RTS-X uses vispy/OpenGL with mouse-only camera modes). Top /
   Top / Isometric / Fit buttons; rapids dashed, cuts blue, the part already run green, the tool orange.
   Big files are thinned while a finger is down and redrawn in full after.
+- **Bit width:** the preview's "Bit width" button draws each cut as wide as its bit, to scale at any
+  angle, deeper cuts on top and darker. Sizes come from Tools (`RunPanel.bit_widths`). For one that
+  isn't known the button asks; the answer is only used to draw this file, and a skipped one stays a
+  thin line with a note in the corner. Fast G1 travel stays thin too. The full diameter is drawn
+  whatever the bit's shape (Tools has no shapes), so a V-bit's shallow cuts look too wide.
 - Progress (line from 0xD7, percent, elapsed, about how long is left: the estimate is scaled by how
   the job is really going), live feed and spindle, feed and spindle overrides (large + / − buttons, Reset; every job start sets both back to
   100 %, owner 2026-12-03).

@@ -45,6 +45,12 @@ class RunScreenWidthTests(unittest.TestCase):
         self.assertLessEqual(win.get_child().get_preferred_width()[0], SCREEN_W)
         self.assertEqual(win.get_allocated_width(), SCREEN_W)
 
+        # the buttons over the preview fit too, with the bed holes one showing
+        app.run_screen.holes_btn.show()
+        pump()
+        bars = app.run_screen.width_btn.get_parent().get_parent()
+        self.assertLess(bars.get_preferred_width()[0], app.run_screen.view.get_allocated_width())
+
 
 if __name__ == "__main__":
     unittest.main()

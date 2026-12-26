@@ -26,6 +26,13 @@ Close passes (owner, 2026-11-24): cuts are darker the deeper they are (16 steps,
 bottom), so stacked stepdowns read as layers, and cut lines get thinner when passes are close
 together on screen (line_width), so they stay separate lines.
 
+Bit width (owner, 2026-12-26, show_width): each cut drawn as wide as its bit (set_bits), as the
+area the bit's round footprint sweeps, to scale at any angle. Shallow cuts first and deeper ones on
+top, as you'd see them in the material; the part already run is grey, darker the deeper. The centre
+lines of the cuts to come stay on top. A tool whose size isn't known, and fast G1 travel, keep the
+thin line. While a finger is down only the lines are drawn (cheap). It's the full diameter, whatever
+the bit's shape.
+
 Machine envelope (owner, 2026-11-24): the machine's travel box, given in work coordinates (machine
 limits minus the active work offset), is drawn as a dim wireframe with its floor shaded, so the job
 shows where it really sits on the machine. "Fit" / double-tap frames the job (the default); "Machine"
@@ -64,6 +71,10 @@ CUT_RGB = ((SPEED_MAIN, (0.25, 0.5, 1.0)),                # blue, drawn first (m
            (SPEED_SLOW, (1.0, 0.3, 0.3)),                 # red
            (SPEED_RAPID, RAPID_RGB))                      # fast G1 travel
 DONE_RGB = (0.38, 0.4, 0.43)
+BAND_DIM = 0.65                                           # bit-width bands against the centre lines
+BAND_BATCH = 250                                          # segments per stroke: long wide strokes that
+                                                          # cross themselves get slow in cairo
+BAND_FLAT = 0.02                                          # least foreshortening of the bit's circle (side view)
 LOAD_STOPS = ((0.2, 0.85, 0.3), (1.0, 0.85, 0.15), (1.0, 0.2, 0.2))   # green, yellow, red
 
 
@@ -90,6 +101,15 @@ def depth_levels(tp, idx, levels=DEPTH_LEVELS):
         z = (pts[6 * i + 2] + pts[6 * i + 5]) / 2
         out[max(0, min(levels - 1, int((z - z0) * k)))].append(i)
     return out
+
+
+def depth_level(tp, i, levels=DEPTH_LEVELS):
+    """The depth step of segment i, as depth_levels sorts them."""
+    span = (tp.hi[2] - tp.lo[2]) if tp.has_cuts else 0.0
+    if span <= 1e-6:
+        return levels - 1
+    z = (tp.pts[6 * i + 2] + tp.pts[6 * i + 5]) / 2
+    return max(0, min(levels - 1, int((z - tp.lo[2]) * levels / span)))
 
 
 def depth_shade(rgb, level, levels=DEPTH_LEVELS):
@@ -161,9 +181,13 @@ class Preview(Gtk.DrawingArea):
         self.fit_target = "job"           # what fit() frames: "job" | "machine" (envelope + job)
         self._groups = None               # (tp id, speed_groups(tp))
         self._levels = None               # (tp id, {speed group: depth_levels})
+        self._fast = None                 # (tp id, _travel())
         self.show_load = False            # colour the cuts already run by spindle load
         self.load_by_line = {}            # file line -> highest spindle load % (RunPanel's dict)
         self.load_version = 0             # changes when the colours would
+        self.show_width = False           # draw the cuts as wide as the bit
+        self.bits = {}                    # toolpath tool -> bit diameter, mm (missing = not known)
+        self.unknown_bits = ""            # names of the tools whose size isn't known
         self._width = WIDTH_MAX           # cut line width for the last full drawing, px
         self._size = None
         self.holes = ()                   # [(Hole, work x, work y, screwed, clash)] (set_holes)
@@ -229,6 +253,28 @@ class Preview(Gtk.DrawingArea):
     def set_show_load(self, on):
         if bool(on) != self.show_load:
             self.show_load = bool(on)
+            self._invalidate()
+
+    def set_bits(self, bits, unknown=""):
+        """Bit diameters in mm by toolpath tool (Toolpath.tool); leave out the ones not known.
+        unknown: names of those, for the note in the corner."""
+        if unknown != self.unknown_bits:
+            self.unknown_bits = unknown
+            self.queue_draw()
+        if bits != self.bits:
+            self.bits = dict(bits)
+            if self.show_width:
+                self._refit()
+
+    def set_show_width(self, on):
+        if bool(on) != self.show_width:
+            self.show_width = bool(on)
+            self._refit()
+
+    def _refit(self):
+        if self._auto_fit:
+            self.fit()
+        else:
             self._invalidate()
 
     def set_envelope(self, lo, hi):
@@ -312,7 +358,9 @@ class Preview(Gtk.DrawingArea):
         self.pan = [0.0, 0.0]
         boxes = []
         if tp is not None and len(tp):
-            boxes.append((tp.lo, tp.hi) if tp.has_cuts else _bounds(tp))
+            lo, hi = (tp.lo, tp.hi) if tp.has_cuts else _bounds(tp)
+            r = max(self.bits.values(), default=0.0) / 2 if self.show_width else 0.0
+            boxes.append(((lo[0] - r, lo[1] - r, lo[2]), (hi[0] + r, hi[1] + r, hi[2])))
         if self.envelope is not None and (self.fit_target == "machine" or not boxes):
             boxes.append(self.envelope)
         if not boxes:
@@ -372,7 +420,8 @@ class Preview(Gtk.DrawingArea):
             return
         key = (w, h, self.yaw, self.pitch, self.scale, tuple(self.pan),
                self.interacting, self.envelope, id(self.tp), self.show_load,
-               self.load_version if self.show_load else 0, self._holes_key)
+               self.load_version if self.show_load else 0, self._holes_key,
+               tuple(sorted(self.bits.items())) if self.show_width else None)
         split = self._split()
         if self._cache is None or self._cache[0] != key or split < self._cache[2]:
             surf = cairo.ImageSurface(cairo.FORMAT_RGB24, max(w, 1), max(h, 1))
@@ -388,6 +437,12 @@ class Preview(Gtk.DrawingArea):
         self._draw_tool(cr)
         if self.show_load:
             self._draw_load_legend(cr, w, h)
+        if self.show_width and self.tp is not None and self.unknown_bits:
+            cr.select_font_face("Sans", 0, 0)
+            cr.set_font_size(18)
+            cr.set_source_rgb(0.62, 0.67, 0.72)
+            cr.move_to(14, h - (76 if self.show_load else 16))
+            cr.show_text("Bit size not known: " + self.unknown_bits)
 
     def _render(self, cr, w, h):
         cr.set_source_rgb(0.05, 0.06, 0.07)
@@ -421,6 +476,13 @@ class Preview(Gtk.DrawingArea):
                                      for g, _rgb in CUT_RGB})
         return self._levels[1]
 
+    def _travel(self):
+        """Fast G1 moves (SPEED_RAPID: travel, usually off the workpiece), cached per toolpath."""
+        tp = self.tp
+        if self._fast is None or self._fast[0] != id(tp):
+            self._fast = (id(tp), {i for i in self._speed_groups()[SPEED_RAPID] if tp.kind[i]})
+        return self._fast[1]
+
     def _segments(self, cr, idx, a, b, c, d, e, kx, ky):
         pts = self.tp.pts
         last = None
@@ -440,6 +502,87 @@ class Preview(Gtk.DrawingArea):
                 last = None
         cr.stroke()
 
+    def _bands(self, cr, idx):
+        """Segments idx as wide as their bit, in the current colour; returns the ones to draw as
+        thin lines instead (bit size not known, or fast G1 travel). The bit's circle seen at this angle is an ellipse, so the path is stroked with
+        that as the pen (cairo strokes with the matrix in force at stroke time)."""
+        a, b, c, d, e, kx, ky = self._projector()
+        cp = math.cos(math.radians(self.pitch))
+        if cp < BAND_FLAT:                               # from the side: a pen can't be flat
+            yaw = math.radians(self.yaw)
+            pen = cairo.Matrix(a, -self.scale * math.sin(yaw) * BAND_FLAT,
+                               b, -self.scale * math.cos(yaw) * BAND_FLAT)
+        else:
+            pen = cairo.Matrix(a, c, b, d)
+        pts, tools, bits = self.tp.pts, self.tp.tool, self.bits
+        travel = self._travel()
+        thin = []
+        last = held = width = None                       # held: a point < 1 px on, not drawn yet
+        count = 0
+
+        def stroke():
+            nonlocal held, count
+            if held is not None:
+                cr.line_to(*held)
+                held = None
+            if count:
+                cr.save()
+                cr.transform(pen)
+                cr.set_line_width(width)
+                cr.stroke()
+                cr.restore()
+                count = 0
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        for i in idx:
+            dia = bits.get(tools[i])
+            if not dia or i in travel:
+                thin.append(i)
+                continue
+            if dia != width or count >= BAND_BATCH:
+                stroke()
+                width, last = dia, None
+            j = 6 * i
+            x0, y0, z0, x1, y1, z1 = pts[j:j + 6]
+            p0 = (a * x0 + b * y0 + kx, c * x0 + d * y0 + e * z0 + ky)
+            p1 = (a * x1 + b * y1 + kx, c * x1 + d * y1 + e * z1 + ky)
+            end = held or last
+            if end is None or abs(end[0] - p0[0]) > 0.5 or abs(end[1] - p0[1]) > 0.5:
+                if held is not None:
+                    cr.line_to(*held)
+                    held = None
+                cr.move_to(*p0)
+                cr.line_to(*p1)                          # a plunge seen from above: a round dot
+                last = p1
+                count += 1
+            elif abs(last[0] - p1[0]) < 1.0 and abs(last[1] - p1[1]) < 1.0:
+                held = p1
+            else:
+                held = None
+                cr.line_to(*p1)
+                last = p1
+                count += 1
+        stroke()
+        return thin
+
+    def _done_bands(self, cr, idx):
+        """Cuts already run, as wide as the bit, in the order they ran: grey, darker the deeper, so
+        each pass shows on top of the one above it. Returns the ones for thin lines."""
+        tp = self.tp
+        thin, run, level = [], [], None
+        for i in idx:
+            k = depth_level(tp, i)
+            if k != level and run:
+                cr.set_source_rgb(*depth_shade(DONE_RGB, level))
+                thin += self._bands(cr, run)
+                run = []
+            level = k
+            run.append(i)
+        if run:
+            cr.set_source_rgb(*depth_shade(DONE_RGB, level))
+            thin += self._bands(cr, run)
+        return thin
+
     def _split(self):
         """Number of segments done: those on file lines up to done_line."""
         tp = self.tp
@@ -455,21 +598,34 @@ class Preview(Gtk.DrawingArea):
         idx = [i for i in range(start, end) if kind[i]]
         if not idx:
             return
-        a, b, c, d, e, kx, ky = self._projector()
-        cr.set_line_cap(cairo.LINE_CAP_ROUND)
-        cr.set_line_join(cairo.LINE_JOIN_ROUND)
-        cr.set_line_width(self._width)
+        self._draw_cut(cr, idx)
+
+    def _draw_cut(self, cr, idx):
+        """Cuts idx in the 'already run' colour, or the spindle load colours."""
+        if not idx:
+            return
+        tp = self.tp
+        proj = self._projector()
+        wide = self.show_width and not self.interacting
         if self.show_load:
             by_step = {}
             for i in idx:
                 load = self.load_by_line.get(tp.line[i])
                 by_step.setdefault(-1 if load is None else load_step(load), []).append(i)
-            for k in sorted(by_step):
+            for k in sorted(by_step):                  # no reading (grey) first, heavy cuts on top
                 cr.set_source_rgb(*(DONE_RGB if k < 0 else load_color(k)))
-                self._segments(cr, by_step[k], a, b, c, d, e, kx, ky)
-        else:
-            cr.set_source_rgb(*DONE_RGB)
-            self._segments(cr, idx, a, b, c, d, e, kx, ky)
+                self._lines(cr, self._bands(cr, by_step[k]) if wide else by_step[k], proj)
+            return
+        if wide:
+            idx = self._done_bands(cr, idx)
+        cr.set_source_rgb(*DONE_RGB)
+        self._lines(cr, idx, proj)
+
+    def _lines(self, cr, idx, proj):
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.set_line_width(self._width)
+        self._segments(cr, idx, *proj)
 
     def _draw_path(self, cr, a, b, c, d, e, kx, ky):
         tp = self.tp
@@ -491,9 +647,16 @@ class Preview(Gtk.DrawingArea):
         # the passes are on screen; while a finger is down the last one is kept (cheaper)
         if not self.interacting:
             self._width = line_width(tp, a, b, c, d, e)
-        cr.set_line_width(self._width)
         # darker the deeper (depth_levels), so passes stacked on screen read as layers
         levels = self._depth_levels()
+        if self.show_width and not self.interacting:
+            for k in reversed(range(DEPTH_LEVELS)):         # deepest on top: the floor that's left
+                for g, rgb in CUT_RGB:
+                    idx = [i for i in levels[g][k] if i >= split]
+                    if idx:
+                        cr.set_source_rgb(*(v * BAND_DIM for v in depth_shade(rgb, k)))
+                        self._bands(cr, idx)
+        cr.set_line_width(self._width)
         for g, rgb in CUT_RGB:
             for k, lv in enumerate(levels[g]):
                 idx = [i for i in lv[::step] if i >= split]
@@ -501,19 +664,8 @@ class Preview(Gtk.DrawingArea):
                     cr.set_source_rgb(*depth_shade(rgb, k))
                     self._segments(cr, idx, a, b, c, d, e, kx, ky)
         # cuts already run
-        if split and self.show_load:
-            by_step = {}
-            for i in range(0, min(split, n), step):
-                if kind[i]:
-                    load = self.load_by_line.get(tp.line[i])
-                    by_step.setdefault(-1 if load is None else load_step(load), []).append(i)
-            for k in sorted(by_step):                  # no reading (grey) first, heavy cuts on top
-                cr.set_source_rgb(*(DONE_RGB if k < 0 else load_color(k)))
-                self._segments(cr, by_step[k], a, b, c, d, e, kx, ky)
-        elif split:
-            cr.set_source_rgb(*DONE_RGB)
-            self._segments(cr, [i for i in range(0, min(split, n), step) if kind[i]],
-                           a, b, c, d, e, kx, ky)
+        if split:
+            self._draw_cut(cr, [i for i in range(0, min(split, n), step) if kind[i]])
 
     def _draw_origin(self, cr, a, b, c, d, e, kx, ky):
         """Work zero: X / Y / Z arrows, 90 px long whatever the zoom, labelled."""

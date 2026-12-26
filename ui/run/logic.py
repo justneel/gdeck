@@ -103,6 +103,10 @@ class RunPanel:
         self.toolchange = None             # ManualToolChange routine while one runs
         self.tooling = Tooling(store)
         self.bedholes = BedHoles(store, self.tooling)   # bed holes and the screws marked in them
+        # The preview's bit width (owner, 2026-12-26)
+        self.preview_bits = {}             # toolpath tool -> mm, typed in for the preview only
+        self._start_bit = None             # size of the bit that was in when the job started
+        self._cut_tools = (None, [])       # (toolpath, the tools it cuts with)
         self._screw_cache = None           # (key, (clashes, unknown tools))
         # Probe > Stock rotation (shared with the Machine / Probe screens through the panel)
         self.rotation = getattr(panel, "rotation", None) or StockRotation(store)
@@ -169,6 +173,8 @@ class RunPanel:
                 lines = result.lines
             except RapidsError as e:
                 error = str(e)
+        if self.file is None or self.file.path != path:
+            self.preview_bits = {}
         self.file = self._check(path, lines)
         self.file.rapids, self.file.rapids_result, self.file.rapids_error = rapids, result, error
         self._file_sig = self._asked_sig = self._seen_sig = _signature(path)
@@ -285,6 +291,43 @@ class RunPanel:
         if r.seconds_saved >= 1:
             text += ", %s faster" % fmt_duration(r.seconds_saved)
         return text
+
+    # ------------------------------------------------------------ bit width in the preview
+
+    def cut_tools(self):
+        """Toolpath tools the file cuts with (-1 = the one in the spindle at the start)."""
+        tp = self.file.toolpath if self.file else None
+        if tp is None:
+            return []
+        if self._cut_tools[0] is not tp:
+            self._cut_tools = (tp, sorted({t for t, k in zip(tp.tool, tp.kind) if k}))
+        return self._cut_tools[1]
+
+    def bit_widths(self):
+        """{toolpath tool: bit diameter in mm} for the cuts, without the ones not known: from the
+        tool list, else what was typed in for the preview. Called on every refresh: a tool change
+        during the job must not change the size of the bit it started with."""
+        if not self.running():
+            self._start_bit = self.bedholes.bit_diameter(-1)
+        out = {}
+        for t in self.cut_tools():
+            d = (self._start_bit if t < 0 else self.bedholes.bit_diameter(t)) or self.preview_bits.get(t)
+            if d:
+                out[t] = d
+        return out
+
+    def unknown_bits(self):
+        """Toolpath tools the file cuts with whose diameter isn't known."""
+        known = self.bit_widths()
+        return [t for t in self.cut_tools() if t not in known]
+
+    def bit_name(self, tool):
+        return "the bit in the spindle" if tool < 0 else "T%d" % tool
+
+    def set_preview_bit(self, tool, mm):
+        """Diameter to draw `tool` with in the preview; the tool list isn't changed."""
+        if mm and mm > 0:
+            self.preview_bits[tool] = float(mm)
 
     # ------------------------------------------------------------ deeper final pass
 

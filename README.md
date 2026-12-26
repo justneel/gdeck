@@ -89,6 +89,7 @@ for a tool change, or switch an output while no job is running.
 
 - 3D preview that you can orbit, pan, and zoom by touch. Colors show the type of move, and finished
   cuts turn gray.
+- Show each cut as wide as the bit, to see which material the job removes.
 - Progress, time left, spindle speed and load, and feed and spindle overrides.
 - `M0` pauses that show the message from your program on a full-screen card.
 - Your own G-code at the start and end of every job, around tool changes, and after an abort. For

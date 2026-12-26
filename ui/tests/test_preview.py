@@ -164,6 +164,67 @@ class ProgressDrawingTests(unittest.TestCase):
                      or abs(full[i + 1] - step[i + 1]) > 40 or abs(full[i + 2] - step[i + 2]) > 40)
         self.assertLess(differ / (len(full) / 4), 0.01)   # same picture (anti-aliased edges aside)
 
+    def pixel(self, x, y, img):
+        """(r, g, b) drawn at work position x, y (Z 0), top view."""
+        a, b, c, d, _e, kx, ky = self.view._projector()
+        w = self.view.get_allocated_width()
+        px, py = int(a * x + b * y + kx), int(c * x + d * y + ky)
+        i = self.cairo.ImageSurface.format_stride_for_width(self.cairo.FORMAT_RGB24, w) * py + 4 * px
+        return img[i + 2], img[i + 1], img[i]
+
+    def test_bit_width_is_to_scale(self):
+        v = self.view
+        v.set_toolpath(build(["G21 G90", "G0 X0 Y0 Z0", "G1 X100 F1000", "G0 X50 Y30", "G1 Z-1 F1000"]))
+        v.set_view("top")
+        v.set_bits({-1: 10.0})
+        empty = self.pixel(30, 4, self.draw())       # off: thin line, nothing 4 mm beside it
+        v.set_show_width(True)
+        img = self.draw()
+        for x, y in ((30, 4), (30, -4), (-4, 0), (104, 0), (50, 26), (54, 30)):
+            self.assertNotEqual(self.pixel(x, y, img), empty, (x, y))   # incl. the plunge's circle
+        for x, y in ((30, 6), (30, -6), (-6, 0), (56, 30)):
+            self.assertEqual(self.pixel(x, y, img), empty, (x, y))
+
+    def test_bit_width_leaves_unknown_bits_and_travel_thin(self):
+        v = self.view
+        v.set_toolpath(build(["G21 G90", "G0 X0 Y0 Z0", "G1 X100 F1000", "G1 Y50 F5000", "T2 M6",
+                              "G1 X0 F1000"]))
+        v.set_view("top")
+        v.set_bits({-1: 10.0}, "T2")
+        v.set_show_width(True)
+        img = self.draw()
+        empty = self.pixel(50, 25, img)
+        self.assertNotEqual(self.pixel(50, 4, img), empty)
+        self.assertEqual(self.pixel(96, 25, img), empty)     # fast G1
+        self.assertEqual(self.pixel(50, 46, img), empty)     # T2: size not known
+
+    def test_bit_width_draws_from_every_side(self):
+        v = self.view
+        v.set_bits({-1: 6.0})
+        v.set_show_width(True)
+        for yaw, pitch in ((0, 0), (0, 90), (90, 90), (-35, 55), (200, 89.9)):
+            v.yaw, v.pitch = yaw, pitch
+            v.fit()
+            self.draw()
+
+    def test_bit_width_progress_is_drawn_onto_the_cached_drawing(self):
+        v = self.view
+        v.set_bits({-1: 3.0})
+        v.set_show_width(True)
+        lines = sorted(set(self.tp.line))
+        v.set_progress(lines[100])
+        self.draw()
+        calls = self.renders()
+        for k in range(10):
+            v.set_progress(lines[100 + 60 * (k + 1)])
+            step = self.draw()
+        self.assertEqual(calls, [])
+        v._cache = None
+        full = self.draw()
+        differ = sum(1 for i in range(0, len(full), 4)
+                     if any(abs(full[i + c] - step[i + c]) > 40 for c in range(3)))
+        self.assertLess(differ / (len(full) / 4), 0.01)
+
     def test_new_run_starts_from_a_fresh_drawing(self):
         v = self.view
         lines = sorted(set(self.tp.line))

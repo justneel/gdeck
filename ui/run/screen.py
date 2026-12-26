@@ -120,11 +120,16 @@ class RunScreen(Gtk.Overlay):
         self.view = Preview()
         ov.add(self.view)
         self.view.on_hole = self._hole_card
-        bar = Gtk.Box(spacing=8)
-        bar.set_halign(Gtk.Align.END)
-        bar.set_valign(Gtk.Align.START)
-        bar.set_margin_top(10)
-        bar.set_margin_end(10)
+        # Two rows, views above and what to show below: one row is wider than the screen
+        bars = W.vbox(8)
+        bars.set_halign(Gtk.Align.END)
+        bars.set_valign(Gtk.Align.START)
+        bars.set_margin_top(10)
+        bars.set_margin_end(10)
+        bar, show = Gtk.Box(spacing=8), Gtk.Box(spacing=8)
+        for row in (bar, show):
+            row.set_halign(Gtk.Align.END)
+            bars.pack_start(row, False, False, 0)
         for name, text in (("top", "Top"), ("iso", "Isometric"), ("fit", "Fit")):
             bar.pack_start(W.button(text, lambda n=name: self.view.set_view(n), "seg",
                                     help=VIEW_HELP[name]), False, False, 0)
@@ -134,19 +139,26 @@ class RunScreen(Gtk.Overlay):
             "load or less, through yellow to red for 90 % or more (grey: no reading). Tap again "
             "for the normal colours. The data stays until you load another file or start the next "
             "run."))
-        bar.pack_start(self.load_btn, False, False, 0)
+        show.pack_start(self.load_btn, False, False, 0)
+        # Bit width: the cuts as wide as the bit (owner, 2026-12-26)
+        self.width_btn = W.button("Bit width", self._toggle_width, "seg", help=(
+            "Shows each cut as wide as the bit, so you see the material it removes. Deeper cuts "
+            "are darker. Sizes come from Tools; if one isn't known, you're asked. V-bits and ball "
+            "noses are drawn at their full diameter, so shallow cuts look wider than they are. "
+            "Tap again for thin lines."))
+        show.pack_start(self.width_btn, False, False, 0)
         # Bed holes (ui/bedholes.py): show / hide them; tap one for its card
         self.holes_btn = W.button("Hide holes", self._toggle_holes, "seg", help=(
             "Shows or hides the bed holes from the hole file (Setup > Preferences > Bed holes). "
             "Tap a hole to mark a screw in it (the job is checked against marked screws) or to "
             "make a job that drills or bores it."))
-        bar.pack_start(self.holes_btn, False, False, 0)
+        show.pack_start(self.holes_btn, False, False, 0)
         # Expand: the preview takes the file card's and Feed / Spindle's room (readability).
         self.expand_btn = W.button("Expand", self._toggle_expand, "seg", help=(
             "Makes the preview bigger by hiding the file card and the feed / spindle overrides. "
             "Tap again (Shrink) to bring them back."))
         bar.pack_start(self.expand_btn, False, False, 0)
-        ov.add_overlay(bar)
+        ov.add_overlay(bars)
         # Go to start (owner, 2026-12-14): bottom right of the preview, only before a job runs.
         self.goto_btn = W.button("Go to start", self._go_to_start, "seg", help=GOTO_HELP)
         self.goto_btn.set_halign(Gtk.Align.END)
@@ -222,6 +234,33 @@ class RunScreen(Gtk.Overlay):
         on = not self.view.show_load
         self.view.set_show_load(on)
         W.set_class(self.load_btn, "selected", on)
+
+    def _toggle_width(self):
+        on = not self.view.show_width
+        self._show_bits()
+        self.view.set_show_width(on)
+        W.set_class(self.width_btn, "selected", on)
+        if on:
+            self._ask_bits(self.run.unknown_bits())
+
+    def _show_bits(self):
+        run = self.run
+        self.view.set_bits(run.bit_widths(), ", ".join(run.bit_name(t) for t in run.unknown_bits()))
+
+    def _ask_bits(self, tools):
+        """Ask for the sizes not known, one after the other; skipped ones stay thin lines."""
+        if not tools:
+            return
+        tool, rest = tools[0], tools[1:]
+
+        def got(mm):
+            self.run.set_preview_bit(tool, mm)
+            self._show_bits()
+            self._ask_bits(rest)
+        name = self.run.bit_name(tool)
+        self.popups.diameter("Bit width", "Diameter of %s? It's only used to draw this file. To keep "
+                             "it, set it in Tools." % name, got,
+                             imperial=self.panel.units() == "in", none_label="Skip")
 
     def _files(self):
         if self.on_files:
@@ -541,6 +580,7 @@ class RunScreen(Gtk.Overlay):
             tlo = getattr(m, "tool_offset", None) or 0.0   # work Z also subtracts the tool offset
             tool_pos = tuple(m.status["mpos"][i] - m.work_offset[i] - (tlo if i == 2 else 0.0)
                              for i in range(3))
+        self._show_bits()
         self.view.set_load(run.load_by_line, run.load_version)
         self.load_btn.set_sensitive(bool(run.load_by_line) or self.view.show_load)
         self.view.set_progress(line if (run.running() or run.last_result) else 0, tool_pos,
