@@ -59,6 +59,13 @@ The result is a red warning on the Run screen (line number, tool, which screw), 
 and the Start question repeats it. It doesn't block the job. It's worked out again when the work
 zero, the screws or the tool sizes change.
 
+## Move the job over the holes
+
+Run → Move job slides the job and its stock over the holes on screen. Holes where a screw fits are
+green: the head is all on the stock, and no move clashes with it by the rule above. This needs the
+stock's size and the diameter of every bit that cuts. Tap a hole to mark a screw, then use the position
+as the X / Y zero. The machine doesn't move, so put the real stock where the preview shows it.
+
 ## Drill / bore
 
 Tap a hole → Drill / bore…: one card with an **mm / in** switch at the top (the last choice is

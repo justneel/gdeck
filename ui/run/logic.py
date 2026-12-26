@@ -44,6 +44,7 @@ from ..jogpath import JogPath, machine_mm as jogpath_mpos
 from ..stock import StockEntries, StockForm, text as stock_text
 from ..stock_rotation import StockRotation
 from ..tooling import Tooling
+from .movejob import MoveJob
 
 MM_PER_IN = 25.4
 WATCH_S = 1.0              # how often the loaded file is checked for a new version
@@ -118,6 +119,7 @@ class RunPanel:
         self.rotation = getattr(panel, "rotation", None) or StockRotation(store)
         # the way back to the work after jogging away (shared with the Machine screen's panel)
         self.jog_path = getattr(panel, "jog_path", None) or JogPath(store)
+        self.move = MoveJob(self)          # sliding the job over the bed holes (movejob.py)
         self.delete_after_run = bool(store.get("delete_after_run"))
         self.on_change = lambda: None      # the screen sets this (loaded file changed)
         self._spindle_prompted = None
@@ -160,6 +162,8 @@ class RunPanel:
         (web uploads, reloading a changed file)."""
         if self.running():
             return "A program is running. Stop it before loading another file."
+        if self.move.saving():
+            return "The work zero is being saved. Try again in a moment."
         try:
             with open(path, errors="replace") as f:
                 lines = f.read().splitlines()
@@ -179,6 +183,7 @@ class RunPanel:
                 lines = result.lines
             except RapidsError as e:
                 error = str(e)
+        self.move.cancel()
         if self.file is None or self.file.path != path:
             self.preview_bits = {}
         self.file = self._check(path, lines)
@@ -228,6 +233,7 @@ class RunPanel:
 
     def unload(self):
         if not self.running():
+            self.move.cancel()
             self.file = None
             self.clear_load_history()
             self.on_change()
@@ -499,18 +505,30 @@ class RunPanel:
             return False, "Already running"
         if self._goto is not None:
             return False, "Moving to the start point"
-        if m.busy:
-            return False, "Machine busy"
-        st = m.status["state"]
-        if st not in MANUAL_OK:
-            return False, "Machine not ready (%s)" % getattr(st, "name", st)
-        if m.homed is None or not all(m.homed[:3]):
-            return False, "Home the machine first."
+        if self.move.active():
+            return False, "Finish or cancel Move job first."
+        ok, why = self.machine_ready()
+        if not ok:
+            return False, why
         if self.envelope()[0] is None:
             return False, "Waiting for the work offset from the controller."
         problem = self.travel_problem()
         if problem:
             return False, problem
+        return True, ""
+
+    def machine_ready(self, axes=3):
+        """(ok, why): connected, idle and the first `axes` axes homed."""
+        m = self.machine
+        if m is None or m.status["state"] is None:
+            return False, "Not connected"
+        if m.busy:
+            return False, "Machine busy"
+        st = m.status["state"]
+        if st not in MANUAL_OK:
+            return False, "Machine not ready (%s)" % getattr(st, "name", st)
+        if m.homed is None or not all(m.homed[:axes]):
+            return False, "Home the machine first."
         return True, ""
 
     def travel_problem(self):
@@ -522,6 +540,8 @@ class RunPanel:
         lo, hi = self.envelope()
         if lo is None:
             return None
+        for i, d in enumerate(self.move.moved()):      # Move job: from the zero being chosen
+            lo[i], hi[i] = lo[i] - d, hi[i] - d
         out = self.file.toolpath.outside(lo, hi)
         return self._outside_text(out, lo, hi) if out else None
 
@@ -533,17 +553,24 @@ class RunPanel:
         Cached: worked out again when the file, work zero, screws or bit sizes change."""
         f, m = self.file, self.machine
         off = getattr(m, "work_offset", None) if m is not None else None
-        bh = self.bedholes
-        if f is None or off is None or not bh.screwed_ids() or bh.map() is None:
+        bh, move = self.bedholes, self.move
+        if f is None or off is None or not bh.screwed_ids() or bh.map() is None or move.dragging:
             return [], []
-        st = self.store
-        key = (id(f), round(off[0], 4), round(off[1], 4), tuple(bh.screwed_ids()), bh.base_z(),
-               id(bh.map()), repr(st.get("params")), repr(st.get("tools")), st.get("current_tool"),
-               st.get("current_unknown_dia"), st.get("current_tool_unknown"),
-               st.get("tool_track_diameter"), st.get("tool_track_number"))
+        if move.active():
+            off = move.pos
+        key = (self.check_key(off), tuple(bh.screwed_ids()))
         if self._screw_cache is None or self._screw_cache[0] != key:
-            self._screw_cache = (key, bh.check(f.toolpath, off))
+            near = move.near() if move.active() else None
+            self._screw_cache = (key, bh.check(f.toolpath, off, near=near))
         return self._screw_cache[1]
+
+    def check_key(self, off):
+        """What a check of the loaded file against the bed holes depends on, screw marks aside."""
+        st, bh = self.store, self.bedholes
+        return (id(self.file), round(off[0], 4), round(off[1], 4), bh.base_z(), id(bh.map()),
+                repr(st.get("params")), repr(st.get("tools")), st.get("current_tool"),
+                st.get("current_unknown_dia"), st.get("current_tool_unknown"),
+                st.get("tool_track_diameter"), st.get("tool_track_number"))
 
     def screw_problem(self):
         """None, or the warning text for moves that run into a marked screw."""
@@ -1107,6 +1134,7 @@ class RunPanel:
         self._run_abort_gcode(now)
         self._watch_file(now)
         self._watch_rotation()
+        self.move.tick()
         last, self._tick_at = self._tick_at, now
         if last is None or not self.running():
             return

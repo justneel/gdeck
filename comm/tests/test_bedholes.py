@@ -151,5 +151,37 @@ class JobTests(unittest.TestCase):
             BH.make_hole_job(0, 0, 6, 0, 6, feed=500, plunge=200, rpm=0)     # no depth
 
 
+class NearHolesTests(unittest.TestCase):
+    def test_same_answer_as_checking_every_move(self):
+        import random
+        rnd = random.Random(4)
+        lines, z = ["G21 G90", "T1 M6", "G0 Z5", "G0 X0 Y0"], 5
+        for i in range(400):
+            if i == 200:
+                lines.append("T2 M6")
+            z = rnd.choice((5, 4, 1, -3, -8))
+            reach = 400 if i % 20 == 0 else 25
+            lines.append("G1 X%.2f Y%.2f Z%d F900" % (rnd.uniform(-reach, reach) / 2,
+                                                      rnd.uniform(-reach, reach) / 2, z))
+        tp = build(lines)
+        holes = BH.HoleMap.parse(dict(GRID, grids=[{"origin": [0, 0], "pitch": 25, "cols": 20,
+                                                    "rows": 20}])).holes
+        radius = {1: 3.0, 2: 6.35}.get
+        near = BH.NearHoles(tp, 3 + 2.0)
+        hits = 0
+        for _ in range(12):
+            off = (rnd.uniform(100, 350), rnd.uniform(100, 350))
+            want = BH.clashes(tp, holes, off, lambda t: radius(t, 1.0))
+            got = near.clashes(holes, off, lambda t: radius(t, 1.0))
+            self.assertEqual([(c.hole.id, c.line, c.tool, round(c.gap, 6)) for c in got],
+                             [(c.hole.id, c.line, c.tool, round(c.gap, 6)) for c in want])
+            hits += len(got)
+        self.assertGreater(hits, 100)
+
+    def test_nothing_below_the_heads(self):
+        self.assertEqual(BH.NearHoles(build(["G21 G90", "G0 Z20", "G1 X9 F100"]), 5).clashes(
+            BH.HoleMap.parse(GRID).holes, (0, 0), lambda t: 3.0), [])
+
+
 if __name__ == "__main__":
     unittest.main()

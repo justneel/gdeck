@@ -252,6 +252,74 @@ def clashes(tp, screws, offset, tool_radius, base_z=0.0, clearance=2.0, z_cleara
     return sorted(found.values(), key=lambda c: (c.line, c.hole.id))
 
 
+class _Part:
+    """Some of a toolpath's segments, as clashes() reads them."""
+
+    def __init__(self, tp, idx):
+        self.pts, self.line = [], [tp.line[i] for i in idx]
+        for i in idx:
+            self.pts.extend(tp.pts[6 * i:6 * i + 6])
+        tools, known = getattr(tp, "tool", None), getattr(tp, "known", None)
+        self.tool = [tools[i] if i < len(tools) else -1 for i in idx] if tools is not None else None
+        self.known = [known[i] if i < len(known) else 1 for i in idx] if known is not None else None
+
+    def __len__(self):
+        return len(self.line)
+
+
+class NearHoles:
+    """A toolpath's moves that go below work Z `top`, sorted into squares, so a hole is checked
+    against the moves near it only. Built once per toolpath; the work offset can then change
+    (Move job slides the job over the holes)."""
+
+    CELL = 10.0                               # mm
+
+    def __init__(self, tp, top):
+        self.tp = tp
+        self.cells = {}
+        self.tools = set()
+        pts, tools = tp.pts, getattr(tp, "tool", None)
+        c, cells = self.CELL, self.cells
+        for i in range(len(tp)):
+            j = 6 * i
+            x0, y0, z0, x1, y1, z1 = pts[j:j + 6]
+            if z0 >= top and z1 >= top:
+                continue
+            self.tools.add(tools[i] if tools is not None and i < len(tools) else -1)
+            n = int(max(abs(x1 - x0), abs(y1 - y0)) / (c / 2)) + 1
+            last = None
+            for k in range(n + 1):            # a point at least every half square
+                t = k / n
+                cell = (int((x0 + t * (x1 - x0)) // c), int((y0 + t * (y1 - y0)) // c))
+                if cell != last:
+                    last = cell
+                    at = cells.get(cell)
+                    if at is None:
+                        cells[cell] = [i]
+                    elif at[-1] != i:
+                        at.append(i)
+
+    def clashes(self, screws, offset, tool_radius, base_z=0.0, clearance=2.0, z_clearance=2.0):
+        """As clashes() (Clash.seg isn't the toolpath's index). tool_radius is also asked for tools
+        that don't come near a hole, to know how far to look."""
+        if not self.cells:
+            return []
+        c = self.CELL
+        widest = max(max(0.0, float(tool_radius(t) or 0.0)) for t in self.tools)
+        out = []
+        for h in screws:
+            x, y = h.x - offset[0], h.y - offset[1]
+            r = h.head_d / 2.0 + widest + clearance + c / 2
+            idx = set()
+            for cx in range(int((x - r) // c), int((x + r) // c) + 1):
+                for cy in range(int((y - r) // c), int((y + r) // c) + 1):
+                    idx.update(self.cells.get((cx, cy), ()))
+            if idx:
+                out.extend(clashes(_Part(self.tp, sorted(idx)), [h], offset, tool_radius, base_z,
+                                   clearance, z_clearance))
+        return sorted(out, key=lambda k: (k.line, k.hole.id))
+
+
 # ------------------------------------------------------------------ drill / bore
 
 class HoleJobError(ValueError):

@@ -171,10 +171,13 @@ class BedHoles:
 
     # ------------------------------------------------------------ the Run screen check
 
-    def check(self, tp, offset):
+    def check(self, tp, offset, screws=None, near=None):
         """(clashes, unknown tools) for toolpath tp (work coordinates) with work offset (x, y, ..).
-        unknown tools: toolpath tool values whose bit diameter isn't known (checked as 0 wide)."""
-        screws = self.screws()
+        unknown tools: toolpath tool values whose bit diameter isn't known (checked as 0 wide).
+        screws: holes to check instead of the marked ones. near: the toolpath's NearHoles, faster
+        when only the offset changes (Move job)."""
+        if screws is None:
+            screws = self.screws()
         if not screws or tp is None or offset is None:
             return [], []
         unknown = []
@@ -185,9 +188,9 @@ class BedHoles:
                 unknown.append(t)
                 return 0.0
             return d / 2.0
-        found = BH.clashes(tp, screws, offset, radius, base_z=self.base_z(),
-                           clearance=PARAMS.value("bedholes.clearance", self.store),
-                           z_clearance=PARAMS.value("bedholes.clearance", self.store))
+        gap = PARAMS.value("bedholes.clearance", self.store)
+        find = near.clashes if near is not None else lambda *a, **k: BH.clashes(tp, *a, **k)
+        found = find(screws, offset, radius, base_z=self.base_z(), clearance=gap, z_clearance=gap)
         return found, sorted(set(unknown))
 
     def clash_text(self, found, unknown, imperial=False):

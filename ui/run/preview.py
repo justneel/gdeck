@@ -44,6 +44,11 @@ stock rotation, behind the toolpath. "Fit" frames it with the job.
 Bed holes (owner, 2026-12-17, ui/bedholes.py): holes of the hole file as grey rings on the stock
 top, holes with a screw in as the screw's head (orange; red when the job runs into it). A tap
 (not a drag) on a hole calls on_hole(hole) - the Run screen's card to mark a screw or drill there.
+
+Move job (owner, 2026-12-26, movejob.py; set_move): seen from the top, one finger slides the job, its
+stock and zero over the machine and the holes, which stay put (on_move). Two fingers still zoom and
+pan. The job is drawn once to a layer of its own, which is then only shifted: a big file is drawn
+again when the finger lifts only if part of it was off the screen.
 """
 import bisect
 import math
@@ -75,6 +80,8 @@ CUT_RGB = ((SPEED_MAIN, (0.25, 0.5, 1.0)),                # blue, drawn first (m
            (SPEED_RAPID, RAPID_RGB))                      # fast G1 travel
 DONE_RGB = (0.38, 0.4, 0.43)
 STOCK_RGB = (0.8, 0.6, 0.38)                              # wood
+LAYER_EDGE = 120                                          # px the moved job's layer is bigger, every side
+USABLE_RGB = (0.3, 0.95, 0.5)                             # Move job: holes a screw can go in
 BAND_DIM = 0.65                                           # bit-width bands against the centre lines
 BAND_BATCH = 250                                          # segments per stroke: long wide strokes that
                                                           # cross themselves get slow in cairo
@@ -198,7 +205,14 @@ class Preview(Gtk.DrawingArea):
         self.holes = ()                   # [(Hole, work x, work y, screwed, clash)] (set_holes)
         self.holes_z = 0.0                # work Z the screw heads sit on
         self._holes_key = None
+        self.usable = frozenset()         # ids of the holes drawn as usable (Move job)
         self.on_hole = None               # fn(Hole) on a tap on a hole
+        self.move = None                  # Move job: (x, y) mm the job is drawn away, None = off
+        self.on_move = None               # fn(x, y, done): a finger slid the job there
+        self._move_start = None           # self.move when the finger went down
+        self._sliding = False             # a finger is sliding the job now
+        self._layer = None                # [key, surface, x px, y px, all of the job is on it]
+        self._view_before = None          # (yaw, pitch, fit target) before Move job
         self._moved = False               # the finger moved since it went down (no tap)
         self.set_size_request(-1, 600)
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
@@ -309,6 +323,34 @@ class Preview(Gtk.DrawingArea):
             self.holes, self.holes_z = list(holes), float(base_z)
             self._invalidate()
 
+    def set_usable(self, ids):
+        """Holes to draw as usable for a screw (green)."""
+        if ids != self.usable:
+            self.usable = frozenset(ids)
+            self._invalidate()
+
+    def set_move(self, move):
+        """Move job: draw the job (x, y) mm from where its zero is; None = off, the view as before."""
+        if move is None:
+            if self.move is not None:
+                self.move = self._layer = self._move_start = None
+                self._sliding = False
+                self.yaw, self.pitch, self.fit_target = self._view_before
+                self._auto_fit = True
+                self.fit()
+            return
+        first = self.move is None
+        if first:
+            self._view_before = (self.yaw, self.pitch, self.fit_target)
+            self._cache = None
+            self.yaw, self.pitch = VIEWS["top"]
+            self._auto_fit = True
+        if first or tuple(move) != self.move:
+            self.move = tuple(move)
+            if first:
+                self.fit()
+            self.queue_draw()
+
     def hole_at(self, sx, sy, within=28.0):
         """The bed hole drawn nearest screen point (sx, sy), if within `within` px, else None."""
         if not self.holes:
@@ -380,6 +422,12 @@ class Preview(Gtk.DrawingArea):
             boxes.append(((min(xs), min(ys), z0), (max(xs), max(ys), z1)))
         if self.envelope is not None and (self.fit_target == "machine" or not boxes):
             boxes.append(self.envelope)
+        if self.move is not None:                 # the job where it is now, on the whole machine
+            mx, my = self.move
+            boxes = [((lo[0] + mx, lo[1] + my, lo[2]), (hi[0] + mx, hi[1] + my, hi[2]))
+                     for lo, hi in boxes if (lo, hi) != self.envelope]
+            if self.envelope is not None:
+                boxes.append(self.envelope)
         if not boxes:
             self.center, self.scale = (0.0, 0.0, 0.0), 2.0
             self._invalidate()
@@ -435,6 +483,9 @@ class Preview(Gtk.DrawingArea):
             cr.move_to((w - ext.width) / 2, h / 2)
             cr.show_text(text)
             return
+        if self.move is not None:
+            self._draw_moving(cr, w, h)
+            return
         key = (w, h, self.yaw, self.pitch, self.scale, tuple(self.pan),
                self.interacting, self.envelope, id(self.tp), self.show_load,
                self.load_version if self.show_load else 0, self._holes_key, self.stock,
@@ -478,6 +529,59 @@ class Preview(Gtk.DrawingArea):
         if self.holes:
             self._draw_holes(cr, a, b, c, d, e, kx, ky, screws=True)
         self._draw_origin(cr, a, b, c, d, e, kx, ky)
+
+    def _draw_moving(self, cr, w, h):
+        """Move job: the machine and holes where they are, the job's layer shifted to self.move."""
+        a, b, c, d, e, kx, ky = self._projector()
+        mx, my = self.move
+        px, py = a * mx + b * my, c * mx + d * my            # the shift on screen
+        key = (w, h, self.scale, tuple(self.pan), self.center, self.interacting, id(self.tp),
+               self.show_load, self.load_version if self.show_load else 0, self.stock,
+               tuple(sorted(self.bits.items())) if self.show_width else None, self._split())
+        lay = self._layer
+        if lay is None or lay[0] != key or (
+                not lay[4] and not self._sliding and (lay[2], lay[3]) != (px, py)):
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w + 2 * LAYER_EDGE, h + 2 * LAYER_EDGE)
+            to = cairo.Context(surf)
+            to.translate(LAYER_EDGE, LAYER_EDGE)
+            pan = self.pan
+            with mainlock.released():            # slow on big files: let the controller be polled
+                self.pan = [pan[0] + px, pan[1] + py]
+                try:
+                    self._render_job(to)
+                    whole = self._job_on_layer(w, h)
+                finally:
+                    self.pan = pan
+            lay = self._layer = [key, surf, px, py, whole]
+        if self.envelope is not None:
+            self._draw_envelope(cr, a, b, c, d, e, kx, ky)
+        cr.set_source_surface(lay[1], round(px - lay[2]) - LAYER_EDGE,
+                              round(py - lay[3]) - LAYER_EDGE)
+        cr.paint()
+        if self.holes:
+            self._draw_holes(cr, a, b, c, d, e, kx, ky, screws=False)
+            self._draw_holes(cr, a, b, c, d, e, kx, ky, screws=True)
+        self._draw_tool(cr)
+
+    def _render_job(self, cr):
+        proj = self._projector()
+        if self.stock is not None:
+            self._draw_stock(cr, *proj)
+        if self.tp is not None and len(self.tp):
+            self._draw_path(cr, *proj)
+        self._draw_origin(cr, *proj)
+
+    def _job_on_layer(self, w, h):
+        """True if the whole job, stock and zero are on the layer (the view + LAYER_EDGE)."""
+        a, b, c, d, e, kx, ky = self._projector()
+        pts = [(0.0, 0.0)] + (list(self.stock[0]) if self.stock is not None else [])
+        if self.tp is not None and len(self.tp):
+            lo, hi = _bounds(self.tp)
+            pts += [(lo[0], lo[1]), (hi[0], hi[1])]
+        r = max(self.bits.values(), default=0.0) / 2 * self.scale if self.show_width else 0.0
+        edge = max(110.0, r) - LAYER_EDGE         # room for the zero's arrows and wide cuts
+        return all(edge <= a * x + b * y + kx <= w - edge and edge <= c * x + d * y + ky <= h - edge
+                   for x, y in pts)
 
     def _speed_groups(self):
         """Segment indices by speed, cached per toolpath."""
@@ -778,8 +882,16 @@ class Preview(Gtk.DrawingArea):
             cr.set_line_width(1.5)
             cr.set_source_rgba(0.6, 0.65, 0.7, 0.55)
             for h, x, y, sc, _cl in self.holes:
-                if not sc:
+                if not sc and h.id not in self.usable:
                     outline(x, y, max(h.hole_d / 2.0, 1.0), z0)
+                    cr.stroke()
+            for h, x, y, sc, _cl in self.holes:
+                if not sc and h.id in self.usable:           # as big as the screw's head
+                    outline(x, y, max(h.head_d / 2.0, h.hole_d / 2.0, 1.0), z0)
+                    cr.set_source_rgba(*USABLE_RGB, 0.3)
+                    cr.fill_preserve()
+                    cr.set_source_rgb(*USABLE_RGB)
+                    cr.set_line_width(2.5)
                     cr.stroke()
             return
         for h, x, y, sc, cl in self.holes:
@@ -845,6 +957,7 @@ class Preview(Gtk.DrawingArea):
             (x0, y0), (x1, y1) = pts[:2]
             c, d = ((x0 + x1) / 2, (y0 + y1) / 2), math.hypot(x1 - x0, y1 - y0)
             if self._pinch is None:
+                self._slide_undo()
                 if getattr(self, "_start", None) is not None:
                     self.yaw, self.pitch = self._start    # undo the orbit the first finger began
                 self._pinch = (self.scale, list(self.pan), c, d)
@@ -863,7 +976,8 @@ class Preview(Gtk.DrawingArea):
         self._moved = False
         self._auto_fit = False
         self._start = (self.yaw, self.pitch)
-        self.interacting = True
+        self._move_start = self.move
+        self.interacting = self.move is None             # sliding shifts the finished drawing
         self._pinch_hold = self._pinch is not None
 
     def _drag_update(self, g, dx, dy):
@@ -872,12 +986,31 @@ class Preview(Gtk.DrawingArea):
         if not self._moved and math.hypot(dx, dy) < 12:
             return                                       # still a tap
         self._moved = True
+        if self.move is not None:
+            if self._move_start is not None:
+                x0, y0 = self._move_start
+                self._sliding = True
+                self.move = (x0 + dx / self.scale, y0 - dy / self.scale)
+                if self.on_move is not None:
+                    self.on_move(*self.move, False)
+                self.queue_draw()
+            return
         y0, p0 = self._start
         self.yaw = y0 + dx * 0.3
         self.pitch = max(0.0, min(90.0, p0 - dy * 0.3))
         self.queue_draw()
 
+    def _slide_undo(self):
+        """A second finger came down: it's a pinch, so the job goes back to where it was."""
+        if self._sliding:
+            self._sliding = False
+            self.move = self._move_start
+            if self.on_move is not None:
+                self.on_move(*self.move, True)
+        self._move_start = None
+
     def _zoom_begin(self, g, _seq):
+        self._slide_undo()
         self._auto_fit = False
         self.interacting = True
         self._zoom0 = self.scale
@@ -894,6 +1027,10 @@ class Preview(Gtk.DrawingArea):
 
     def _gesture_end(self, *_a):
         self.interacting = False
+        if self._sliding:
+            self._sliding = False
+            if self.on_move is not None:
+                self.on_move(*self.move, True)
         if self._redraw_id:
             GLib.source_remove(self._redraw_id)
         self._redraw_id = GLib.timeout_add(120, self._full)

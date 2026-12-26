@@ -21,7 +21,7 @@ ui/
   gamepad.py          gamepad jogging via /dev/input/js* (Linux joystick API)
   machine/ logic.py   readiness, positions, zero/go/park, homing, jogging (no GTK)  screen.py
   run/     logic.py   load + preflight, start/hold/abort, progress, overrides, prompts  screen.py
-           preview.py 3D toolpath preview, multi-touch
+           preview.py 3D toolpath preview, multi-touch   movejob.py, movepanel.py  Move job
   probe/   logic.py   probe choices + run (routines.Probing / HoleCenter)             screen.py
   files/   logic.py   job files, USB, trash (no GTK)                                  screen.py
   tools/   logic.py   tool, tool setter, tool change, tool table, spindle, outputs    screen.py
@@ -250,6 +250,19 @@ drops it down right below itself (`Popups.dropdown`), not a centred dialog.
     Start; it doesn't block the job. Rapids aren't counted;
   - screw heads sit on its top, instead of where Setup → Bed holes says;
   - Deeper final pass and Drill / bore jobs keep it.
+- **Move job** (`ui/run/movejob.py`, `movepanel.py`, `Preview.set_move`): slides the job and its stock
+  over the machine and the bed holes, seen from the top, to pick an X / Y zero without probing. One
+  finger drags, two zoom and pan, − / + move by the step jog distances, or type the distance. The
+  controls replace the file card, overrides and Start / Hold / Abort meanwhile.
+  - Usable holes are green: the screw's head is all on the stock and every move keeps the clearance
+    of the screw check (`docs/bed-holes.md`). Without a stock or a bit's size none is shown, and the
+    panel says why. Tapping a hole marks or unmarks a screw.
+  - Screw and travel warnings are for the position shown. They're worked out when the finger lifts.
+  - "Use this position" sends `G10 L20 P0 X… Y…` for the current position (nothing moves, Z stays) and
+    waits until the controller reports the new offset. Cancel sends nothing and puts the screw marks
+    back. A position outside the travel can be used, but Start refuses it.
+  - Needs X and Y homed and an idle machine. A stock rotation has to be cleared first (it asks),
+    because a new X / Y zero ends it. A work zero changed elsewhere drops the position, with a notice.
 - Progress (line from 0xD7, percent, elapsed, about how long is left: the estimate is scaled by how
   the job is really going), live feed and spindle, feed and spindle overrides (large + / − buttons, Reset; every job start sets both back to
   100 %, owner 2026-12-03).

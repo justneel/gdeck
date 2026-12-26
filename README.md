@@ -92,6 +92,8 @@ for a tool change, or switch an output while no job is running.
 - Show each cut as wide as the bit, to see which material the job removes.
 - Show your stock in the 3D preview. gDeck reads its size and zero position from the file's
   `STOCK/BLOCK` comment, or you can enter them. If a cut goes too far below the stock, gDeck warns you.
+- Move the job on screen: drag it with its stock over the bed holes, and gDeck highlights the holes
+  where a screw stays clear of every cut. Then use that position as the X and Y zero.
 - Progress, time left, spindle speed and load, and feed and spindle overrides.
 - `M0` pauses that show the message from your program on a full-screen card.
 - Your own G-code at the start and end of every job, around tool changes, and after an abort. For
