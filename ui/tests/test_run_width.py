@@ -42,8 +42,12 @@ class RunScreenWidthTests(unittest.TestCase):
                       + "· 1 h 23 min elapsed · about 2 h 10 min left · HOLD")
         pump()
         self.assertLessEqual(text.get_preferred_width()[0], SCREEN_W)
-        self.assertLessEqual(win.get_child().get_preferred_width()[0], SCREEN_W)
         self.assertEqual(win.get_allocated_width(), SCREEN_W)
+
+        # one screen that's too wide stretches them all (they share a Gtk.Stack)
+        for name, screen in app.screens.items():
+            self.assertLessEqual(screen.get_preferred_width()[0], SCREEN_W, name)
+        self.assertLessEqual(win.get_child().get_preferred_width()[0], SCREEN_W)
 
         # the buttons over the preview fit too, with the bed holes one showing
         app.run_screen.holes_btn.show()

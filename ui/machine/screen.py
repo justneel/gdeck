@@ -110,7 +110,7 @@ class MachineScreen(Gtk.Box):
                 g.attach(wdg, c, r, 1, 1)
             self.rows[axis] = (name, work, mach, zero, go, home)
         v.pack_start(g, False, False, 0)
-        row = Gtk.Box(spacing=10, homogeneous=True)
+        row = Gtk.Box(spacing=10)          # each as wide as its text: six equal ones don't fit
         self.move_buttons = []
         for text, fn, hlp in (
                 ("Zero XY", lambda: self._act("zero", "XY"),
