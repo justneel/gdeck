@@ -19,6 +19,7 @@ from ..prompt import PromptCover  # noqa: E402
 from ..stock import text as stock_text  # noqa: E402
 from ..topbar import TopBar  # noqa: E402
 from .movepanel import MovePanel  # noqa: E402
+from .placepanel import PlacePanel  # noqa: E402
 from .preview import Preview  # noqa: E402
 
 MM_PER_IN = 25.4
@@ -64,13 +65,16 @@ class RunScreen(Gtk.Overlay):
         self.controls = self._controls()
         for w in (self.progress_box, self.live_section, self.controls):
             body.pack_start(w, False, False, 0)
-        # Move job (movejob.py): its controls replace the ones above while it's on
+        # Move job and Place stock (movejob.py, placestock.py): the controls of the one that's on
+        # replace the ones above
         self.move_panel = MovePanel(run, panel, popups, self.refresh, self._stock_card)
-        self.move_panel.show_all()
-        self.move_panel.hide()
-        self.move_panel.set_no_show_all(True)
-        body.pack_start(self.move_panel, False, False, 0)
-        self._hidden_for_move = None         # the widgets Move job hid, None = not moving
+        self.place_panel = PlacePanel(run, panel, popups, self.refresh)
+        for w in (self.move_panel, self.place_panel):
+            w.show_all()
+            w.hide()
+            w.set_no_show_all(True)
+            body.pack_start(w, False, False, 0)
+        self._hidden = None                  # the widgets hidden for it, None = neither is on
         self.cover = PromptCover(self._press)
         self.add_overlay(self.cover)
         run.on_change = self._file_changed
@@ -189,12 +193,18 @@ class RunScreen(Gtk.Overlay):
             "screws can hold the stock. Then use that place as the new X and Y zero. The machine "
             "doesn't move."))
         self.move_btn.set_no_show_all(True)
+        self.place_btn = W.button("Place stock", self._place_stock, "seg", help=(
+            "Helps you put the real stock where the preview shows it. The bit goes to three places "
+            "at the stock's edges, one tap at a time, and you slide the stock against it. The "
+            "machine moves; the spindle must be off."))
+        self.place_btn.set_no_show_all(True)
         corner = Gtk.Box(spacing=8)
         corner.set_halign(Gtk.Align.END)
         corner.set_valign(Gtk.Align.END)
         corner.set_margin_bottom(10)
         corner.set_margin_end(10)
         corner.pack_start(self.move_btn, False, False, 0)
+        corner.pack_start(self.place_btn, False, False, 0)
         corner.pack_start(self.goto_btn, False, False, 0)
         ov.add_overlay(corner)
         return ov
@@ -409,8 +419,8 @@ class RunScreen(Gtk.Overlay):
         run = self.run
         stock = run.stock()
         self.stock_btn.set_sensitive(run.file is not None and not run.running())
-        self.stock_show_btn.set_visible(stock is not None)
-        on = run.store.get("stock_show")
+        self.stock_show_btn.set_visible(stock is not None and not run.place.active())
+        on = run.store.get("stock_show") or run.place.active()
         self.stock_show_btn.set_label("Hide stock" if on else "Show stock")
         if stock is None or not on:
             self.view.set_stock(None)
@@ -547,6 +557,7 @@ class RunScreen(Gtk.Overlay):
             return                            # it ended while the finger was down
         mv.dragging = not done
         mv.set_moved(x, y)
+        self.view.set_move(mv.moved())        # an axis held at a saved zero stays put
         if done:
             self.refresh()
         else:
@@ -559,28 +570,37 @@ class RunScreen(Gtk.Overlay):
         else:
             self._hole_card(hole)
 
-    def _show_move(self):
-        """Swap the screen's controls when Move job begins or ends, and keep the preview on it."""
-        mv = self.run.move
-        if mv.active() and self._hidden_for_move is None:
-            self._hidden_for_move = [w for w in (
+    def _place_stock(self):
+        self.place_panel.begin()
+
+    def _show_guides(self):
+        """Swap the screen's controls when Move job or Place stock begins or ends, and keep the
+        preview on it."""
+        mv, pl = self.run.move, self.run.place
+        on = mv.active() or pl.active()
+        if on and self._hidden is None:
+            self._hidden = [w for w in (
                 self.file_section, self.progress_box, self.live_section, self.controls,
                 self.view_btns["top"], self.view_btns["iso"], self.expand_btn, self.load_btn)
                 if w.get_visible()]
-            for w in self._hidden_for_move:
+            for w in self._hidden:
                 w.hide()
-            self.move_panel.show()
-        elif not mv.active() and self._hidden_for_move is not None:
-            for w in self._hidden_for_move:
+        elif not on and self._hidden is not None:
+            for w in self._hidden:
                 w.show()
-            self._hidden_for_move = None
-            self.move_panel.hide()
+            self._hidden = None
+        self.move_panel.set_visible(mv.active())
+        self.place_panel.set_visible(pl.active())
         self.view.set_usable(mv.usable()[0])
         self.view.set_move(mv.moved() if mv.active() else None)
+        self.view.set_stops([(s.x - pl.offset[0], s.y - pl.offset[1], i == pl.i, s.edge)
+                             for i, s in enumerate(pl.stops)] if pl.active() else None, pl.bit_d)
         self.move_panel.refresh()
-        if mv.notice and self.popups.current is None:
-            self.popups.message("Move job", mv.notice)
-            mv.notice = ""
+        self.place_panel.refresh()
+        for title, guide in (("Move job", mv), ("Place stock", pl)):
+            if guide.notice and self.popups.current is None:
+                self.popups.message(title, guide.notice)
+                guide.notice = ""
 
     def _hole_card(self, hole):
         bh = self.run.bedholes
@@ -798,7 +818,7 @@ class RunScreen(Gtk.Overlay):
         self.view.set_envelope(*self._envelope())
         self._show_stock()
         self._show_holes(m)
-        self._show_move()
+        self._show_guides()
         imperial = v.units == "in"
         if m is not None:
             k = MM_PER_IN if imperial else 1.0
@@ -821,7 +841,9 @@ class RunScreen(Gtk.Overlay):
         self.abort_btn.set_sensitive(running)
         self.from_line_btn.set_sensitive(ok)
         going = run.going_to_start()
-        moving = run.move.active()
+        moving = run.move.active() or run.place.active()
+        self.place_btn.set_visible(f is not None and not running and not moving)
+        self.place_btn.set_sensitive(not going)
         self.move_btn.set_visible(f is not None and not running and not moving)
         self.move_btn.set_sensitive(run.move.can_begin()[0])
         self.goto_btn.set_visible(f is not None and not running and not moving)

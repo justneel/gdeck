@@ -85,6 +85,24 @@ class MoveJobTests(unittest.TestCase):
         self.assertEqual(bh.screwed_ids(), [a.id])
         self.assertEqual(self.mv.moved(), (0, 0))
 
+    def test_saved_zero_holds_its_axis(self):
+        mv = self.mv
+        mv.begin()
+        mv.hold("Fence", {"X": 25.0})
+        self.assertEqual(mv.pos, (25, 10))
+        mv.set_moved(3, 4)
+        mv.step(1, 1)
+        self.assertEqual(mv.pos, (25, 15))
+        mv.release("X")
+        mv.step(1, 0)
+        self.assertEqual(mv.pos, (26, 15))
+        mv.hold("Corner", {"X": 25.0, "Y": 12.0})
+        self.assertIsNone(mv.save())
+        self.ticks()
+        self.assertFalse(mv.active() or mv.held)
+        self.assertAlmostEqual(self.rig.fake.offset[0], 25, places=3)
+        self.assertAlmostEqual(self.rig.fake.offset[1], 12, places=3)
+
     def test_usable_holes_follow_the_job(self):
         self.mv.begin()
         # stock covers machine 10..70 x 10..50, cut at Y46; keep-out 6.5 + 3 + 2 below it: Y34.5
@@ -238,6 +256,31 @@ class ScreenTests(unittest.TestCase):
         self.assertFalse(self.rs.move_panel.get_visible())
         self.app.conn.link.offset[:2] = [10.0, 10.0]
         self.settle()
+
+    def test_saved_zero_from_the_panel(self):
+        rs, mv = self.rs, self.app.run.move
+        p = rs.move_panel
+        self.app.store.set("saved_zeros", [])
+        p.zeros_btn.clicked()
+        self.find(self.app.popups.current, "OK").clicked()
+        self.app.store.set("saved_zeros", [{"name": "Fence", "pos": {"X": 22.0}}])
+        p.zeros_btn.clicked()
+        self.find(self.app.popups.current, "Fence · X").clicked()
+        self.pump()
+        self.assertEqual(mv.pos, (22, 10))
+        self.assertIn("X stays at Fence.", p.where.get_text())
+        self.assertFalse(p.nudges["X"][0].get_sensitive())
+        self.assertTrue(p.nudges["Y"][0].get_sensitive())
+        self.assertLessEqual(self.win.get_child().get_preferred_width()[0], 1080)
+        v = rs.view
+        v._drag_begin(None, 0, 0)
+        v._drag_update(None, 20 * v.scale, -5 * v.scale)
+        self.assertAlmostEqual(v.move[0], 12)                # only Y follows the finger
+        self.assertAlmostEqual(v.move[1], 5)
+        v._gesture_end()
+        p.zeros_btn.clicked()
+        self.find(self.app.popups.current, "Release X (Fence)").clicked()
+        self.assertEqual(mv.held, {})
 
     def test_second_finger_undoes_the_slide(self):
         v, mv = self.rs.view, self.app.run.move

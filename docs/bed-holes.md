@@ -64,7 +64,8 @@ zero, the screws or the tool sizes change.
 Run → Move job slides the job and its stock over the holes on screen. Holes where a screw fits are
 green: the head is all on the stock, and no move clashes with it by the rule above. This needs the
 stock's size and the diameter of every bit that cuts. Tap a hole to mark a screw, then use the position
-as the X / Y zero. The machine doesn't move, so put the real stock where the preview shows it.
+as the X / Y zero. The machine doesn't move, so put the real stock where the preview shows it: Run → Place stock uses the
+bit as a stop to slide it against.
 
 ## Drill / bore
 

@@ -169,6 +169,10 @@ PARAMS = (
     _p("stock.overcut", 1.0, "mm", 0.0, 50.0, "Stock", "Cut below the stock before warning",
        "Cutting a little below the stock is normal, to get all the way through. The Run screen warns "
        "when a job cuts deeper below it than this. Only checked when the stock's size is known."),
+    # ---------------------------------------------------------------- ui/run/placestock.py
+    _p("place.inset", 20.0, "mm", 1.0, 500.0, "Stock", "Place stock: stops from the corners",
+       "Place stock puts its two stops along the front edge this far in from the stock's corners, "
+       "but at most a quarter of the edge. Further apart squares the stock better."),
     # ---------------------------------------------------------------- comm/gcode/bedholes.py
     _p("bedholes.clearance", 2.0, "mm", 0.0, 50.0, "Bed holes", "Clearance from the screw head",
        "Run screen warning: a move clashes with a marked screw when the bit gets closer than "

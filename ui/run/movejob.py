@@ -5,6 +5,9 @@ then save where it ended up as the X / Y work zero. The machine doesn't move. No
     the planned one. Nothing is sent before save(); cancel() also puts the screw marks back.
   - save() sets the zero with G10 L20 at the current position, the line the Zero buttons use, so
     every controller takes it. It ends once the controller reports the new offset, else says so.
+  - A saved zero (ui/saved_zeros.py, a fence on the bed) can place the job: hold() puts the job's zero
+    there on the axes it holds, and those then stay put until released, so the job slides along the
+    fence.
   - The checks (marked screws, usable holes, travel) are made for `pos`. They wait while a finger
     drags (`dragging`).
   - Usable holes: the screw's head is all on the stock and no move comes near it. Nothing is
@@ -30,6 +33,7 @@ class MoveJob:
         self.run = run
         self.base = None               # (x, y) work offset at the start, None = not moving a job
         self.pos = None                # (x, y) planned work offset
+        self.held = {}                 # axis -> name of the saved zero it stays at
         self.dragging = False
         self.notice = ""               # why it ended by itself, shown once
         self._screws = []              # screw marks to put back on cancel
@@ -62,6 +66,8 @@ class MoveJob:
         run = self.run
         if run.running():
             return False, "A program is running."
+        if run.place.active():
+            return False, "Finish or cancel Place stock first."
         if run.going_to_start():
             return False, "Moving to the start point"
         if run.panel is not None and run.panel.jogging():
@@ -79,6 +85,7 @@ class MoveJob:
         if self.run.rotation.active():
             return "Clear the stock rotation first."
         self.base = self.pos = self.offset()
+        self.held = {}
         self.dragging, self.notice, self._saving = False, "", None
         self._screws = self.run.bedholes.screwed_ids()
         return None
@@ -91,7 +98,7 @@ class MoveJob:
 
     def _end(self, notice=""):
         self.base = self.pos = self._saving = None
-        self.dragging = False
+        self.dragging, self.held = False, {}
         self.notice = notice
         self._near = self._usable = None
 
@@ -102,15 +109,25 @@ class MoveJob:
         return (self.pos[0] - self.base[0], self.pos[1] - self.base[1]) if self.active() else (0.0, 0.0)
 
     def set_moved(self, x=None, y=None):
+        """An axis held at a saved zero doesn't move."""
         if not self.active() or self.saving():
             return
-        old = self.moved()
-        self.pos = tuple(b + (o if v is None else float(v))
-                         for b, o, v in zip(self.base, old, (x, y)))
+        self.pos = tuple(p if v is None or a in self.held else b + float(v)
+                         for a, b, p, v in zip("XY", self.base, self.pos, (x, y)))
 
     def step(self, dx, dy):
         x, y = self.moved()
         self.set_moved(x + dx, y + dy)
+
+    def hold(self, name, pos):
+        """Put the job's zero at the saved zero `name` ({axis: machine mm}) and keep it there."""
+        if self.active() and not self.saving():
+            self.pos = tuple(float(pos.get(a, p)) for a, p in zip("XY", self.pos))
+            self.held.update({a: name for a in pos})
+
+    def release(self, axis):
+        """Let `axis` move again, from where it is."""
+        self.held.pop(axis, None)
 
     def save(self):
         """Make the planned position the X / Y zero. None or a message."""

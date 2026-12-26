@@ -27,23 +27,32 @@ class MovePanel(Gtk.Box):
             self.steps.append(b)
             head.pack_start(b, False, False, 0)
         v.pack_start(head, False, False, 0)
-        self.values = []
+        self.values, self.nudges = [], {"X": [], "Y": []}
         axes = Gtk.Box(spacing=28, homogeneous=True)
         for i, a in enumerate("XY"):
             row = Gtk.Box(spacing=10)
             row.pack_start(W.label(a, "axis"), False, False, 0)
-            row.pack_start(W.button("−", lambda i=i: self._step(i, -1), "key",
-                                    help="Moves the job one step towards −%s." % a), False, False, 0)
+            minus = W.button("−", lambda i=i: self._step(i, -1), "key",
+                             help="Moves the job one step towards −%s." % a)
+            row.pack_start(minus, False, False, 0)
             val = W.button("", lambda i=i: self._type(i), "setval", "cellval", help=(
                 "How far the job is from where it was along %s. Tap to type it." % a))
             self.values.append(val)
             row.pack_start(val, True, True, 0)
-            row.pack_start(W.button("+", lambda i=i: self._step(i, 1), "key",
-                                    help="Moves the job one step towards +%s." % a), False, False, 0)
+            plus = W.button("+", lambda i=i: self._step(i, 1), "key",
+                            help="Moves the job one step towards +%s." % a)
+            row.pack_start(plus, False, False, 0)
+            self.nudges[a] = [minus, val, plus]
             axes.pack_start(row, True, True, 0)
         v.pack_start(axes, False, False, 0)
+        place = Gtk.Box(spacing=12)
         self.where = W.label("", "hint", wrap=True)
-        v.pack_start(self.where, False, False, 0)
+        place.pack_start(self.where, True, True, 0)
+        self.zeros_btn = W.button("Saved zeros", self._zeros, "seg", help=(
+            "Puts the job's X or Y zero at one you saved on the Machine screen, such as a fence, and "
+            "keeps it there while you slide the job along it."))
+        place.pack_end(self.zeros_btn, False, False, 0)
+        v.pack_start(place, False, False, 0)
         holes = Gtk.Box(spacing=12)
         self.holes = W.label("", "small", wrap=True)
         holes.pack_start(self.holes, True, True, 0)
@@ -93,6 +102,23 @@ class MovePanel(Gtk.Box):
                            "it towards −%s." % (unit, a), got,
                            initial="%g" % round(self.move.moved()[axis] / k, 4))
 
+    def _zeros(self):
+        mv, zeros = self.move, self.run.zeros
+        entries = zeros.all() if zeros is not None else []
+        if not entries:
+            self.popups.message("Saved zeros", "None yet. Save one on the Machine screen: probe or zero "
+                                "X or Y at the fence, then Saved zeros → Save current zero.")
+            return
+
+        def then(fn, *args):
+            return lambda: (fn(*args), self.on_change())
+        opts = [("Release %s (%s)" % (a, n), then(mv.release, a), "Lets %s move again." % a)
+                for a, n in sorted(mv.held.items())]
+        opts += [("%s · %s" % (n, " and ".join(pos)), then(mv.hold, n, pos),
+                  "Zero at machine %s." % zeros.text(pos)) for n, pos in entries]
+        self.popups.choose("Saved zeros", "Put the job's zero at a saved one. It stays there while you "
+                           "slide the job the other way.", opts)
+
     def _cancel(self):
         self.move.cancel()
         self.on_change()
@@ -125,8 +151,13 @@ class MovePanel(Gtk.Box):
             text = "%+.*f %s" % (d, v / k + 0.0, units)
             if b.get_label() != text:
                 b.set_label(text)
-        self._text(self.where, "Drag the job, or use − and +. Zero will be at machine X%.*f Y%.*f %s."
-                   % (d, mv.pos[0] / k, d, mv.pos[1] / k, units))
+        held = " ".join("%s stays at %s." % (a, n) for a, n in sorted(mv.held.items()))
+        self._text(self.where, "%s Zero will be at machine X%.*f Y%.*f %s."
+                   % (held or "Drag the job, or use − and +.", d, mv.pos[0] / k, d, mv.pos[1] / k, units))
+        for a, buttons in self.nudges.items():
+            for b in buttons:
+                b.set_sensitive(a not in mv.held)
+        self.zeros_btn.set_sensitive(not mv.saving())
         ids, why = mv.usable()
         has_holes = self.run.bedholes.map() is not None
         if not has_holes:

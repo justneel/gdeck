@@ -44,7 +44,9 @@ from ..jogpath import JogPath, machine_mm as jogpath_mpos
 from ..stock import StockEntries, StockForm, text as stock_text
 from ..stock_rotation import StockRotation
 from ..tooling import Tooling
+from ..saved_zeros import SavedZeros
 from .movejob import MoveJob
+from .placestock import PlaceStock
 
 MM_PER_IN = 25.4
 WATCH_S = 1.0              # how often the loaded file is checked for a new version
@@ -119,7 +121,9 @@ class RunPanel:
         self.rotation = getattr(panel, "rotation", None) or StockRotation(store)
         # the way back to the work after jogging away (shared with the Machine screen's panel)
         self.jog_path = getattr(panel, "jog_path", None) or JogPath(store)
+        self.zeros = SavedZeros(panel) if panel is not None else None   # only read here
         self.move = MoveJob(self)          # sliding the job over the bed holes (movejob.py)
+        self.place = PlaceStock(self)      # sliding the stock against the bit (placestock.py)
         self.delete_after_run = bool(store.get("delete_after_run"))
         self.on_change = lambda: None      # the screen sets this (loaded file changed)
         self._spindle_prompted = None
@@ -140,6 +144,7 @@ class RunPanel:
         self._goto = None                  # G-code lines still to send while going to the start
         self._goto_stopped = False         # inside stop_go_to_start: its "aborted" isn't a job's
         self._goto_path = False            # this go-to-start goes back along the jog path
+        self._goto_failed = ""             # card title when its moves are stopped by an error
 
     @property
     def machine(self):
@@ -507,6 +512,8 @@ class RunPanel:
             return False, "Moving to the start point"
         if self.move.active():
             return False, "Finish or cancel Move job first."
+        if self.place.active():
+            return False, "Finish or cancel Place stock first."
         ok, why = self.machine_ready()
         if not ok:
             return False, why
@@ -734,22 +741,32 @@ class RunPanel:
             start_z = self.work_z(moves[-1][2])
         xy, zl = "G90 G0 X%s Y%s" % (_num(x / k), _num(y / k)), "G90 G0 Z%s" % _num(z / k)
         lines += [zl, xy] if z >= start_z else [xy, zl]
+        return self.send_moves(lines, "Go to start stopped", path=bool(moves))
+
+    def send_moves(self, lines, failed, path=False):
+        """Send G-code moves one after the other (Go to start, Place stock); going_to_start() until
+        the last is done. failed: the card's title if the controller stops them. path: they go back
+        along the jog path. Returns None or why not. Moves the machine."""
         self._goto = deque(lines[1:])
-        self._goto_path = bool(moves)
+        self._goto_path, self._goto_failed = path, failed
         self.jog_path.paused = True                # our own moves aren't jogs
         try:
-            m.mdi(lines[0])
+            self.machine.mdi(lines[0])
         except (GcodeError, RuntimeError) as e:
-            self._goto = None
-            self.jog_path.paused = False
+            self._goto_end(False)
             return str(e)
         return None
+
+    def _goto_end(self, ok):
+        self._goto = None
+        self.jog_path.paused = self.place.active()     # it doesn't record while placing the stock
+        self.place.moves_ended(ok)
 
     def stop_go_to_start(self):
         if self._goto is None:
             return
-        self._goto, self._goto_stopped = None, True   # the "aborted" abort() emits is ours
-        self.jog_path.paused = False                   # stopped part way: the path still leads back
+        self._goto_stopped = True          # the "aborted" abort() emits is ours
+        self._goto_end(False)              # stopped part way: the jog path still leads back
         m = self.machine
         try:
             if m is not None:
@@ -763,22 +780,19 @@ class RunPanel:
             return kind == "aborted" and self._goto_stopped
         if kind == "done" and info.get("job") == "mdi":
             if not self._goto:
-                self._goto = None
-                self.jog_path.paused = False
+                self._goto_end(True)
                 if self._goto_path:
                     self.jog_path.clear()          # followed to the end: at the job's start now
                 return True
             try:
                 self.machine.mdi(self._goto.popleft())
             except (GcodeError, RuntimeError):
-                self._goto = None
-                self.jog_path.paused = False
+                self._goto_end(False)
             return True
         if kind in ("error", "aborted"):
-            self._goto = None              # not a job: no abort G-code, no "aborted" result
-            self.jog_path.paused = False
+            self._goto_end(False)          # not a job: no abort G-code, no "aborted" result
             if kind == "error":
-                self.prompt = Prompt("error", "Go to start stopped",
+                self.prompt = Prompt("error", self._goto_failed,
                                      info.get("text") or "The controller stopped the move.",
                                      [("ok", "OK", "value")])
             return True
@@ -1135,6 +1149,7 @@ class RunPanel:
         self._watch_file(now)
         self._watch_rotation()
         self.move.tick()
+        self.place.tick()
         last, self._tick_at = self._tick_at, now
         if last is None or not self.running():
             return

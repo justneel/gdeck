@@ -23,6 +23,7 @@ ui/
   machine/ logic.py   readiness, positions, zero/go/park, homing, jogging (no GTK)  screen.py
   run/     logic.py   load + preflight, start/hold/abort, progress, overrides, prompts  screen.py
            preview.py 3D toolpath preview, multi-touch   movejob.py, movepanel.py  Move job
+           placestock.py, placepanel.py  Place stock
   probe/   logic.py   probe choices + run (routines.Probing / HoleCenter)             screen.py
   files/   logic.py   job files, USB, trash (no GTK)                                  screen.py
   tools/   logic.py   tool, tool setter, tool change, tool table, spindle, outputs    screen.py
@@ -270,8 +271,25 @@ drops it down right below itself (`Popups.dropdown`), not a centred dialog.
   - "Use this position" sends `G10 L20 P0 X… Y…` for the current position (nothing moves, Z stays) and
     waits until the controller reports the new offset. Cancel sends nothing and puts the screw marks
     back. A position outside the travel can be used, but Start refuses it.
+  - "Saved zeros" puts the job's X and / or Y zero at a saved one and holds it there, so the job slides
+    along that fence. The same popup releases it.
   - Needs X and Y homed and an idle machine. A stock rotation has to be cleared first (it asks),
     because a new X / Y zero ends it. A work zero changed elsewhere drops the position, with a notice.
+- **Place stock** (`ui/run/placestock.py`, `placepanel.py`): puts the real stock where the preview shows
+  it. **Moves the machine**, one point per tap: Z to the top of its travel, then X / Y (`G53 G0`).
+  - Points 1 and 2 are on the front edge, Setup → Parameters → Stock → "stops from the corners" (20 mm)
+    in from its corners, and square the stock. Point 3 is halfway along the left edge. Each is half the
+    bit's diameter outside the stock. The back or right edge is used when the machine can't reach past
+    the front or left one.
+  - When an edge of the stock is at a saved zero (the zero is on that edge and equals the saved one),
+    it asks whether a fence is there now. If so, the bit isn't sent to that edge, and one point in the
+    middle of the other edge is enough. With fences on both, no point is needed.
+  - gDeck never lowers the bit: the user steps Z down beside the stock and slides the stock against it.
+    Any point can be gone to again as a check. "Lift and finish" only moves Z up.
+  - Needs X, Y and Z homed, the spindle off (checked before every move), the stock's size and the
+    diameter of the bit in the spindle. It ends with a notice when the zero, stock or bit changes.
+  - It saves nothing, and Start waits until it's finished or canceled. The jog path (Go to start) is
+    dropped.
 - Progress (line from 0xD7, percent, elapsed, about how long is left: the estimate is scaled by how
   the job is really going), live feed and spindle, feed and spindle overrides (large + / − buttons, Reset; every job start sets both back to
   100 %, owner 2026-12-03).

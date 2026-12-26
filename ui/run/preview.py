@@ -212,7 +212,9 @@ class Preview(Gtk.DrawingArea):
         self._move_start = None           # self.move when the finger went down
         self._sliding = False             # a finger is sliding the job now
         self._layer = None                # [key, surface, x px, y px, all of the job is on it]
-        self._view_before = None          # (yaw, pitch, fit target) before Move job
+        self._view_before = None          # (yaw, pitch, fit target) before Move job / Place stock
+        self.stops = None                 # Place stock: [(work x, work y, current, edge)] or None
+        self.stop_d = 0.0                 # the bit's diameter there, mm
         self._moved = False               # the finger moved since it went down (no tap)
         self.set_size_request(-1, 600)
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
@@ -350,6 +352,42 @@ class Preview(Gtk.DrawingArea):
             if first:
                 self.fit()
             self.queue_draw()
+
+    def set_stops(self, stops, bit_d=0.0):
+        """Place stock: the places the bit is a stop at, numbered, seen from the top at first;
+        None = off, the view as before."""
+        if stops == self.stops:
+            return
+        was, self.stops, self.stop_d = self.stops, stops, bit_d
+        if was is None:
+            self._view_before = (self.yaw, self.pitch, self.fit_target)
+            self.yaw, self.pitch = VIEWS["top"]
+            self.fit_target = "job"
+        elif stops is None:
+            self.yaw, self.pitch, self.fit_target = self._view_before
+        if was is None or stops is None:
+            self._auto_fit = True
+            self.fit()
+        self.queue_draw()
+
+    def _draw_stops(self, cr):
+        a, b, c, d, e, kx, ky = self._projector()
+        z = self.stock[2] if self.stock is not None else 0.0
+        cr.select_font_face("Sans", 0, 1)
+        cr.set_font_size(26)
+        for n, (x, y, now, edge) in enumerate(self.stops):
+            px, py = a * x + b * y + kx, c * x + d * y + e * z + ky
+            cr.set_source_rgb(*(USABLE_RGB if now else (0.75, 0.8, 0.85)))
+            cr.new_path()
+            cr.arc(px, py, max(self.stop_d / 2.0 * self.scale, 4.0), 0, 2 * math.pi)
+            (cr.fill if now else cr.stroke)()
+            # the number on the side away from the job
+            dx, dy = px - self.get_allocated_width() / 2, py - self.get_allocated_height() / 2
+            far = max(self.stop_d / 2.0 * self.scale, 4.0) + 24
+            nx, ny = (0, math.copysign(far, dy)) if edge in ("front", "back") else (math.copysign(far, dx), 0)
+            ext = cr.text_extents(str(n + 1))
+            cr.move_to(px + nx - ext.width / 2 - ext.x_bearing, py + ny - ext.height / 2 - ext.y_bearing)
+            cr.show_text(str(n + 1))
 
     def hole_at(self, sx, sy, within=28.0):
         """The bed hole drawn nearest screen point (sx, sy), if within `within` px, else None."""
@@ -502,6 +540,9 @@ class Preview(Gtk.DrawingArea):
             self._cache[2] = split
         cr.set_source_surface(self._cache[1], 0, 0)
         cr.paint()
+        if self.stops is not None:
+            cr.set_line_width(2.5)
+            self._draw_stops(cr)
         self._draw_tool(cr)
         if self.show_load:
             self._draw_load_legend(cr, w, h)

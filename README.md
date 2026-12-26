@@ -94,6 +94,10 @@ for a tool change, or switch an output while no job is running.
   `STOCK/BLOCK` comment, or you can enter them. If a cut goes too far below the stock, gDeck warns you.
 - Move the job on screen: drag it with its stock over the bed holes, and gDeck highlights the holes
   where a screw stays clear of every cut. Then use that position as the X and Y zero.
+- Place the stock without probing: the bit moves to three points at the edges of the planned position,
+  one tap at a time, and you slide the stock against it.
+- Use your saved zeros for both: slide the job along a fence, and use the fence as the stop for its edge
+  of the stock.
 - Progress, time left, spindle speed and load, and feed and spindle overrides.
 - `M0` pauses that show the message from your program on a full-screen card.
 - Your own G-code at the start and end of every job, around tool changes, and after an abort. For
