@@ -34,6 +34,7 @@ SCHEMA = {
     "stock_show": ("bool", True),                 # draw it in the Run screen's preview
     "stock_entries": ("json", []),                # typed in: [[file path, size mm, zero on it mm], ...]
     "stock_units": ("str", ""),                   # Stock card: 'mm' / 'in' last picked ('' = screen's)
+    "saved_zeros": ("json", []),                  # ui/saved_zeros.py: [{"name", "pos": {"X" / "Y": machine mm}}]
     # General > Probe
     "probe_speed": ("float", 1000.0),             # pushed to the controller on connect
     "probe_coarse": ("float", 1000.0),

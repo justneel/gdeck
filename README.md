@@ -146,6 +146,8 @@ for a tool change, or switch an output while no job is running.
 - Step or joystick jogging on the screen, and gamepad support with configurable buttons.
 - Manual G-code entry (MDI) with a G-code keypad and history, plus 12 macros.
 - Work offsets `G54` to `G59`, with zero, go to zero, and home for each axis.
+- Saved zeros: name the X or Y zero of a fence or stop that always goes back to the same place, and
+  set it again without probing.
 - A checklist of what's left to do before you can cut.
 - Parking near home before shutdown, optional homing at power-on, and automatic power-off when idle.
 - About 45 adjustable parameters for probing, homing, drilling, and time limits.

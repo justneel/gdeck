@@ -19,7 +19,9 @@ from ..gcode_keys import GcodeKeys, LinesEditor, keyboard_buttons  # noqa: E402
 from ..mdi import MdiModel  # noqa: E402
 from ..help import COMMON  # noqa: E402
 from ..topbar import TopBar  # noqa: E402
+from ..saved_zeros import SavedZeros  # noqa: E402
 from .logic import MachinePanel  # noqa: E402
+from .zeros import ZerosPopups  # noqa: E402
 
 MACRO_BUTTONS = 4              # macros shown on the screen; the rest behind "All macros"
 section = W.section
@@ -42,6 +44,8 @@ class MachineScreen(Gtk.Box):
         self.macros = macros
         self.tool_text = tool_text or (lambda: "")
         self.pick_file = pick_file           # pick_file(title, on_path): job file chooser
+        self.zeros = SavedZeros(panel)
+        self.zeros_ui = ZerosPopups(self.zeros, popups)
         self._last_ready = None
         self._macro_names = None
         self.mdi = MdiModel(panel, panel.store)
@@ -113,6 +117,9 @@ class MachineScreen(Gtk.Box):
                  "Makes the current X and Y position the work zero. Nothing moves."),
                 ("Zero all", lambda: self._act("zero", self.panel.axes()),
                  "Makes the current position the work zero on every axis. Nothing moves."),
+                ("Saved zeros", self.zeros_ui.open,
+                 "X and Y work zeros you saved under a name, such as a fence screwed to the bed. "
+                 "Set one again without probing, or save the zero that is set now."),
                 ("Go to XY 0", lambda: self._act("go_zero", "XY"),
                  "Moves X and Y to the work zero at rapid speed, at the current height (Z doesn't "
                  "lift). Check the path is clear."),
@@ -369,6 +376,12 @@ class MachineScreen(Gtk.Box):
 
     # ------------------------------------------------------------ refresh
 
+    def tick(self):
+        """Called often, whatever screen is shown: did a saved zero that was set arrive?"""
+        msg = self.zeros.tick()
+        if msg:
+            self.popups.message("Zero not confirmed", msg)
+
     def refresh(self):
         v = self.panel.view()
         self.topbar.refresh(v, self.tool_text())
@@ -389,7 +402,7 @@ class MachineScreen(Gtk.Box):
             zero.set_sensitive(v.can_move)
             go.set_sensitive(v.can_move)
         for text, b in self.move_buttons:
-            b.set_sensitive(v.can_move or text == "Home all")
+            b.set_sensitive(v.can_move or text in ("Home all", "Saved zeros"))
         self.move_reason.set_text(v.routine if v.routine else
                                   "" if v.can_move else "Zero, Go and Park: " + v.move_reason)
 

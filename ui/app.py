@@ -806,6 +806,7 @@ class App:
             self._rotation_cleared()
         self.panel.jog_path.sample(self.conn.machine)   # the way back to the work (Go to start)
         self.run.tick()                  # tool run time, whatever screen is shown
+        self.machine_screen.tick()       # a saved zero that was set: confirmed by the controller?
         self._idle_tick()
         self._autohome_tick()
         if self.web_api is not None:

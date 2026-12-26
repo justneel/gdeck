@@ -18,6 +18,7 @@ ui/
   jogpad.py           the jog area (Step / Joystick) shared by Machine, Probe and tool change
   prompt.py           full-screen step card (tool change, spindle on/off, job complete, errors)
   macros.py           12 macros (name + G-code file)
+  saved_zeros.py      named X / Y work zeros (Machine screen, popups in machine/zeros.py)
   gamepad.py          gamepad jogging via /dev/input/js* (Linux joystick API)
   machine/ logic.py   readiness, positions, zero/go/park, homing, jogging (no GTK)  screen.py
   run/     logic.py   load + preflight, start/hold/abort, progress, overrides, prompts  screen.py
@@ -203,8 +204,16 @@ drops it down right below itself (`Popups.dropdown`), not a centred dialog.
   while homing (`machine_limits.c`), so Abort during any grblHAL homing now resets too.
   `ui/autohome.py`.
 - **Positions:** work and machine position per axis; Zero (`G10 L20 P0 X0`), Go 0, Home per axis;
-  Zero XY, Zero all, Go to XY 0, Park, Home all. Homing asks first, then runs
+  Zero XY, Zero all, Saved zeros, Go to XY 0, Park, Home all. Homing asks first, then runs
   `comm.controllers.rts.homing.Homing` (Z, X, Y, then A); the line under the buttons says what it is doing.
+- **Saved zeros (owner, 2026-12-26, `ui/saved_zeros.py`):** for a fence or stop that always goes
+  back to the same place, such as a bar screwed to the bed's holes. **Save current zero** keeps the
+  active X and / or Y work offset under a name (setting `saved_zeros`, machine mm); **Use** makes it
+  the work zero of the active offset with `G10 L20`, nothing moves, and an axis it doesn't hold is
+  left alone. gDeck then waits up to 5 s for the controller to report that offset and says so if it
+  doesn't. It clears the stock rotation like any new X or Y zero. **Edit**: rename, update to the
+  current zero, delete. No Z: it depends on the bit and the stock. A saved zero relies on homing, so
+  update it after a change to the home switches, travel or motor settings.
 - **Jog** (`ui/jogpad.py`): Step (arrows with diagonals, Stop, Z / A columns, step sizes from Setup)
   or Joystick (drag stick and sliders, Slow / Medium / Fast). Jog speed isn't limited before homing. While a program or routine runs the area is covered (see the wishlist table).
 - **Macros:** the first 4 assigned macros, and All macros (12 slots: run, rename, Edit G-code,
