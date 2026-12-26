@@ -238,6 +238,18 @@ drops it down right below itself (`Popups.dropdown`), not a centred dialog.
   isn't known the button asks; the answer is only used to draw this file, and a skipped one stays a
   thin line with a note in the corner. Fast G1 travel stays thin too. The full diameter is drawn
   whatever the bit's shape (Tools has no shapes), so a V-bit's shallow cuts look too wide.
+- **Stock** (`comm/gcode/stock.py`, `ui/stock.py`): the piece of material as a see-through box in the
+  preview, turned with the stock rotation ("Hide stock" hides it; Fit frames it too). Read from the
+  comment `(STOCK/BLOCK, length, width, height, originX, originY, originZ)`: the program's units, the
+  origin is the work zero from the stock's lower front left corner. There's no G-code standard for it;
+  this is the CutViewer comment that Carbide Create and some Fusion posts write. "Stock…" enters or
+  changes it: the zero is one of nine points and the top or bottom, or typed. An entry is kept per file
+  (`stock_entries`, by path) and wins over the comment until it's removed on the card. Without either,
+  nothing is drawn or checked. With a stock:
+  - a cut deeper below it than Setup → Parameters → Stock (1 mm) gives a red warning, repeated by
+    Start; it doesn't block the job. Rapids aren't counted;
+  - screw heads sit on its top, instead of where Setup → Bed holes says;
+  - Deeper final pass and Drill / bore jobs keep it.
 - Progress (line from 0xD7, percent, elapsed, about how long is left: the estimate is scaled by how
   the job is really going), live feed and spindle, feed and spindle overrides (large + / − buttons, Reset; every job start sets both back to
   100 %, owner 2026-12-03).

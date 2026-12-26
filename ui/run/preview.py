@@ -38,6 +38,9 @@ limits minus the active work offset), is drawn as a dim wireframe with its floor
 shows where it really sits on the machine. "Fit" / double-tap frames the job (the default); "Machine"
 frames the whole envelope.
 
+Stock (owner, 2026-12-26, ui/stock.py): the piece of material as a see-through box, turned with the
+stock rotation, behind the toolpath. "Fit" frames it with the job.
+
 Bed holes (owner, 2026-12-17, ui/bedholes.py): holes of the hole file as grey rings on the stock
 top, holes with a screw in as the screw's head (orange; red when the job runs into it). A tap
 (not a drag) on a hole calls on_hole(hole) - the Run screen's card to mark a screw or drill there.
@@ -71,6 +74,7 @@ CUT_RGB = ((SPEED_MAIN, (0.25, 0.5, 1.0)),                # blue, drawn first (m
            (SPEED_SLOW, (1.0, 0.3, 0.3)),                 # red
            (SPEED_RAPID, RAPID_RGB))                      # fast G1 travel
 DONE_RGB = (0.38, 0.4, 0.43)
+STOCK_RGB = (0.8, 0.6, 0.38)                              # wood
 BAND_DIM = 0.65                                           # bit-width bands against the centre lines
 BAND_BATCH = 250                                          # segments per stroke: long wide strokes that
                                                           # cross themselves get slow in cairo
@@ -190,6 +194,7 @@ class Preview(Gtk.DrawingArea):
         self.unknown_bits = ""            # names of the tools whose size isn't known
         self._width = WIDTH_MAX           # cut line width for the last full drawing, px
         self._size = None
+        self.stock = None                 # (four (x, y) corners, bottom z, top z) or None (set_stock)
         self.holes = ()                   # [(Hole, work x, work y, screwed, clash)] (set_holes)
         self.holes_z = 0.0                # work Z the screw heads sit on
         self._holes_key = None
@@ -287,6 +292,14 @@ class Preview(Gtk.DrawingArea):
             else:
                 self._invalidate()
 
+    def set_stock(self, corners, z0=0.0, z1=0.0):
+        """The stock's four (x, y) corners in work coordinates, counter-clockwise from above, and
+        its bottom and top Z. corners None = no stock drawn."""
+        new = (tuple(corners), z0, z1) if corners else None
+        if new != self.stock:
+            self.stock = new
+            self._refit()
+
     def set_holes(self, holes, base_z=0.0):
         """Bed holes to draw: [(Hole, work x, work y, screwed, clash)], heads on work Z base_z."""
         key = (tuple((h.id, round(x, 3), round(y, 3), bool(sc), bool(cl))
@@ -361,6 +374,10 @@ class Preview(Gtk.DrawingArea):
             lo, hi = (tp.lo, tp.hi) if tp.has_cuts else _bounds(tp)
             r = max(self.bits.values(), default=0.0) / 2 if self.show_width else 0.0
             boxes.append(((lo[0] - r, lo[1] - r, lo[2]), (hi[0] + r, hi[1] + r, hi[2])))
+        if self.stock is not None:
+            pts, z0, z1 = self.stock
+            xs, ys = zip(*pts)
+            boxes.append(((min(xs), min(ys), z0), (max(xs), max(ys), z1)))
         if self.envelope is not None and (self.fit_target == "machine" or not boxes):
             boxes.append(self.envelope)
         if not boxes:
@@ -420,7 +437,7 @@ class Preview(Gtk.DrawingArea):
             return
         key = (w, h, self.yaw, self.pitch, self.scale, tuple(self.pan),
                self.interacting, self.envelope, id(self.tp), self.show_load,
-               self.load_version if self.show_load else 0, self._holes_key,
+               self.load_version if self.show_load else 0, self._holes_key, self.stock,
                tuple(sorted(self.bits.items())) if self.show_width else None)
         split = self._split()
         if self._cache is None or self._cache[0] != key or split < self._cache[2]:
@@ -451,6 +468,8 @@ class Preview(Gtk.DrawingArea):
         tp = self.tp
         if self.envelope is not None:
             self._draw_envelope(cr, a, b, c, d, e, kx, ky)
+        if self.stock is not None:
+            self._draw_stock(cr, a, b, c, d, e, kx, ky)
         if self.holes:
             self._draw_holes(cr, a, b, c, d, e, kx, ky, screws=False)
         n = len(tp) if tp is not None else 0
@@ -711,6 +730,36 @@ class Preview(Gtk.DrawingArea):
                     cr.move_to(*p)
                     cr.line_to(*corners[q])
         cr.stroke()
+
+    def _draw_stock(self, cr, a, b, c, d, e, kx, ky):
+        """The faces turned to the viewer lightly filled; every edge, the hidden ones dimmer."""
+        pts, z0, z1 = self.stock
+        yaw, pitch = math.radians(self.yaw), math.radians(self.pitch)
+        sy, cy, sp, cp = math.sin(yaw), math.cos(yaw), math.sin(pitch), math.cos(pitch)
+        bottom = [(a * x + b * y + kx, c * x + d * y + e * z0 + ky) for x, y in pts]
+        top = [(a * x + b * y + kx, c * x + d * y + e * z1 + ky) for x, y in pts]
+        faces = [(top, cp > 1e-6, 0.20), (bottom, False, 0.0)]
+        for i in range(4):
+            j = (i + 1) % 4
+            nx, ny = pts[j][1] - pts[i][1], pts[i][0] - pts[j][0]      # outward (counter-clockwise)
+            seen = -(nx * sy + ny * cy) * sp > 1e-6
+            faces.append(([bottom[i], bottom[j], top[j], top[i]], seen, 0.12))
+        cr.set_dash([])
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        for shown in (False, True):                       # hidden edges first
+            for face, seen, fill in faces:
+                if seen != shown:
+                    continue
+                cr.move_to(*face[0])
+                for p in face[1:]:
+                    cr.line_to(*p)
+                cr.close_path()
+                if seen:
+                    cr.set_source_rgba(*STOCK_RGB, fill)
+                    cr.fill_preserve()
+                cr.set_source_rgba(*STOCK_RGB, 0.9 if seen else 0.3)
+                cr.set_line_width(2.0 if seen else 1.2)
+                cr.stroke()
 
     def _draw_holes(self, cr, a, b, c, d, e, kx, ky, screws):
         """Empty holes (screws=False): thin grey rings of the hole's size on the stock top.

@@ -16,6 +16,7 @@ from comm.gcode.toolpath import fmt_duration  # noqa: E402
 
 from .. import widgets as W  # noqa: E402
 from ..prompt import PromptCover  # noqa: E402
+from ..stock import text as stock_text  # noqa: E402
 from ..topbar import TopBar  # noqa: E402
 from .preview import Preview  # noqa: E402
 
@@ -109,6 +110,12 @@ class RunScreen(Gtk.Overlay):
             "same tool, spindle, speeds, lead-in and retracts. Use it when a cutout didn't quite "
             "go through. You see it in the preview before you start it."))
         row.pack_end(self.deeper_btn, False, False, 0)
+        # The stock's size and zero (ui/stock.py, owner 2026-12-26)
+        self.stock_btn = W.button("Stock…", self._stock_card, "seg", help=(
+            "The size of your piece of material and where the job's zero is on it. It's read from "
+            "the file when your CAM software writes it; enter or change it here. The preview shows "
+            "it, and gDeck warns when the job cuts too far below it."))
+        row.pack_end(self.stock_btn, False, False, 0)
         # "Start from line…" removed for now (owner, 2026-11-24); _start_from stays for later.
         self.from_line_btn = W.button("Start from line…", self._start_from, "seg",
                                        help="Starts the job from a line you choose.")
@@ -147,6 +154,10 @@ class RunScreen(Gtk.Overlay):
             "noses are drawn at their full diameter, so shallow cuts look wider than they are. "
             "Tap again for thin lines."))
         show.pack_start(self.width_btn, False, False, 0)
+        self.stock_show_btn = W.button("Hide stock", self._toggle_stock, "seg", help=(
+            "Shows or hides the stock (your piece of material) in the preview. Set its size with "
+            "Stock…, above."))
+        show.pack_start(self.stock_show_btn, False, False, 0)
         # Bed holes (ui/bedholes.py): show / hide them; tap one for its card
         self.holes_btn = W.button("Hide holes", self._toggle_holes, "seg", help=(
             "Shows or hides the bed holes from the hole file (Setup > Preferences > Bed holes). "
@@ -368,6 +379,114 @@ class RunScreen(Gtk.Overlay):
         if why:
             self.popups.message("Can't make a deeper pass", why)
 
+    # ------------------------------------------------------------ stock
+
+    def _toggle_stock(self):
+        st = self.run.store
+        st.set("stock_show", not st.get("stock_show"))
+        self.refresh()
+
+    def _show_stock(self):
+        run = self.run
+        stock = run.stock()
+        self.stock_btn.set_sensitive(run.file is not None and not run.running())
+        self.stock_show_btn.set_visible(stock is not None)
+        on = run.store.get("stock_show")
+        self.stock_show_btn.set_label("Hide stock" if on else "Show stock")
+        if stock is None or not on:
+            self.view.set_stock(None)
+        else:
+            self.view.set_stock(stock.corners(run.file.rotation), stock.lo[2], stock.hi[2])
+
+    def _stock_card(self):
+        if self.run.file is not None and not self.run.running():
+            self._stock_form(self.run.stock_form(), self.run.file.path)
+
+    def _stock_form(self, form, path):
+        """Stock card for the file at `path`: mm / in, the size, then where the zero is (nine points
+        seen from above and top / bottom, or typed)."""
+        run = self.run
+        again = lambda: self._stock_form(form, path)       # noqa: E731
+        v = W.vbox(12)
+
+        def line(text, *widgets):
+            r = Gtk.Box(spacing=16)
+            r.pack_start(W.label(text, wrap=True), True, True, 0)
+            for w in reversed(widgets):
+                r.pack_end(w, False, False, 0)
+            v.pack_start(r, False, False, 0)
+
+        def pick(text, on, fn, help):
+            b = W.button(text, lambda: (fn(), again()), "seg", help=help)
+            W.set_class(b, "selected", on)
+            return b
+
+        def units(u):
+            form.set_units(u)
+            run.store.set("stock_units", u)
+
+        def value(key):
+            line(form.LABEL[key], W.button(form.text(key), lambda: self._stock_field(form, key, again),
+                                           "setval", help="Change it."))
+        line("Units", *[pick(u, form.units == u, lambda u=u: units(u), "Shows and types everything in %s."
+                             % name) for u, name in (("mm", "millimetres"), ("in", "inches"))])
+        for key in form.KEYS[:3]:
+            value(key)
+        v.pack_start(W.label("Where the job's X0 Y0 is, seen from above (front at the bottom):", wrap=True),
+                     False, False, 0)
+        grid = Gtk.Grid(row_spacing=8, column_spacing=8, column_homogeneous=True)
+        grid.set_halign(Gtk.Align.CENTER)
+        rows = ((1.0, "Back"), (0.5, "Middle"), (0.0, "Front"))
+        for r, (fy, yname) in enumerate(rows):
+            for c, (fx, xname) in enumerate(((0.0, "left"), (0.5, "center"), (1.0, "right"))):
+                name = "%s %s" % (yname, xname) if (fx, fy) != (0.5, 0.5) else "Center"
+                grid.attach(pick(name, form.spot[0] == fx and form.spot[1] == fy,
+                                 lambda fx=fx, fy=fy: (form.pick(0, fx), form.pick(1, fy)),
+                                 "The job's X0 Y0 is at this point of the stock."), c, r, 1, 1)
+        v.pack_start(grid, False, False, 0)
+        value("ox")
+        value("oy")
+        line("Z0 is on the stock's", *[pick(name, form.spot[2] == f, lambda f=f: form.pick(2, f),
+                                            "The job's Z0 is at this height.")
+                                       for name, f in (("Top", 1.0), ("Bottom", 0.0))])
+        value("oz")
+        own = run.file.file_stock if run.file else None
+        if run.stock_source() == "entered":
+            def forget():
+                self.popups.close()
+                if run.file is not None and run.file.path == path:
+                    run.set_stock(None)
+                self.refresh()
+            line("The file says %s." % stock_text(own, form.units == "in") if own else
+                 "Entered here; the file doesn't say.",
+                 W.button("Use the file's" if own else "Remove", forget, "seg", help=(
+                     "Forgets what was entered here.")))
+        else:
+            v.pack_start(W.label("Read from the file. A change here is kept for this file and used "
+                                 "instead." if own else "The file doesn't say what stock it's for. What "
+                                 "you enter is kept for this file.", "hint", wrap=True), False, False, 0)
+
+        def use():
+            why = form.problem()
+            if why:
+                self.popups.message("Stock", why, on_close=again)
+                return
+            if run.file is not None and run.file.path == path and form.stock() != run.stock():
+                run.set_stock(form.stock())
+            self.refresh()
+        self.popups.card("Stock", v, use, yes="Use", no="Cancel",
+                         yes_help="Shows this stock in the preview and checks the job against it.")
+
+    def _stock_field(self, form, key, back):
+        def got(val):
+            why = form.set(key, val)
+            if why:
+                self.popups.message("Stock", why, on_close=back)
+            else:
+                back()
+        self.popups.number("Stock", "%s (%s):" % (form.LABEL[key], form.units), got,
+                           initial=form.number(key), negative=key in ("ox", "oy", "oz"), on_cancel=back)
+
     # ------------------------------------------------------------ bed holes
 
     def _toggle_holes(self):
@@ -510,6 +629,9 @@ class RunScreen(Gtk.Overlay):
         screws = None if self.run.running() else self.run.screw_problem()
         if screws:
             parts.append(screws)
+        deep = None if self.run.running() else self.run.overcut_problem()
+        if deep:
+            parts.append(deep)
         text = "\n\n".join(parts)
         if text != self.problems.get_text() or bool(text) != self.problems.get_visible():
             self.problems.set_text(text)
@@ -546,7 +668,7 @@ class RunScreen(Gtk.Overlay):
         if rot.active():
             self.rot_text.set_text(rot.banner_text())
             self.rot_clear.set_sensitive(not run.running())
-        key = (f.path if f else None, id(f))
+        key = (f.path if f else None, id(f), run.stock(), run.stock_source())
         if key != self._file_key:
             self._file_key = key
             self.name.set_text(f.name if f else "No file loaded")
@@ -586,6 +708,7 @@ class RunScreen(Gtk.Overlay):
         self.view.set_progress(line if (run.running() or run.last_result) else 0, tool_pos,
                                live=run.running())   # at most one redraw a second while running
         self.view.set_envelope(*self._envelope())
+        self._show_stock()
         self._show_holes(m)
         imperial = v.units == "in"
         if m is not None:

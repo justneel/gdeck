@@ -33,7 +33,7 @@ def _p(key, default, unit, lo, hi, group, label, hint, integer=False):
 
 
 GROUPS = ("Probing", "Hole center", "Rod center", "Center by hand", "Homing",
-          "Tool setter and tool change", "Spindle", "Load pause", "G-code", "Bed holes", "Screens and files")
+          "Tool setter and tool change", "Spindle", "Load pause", "G-code", "Stock", "Bed holes", "Screens and files")
 
 PARAMS = (
     # ---------------------------------------------------------------- comm/routines/probing.py
@@ -165,6 +165,10 @@ PARAMS = (
        "Restoring rapid moves: across moves turn into G0 only this far or more above the "
        "program's highest cut and plunge start. Straight-up moves always do."),
     # ---------------------------------------------------------------- ui
+    # ---------------------------------------------------------------- comm/gcode/stock.py
+    _p("stock.overcut", 1.0, "mm", 0.0, 50.0, "Stock", "Cut below the stock before warning",
+       "Cutting a little below the stock is normal, to get all the way through. The Run screen warns "
+       "when a job cuts deeper below it than this. Only checked when the stock's size is known."),
     # ---------------------------------------------------------------- comm/gcode/bedholes.py
     _p("bedholes.clearance", 2.0, "mm", 0.0, 50.0, "Bed holes", "Clearance from the screw head",
        "Run screen warning: a move clashes with a marked screw when the bit gets closer than "

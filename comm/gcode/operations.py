@@ -5,7 +5,8 @@ They're plain comments; each post processor writes its own. What counts as a lab
     (VCarve / Aspire / Carbide Create style); the prefix is dropped.
   - a comment-only line after the first line of real G-code (Fusion 360 writes "(2D Adaptive1)"
     before each section, after its G90 / G17 / G21 header). Header comments before any code
-    (program name, tool list, notes) don't count, nor tool-list style "T1 D=6.35 ..." lines.
+    (program name, tool list, notes) don't count, nor tool-list style "T1 D=6.35 ..." lines, nor the
+    stock size (comm/gcode/stock.py), which some posts write after the G21.
 
 operations(lines) -> [(line_no, name)], line_no 1-based like CURRENT_LINE.
 operation_at(ops, line_no) -> the name in effect at that line, or None.
@@ -16,7 +17,7 @@ import re
 from .block import GcodeError, parse
 
 _PREFIX = re.compile(r"^\s*(toolpath|operation|section|op)\s*[:=-]\s*(.+)$", re.I)
-_TOOL_LIST = re.compile(r"^T\d+\b", re.I)
+_TOOL_LIST = re.compile(r"^(T\d+\b|STOCK/BLOCK\b)", re.I)
 MAX_LEN = 40
 
 

@@ -44,7 +44,8 @@ Example: `examples/bed-holes/50mm-grid.json` (the owner's table: 7 × 10 holes o
 Tap a hole in the Run screen's preview → Screw in. A marked screw is a column from far below up to
 the top of its head. Heads sit on the workpiece, so the head's top is `head_h` above the stock top:
 with Z0 on the stock top (the default) that's work Z = `head_h`; with Z0 on the bed (Setup), the
-stock thickness + `head_h`.
+stock thickness + `head_h`. If the loaded file's stock is known (its `STOCK/BLOCK` comment, or Stock…
+on the Run screen), the top of that stock is used instead of the Setup values.
 
 A move clashes when the bit (a cylinder of the tool's radius, its tip at the move's Z) comes
 closer than **head radius + bit radius + clearance** to the hole's centre while the tip is lower
@@ -71,4 +72,5 @@ remembered). Every value on it shows and is typed in that unit:
 Same size as the bit: drilled with pecks. Bigger: a helix down and a full circle at the depth.
 Wider bit than hole: refused. Make job writes `drill-X…-Y….ngc` / `bore-X…-Y….ngc` to the job folder
 for the **current work zero** (and stock rotation) and loads it, so you see it in the preview
-before Start.
+before Start. If the stock is known, the job carries it, so the Run screen warns when the hole goes
+further below the stock than Setup → Parameters → Stock allows.

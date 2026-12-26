@@ -30,6 +30,10 @@ SCHEMA = {
     "bedholes_z0": ("str", "stock"),              # Z0 is on the 'stock' top or on the 'bed'
     "bedholes_stock_thickness": ("float", 0.0),   # mm, used when Z0 is on the bed
     "bedholes_job_units": ("str", ""),            # Drill / bore card: 'mm' / 'in' last picked ('' = screen's)
+    # Stock (ui/stock.py, owner 2026-12-26)
+    "stock_show": ("bool", True),                 # draw it in the Run screen's preview
+    "stock_entries": ("json", []),                # typed in: [[file path, size mm, zero on it mm], ...]
+    "stock_units": ("str", ""),                   # Stock card: 'mm' / 'in' last picked ('' = screen's)
     # General > Probe
     "probe_speed": ("float", 1000.0),             # pushed to the controller on connect
     "probe_coarse": ("float", 1000.0),

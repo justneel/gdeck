@@ -7,7 +7,8 @@ Run screen's clash check and the drill / bore job. No GTK here (tested headless)
   - Screws: tap a hole in the Run screen's preview to mark it (settings key bedholes_screwed: hole
     ids, so marks survive a restart and edits to the file that don't move the hole).
   - Heads sit on the workpiece: Z0 on the stock top (default) -> head base at work Z 0; Z0 on the
-    bed -> at the stock thickness (Setup).
+    bed -> at the stock thickness (Setup). When the loaded file's stock is known (ui/stock.py), its
+    top is used instead.
   - Bit size per move: the T of the last M6 (Toolpath.tool) looked up in the tool list, or the
     tool in the spindle for moves before any M6. A bit whose diameter isn't known is checked as
     0 wide and the warning says so (gDeck doesn't guess a size).
@@ -46,6 +47,7 @@ class BedHoles:
         self._map = None
         self._sig = None
         self.error = None                 # why the hole file couldn't be read, or None
+        self.stock_top = lambda: None     # work Z of the loaded file's stock top, None = not known
 
     @property
     def path(self):
@@ -147,7 +149,11 @@ class BedHoles:
     # ------------------------------------------------------------ heights and bits
 
     def base_z(self):
-        """Work Z of the surface the screw heads sit on (the stock top)."""
+        """Work Z of the surface the screw heads sit on (the stock top): the loaded file's stock if
+        it's known, else Setup's."""
+        top = self.stock_top()
+        if top is not None:
+            return top
         if self.store.get("bedholes_z0") == "bed":
             return float(self.store.get("bedholes_stock_thickness") or 0.0)
         return 0.0

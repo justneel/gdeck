@@ -29,6 +29,7 @@ from comm.state import MANUAL_OK
 from comm.gcode import GcodeError
 from ui.controller import gcode_layer
 from comm.gcode.final_pass import FinalPassError, final_pass, lowest_z
+from comm.gcode import stock as S
 from comm.gcode.operations import operation_at, operations
 from comm.gcode.rapids import RapidsError, restore_rapids
 from comm.gcode.toolpath import build, fmt_duration
@@ -40,6 +41,7 @@ from ..card import Prompt
 from comm.gcode.preprocess import ABORT_KEY
 from ..gcode_edit import resolve_job_gcode
 from ..jogpath import JogPath, machine_mm as jogpath_mpos
+from ..stock import StockEntries, StockForm, text as stock_text
 from ..stock_rotation import StockRotation
 from ..tooling import Tooling
 
@@ -83,6 +85,7 @@ class Loaded:
     rapids_result: object = None       # comm.gcode.rapids.Rapids, or None
     rapids_error: str = None           # why rapids couldn't be restored
     rotation: float = 0.0              # stock rotation (degrees) it was checked and previewed with
+    file_stock: object = None          # comm.gcode.stock.Stock of its STOCK/BLOCK comment, or None
 
 
 class RunPanel:
@@ -103,6 +106,9 @@ class RunPanel:
         self.toolchange = None             # ManualToolChange routine while one runs
         self.tooling = Tooling(store)
         self.bedholes = BedHoles(store, self.tooling)   # bed holes and the screws marked in them
+        self.stocks = StockEntries(store)  # stock sizes typed in (ui/stock.py)
+        self.bedholes.stock_top = self._stock_top
+        self._overcut_cache = None         # (key, overcut())
         # The preview's bit width (owner, 2026-12-26)
         self.preview_bits = {}             # toolpath tool -> mm, typed in for the preview only
         self._start_bit = None             # size of the bit that was in when the job started
@@ -206,7 +212,7 @@ class RunPanel:
         tp = build(src, rapid_mm_min=min(vel[0], vel[1]), total=len(lines))
         errors = [GcodeError(p) for p in problems] + list(prog.errors)
         return Loaded(path, os.path.basename(path), lines, tp, errors, tp.tools,
-                      operations(lines), rotation=rot)
+                      operations(lines), rotation=rot, file_stock=S.from_lines(lines))
 
     def _watch_rotation(self):
         """The stock rotation changed (measured, cleared, turned off) since the file was checked:
@@ -263,6 +269,9 @@ class RunPanel:
             out.append("%.*f x %.*f x %.*f %s" % (3 if imperial else 1, sx / k, 3 if imperial else 1,
                                                   sy / k, 3 if imperial else 1, sz / k, u))
             out.append("Lowest Z %.*f %s" % (3 if imperial else 2, tp.lo[2] / k, u))
+        st = self.stock()
+        if st is not None:
+            out.append("Stock %s (%s)" % (stock_text(st, imperial), self.stock_source()))
         out.append("About %s" % fmt_duration(tp.seconds))
         r = self.rapids_text()
         if r:
@@ -291,6 +300,55 @@ class RunPanel:
         if r.seconds_saved >= 1:
             text += ", %s faster" % fmt_duration(r.seconds_saved)
         return text
+
+    # ------------------------------------------------------------ the stock
+
+    def stock(self):
+        """comm.gcode.stock.Stock of the loaded file: typed in, else the file's comment, else None."""
+        f = self.file
+        return (self.stocks.get(f.path) or f.file_stock) if f else None
+
+    def stock_source(self):
+        """Where stock() comes from: 'entered' / 'from the file', or ''."""
+        f = self.file
+        if f is None:
+            return ""
+        return "entered" if self.stocks.get(f.path) else "from the file" if f.file_stock else ""
+
+    def set_stock(self, stock):
+        """Use `stock` for the loaded file from now on; None = back to the file's own, if any."""
+        if self.file is not None:
+            self.stocks.set(self.file.path, stock)
+
+    def stock_form(self):
+        last = self.store.get("stock_units")
+        return StockForm(self.stock(), last if last in ("mm", "in") else self._units())
+
+    def _stock_top(self):
+        st = self.stock()
+        return st.hi[2] if st else None
+
+    def overcut(self):
+        """(mm below the stock, file line, toolpath tool) of the deepest cut when it goes further
+        below the stock than Setup > Parameters allows, else None (or the stock isn't known)."""
+        f, st = self.file, self.stock()
+        if f is None or st is None:
+            return None
+        key = (id(f.toolpath), st, PARAMS.value("stock.overcut", self.store))
+        if self._overcut_cache is None or self._overcut_cache[0] != key:
+            self._overcut_cache = (key, S.overcut(f.toolpath, st, key[2]))
+        return self._overcut_cache[1]
+
+    def overcut_problem(self):
+        """None, or the warning text for cuts too far below the stock."""
+        o = self.overcut()
+        if o is None:
+            return None
+        deep, line, tool = o
+        k, u, d = (MM_PER_IN, "in", 3) if self._units() == "in" else (1.0, "mm", 2)
+        return ("Cuts %.*f %s below the stock (line %d, %s). Your limit is %g %s."
+                % (d, deep / k, u, line, self.bit_name(tool),
+                   round(PARAMS.value("stock.overcut", self.store) / k, 4), u))
 
     # ------------------------------------------------------------ bit width in the preview
 
@@ -365,8 +423,13 @@ class RunPanel:
                 f.write("\n".join(plan.lines) + "\n")
         except OSError as e:
             return None, "Can't write %s: %s" % (os.path.basename(path), e)
+        stock = self.stock()
         why = self.load(path)
-        return (None, why) if why else (path, None)
+        if why:
+            return None, why
+        if stock != self.stock():
+            self.set_stock(stock)              # the same piece of material
+        return path, None
 
     # ------------------------------------------------------------ state
 
@@ -503,6 +566,8 @@ class RunPanel:
                                                  depth)
         except HoleJobError as e:
             return None, None, str(e)
+        if self.stock() is not None:           # the hole goes into the same piece of material
+            lines.insert(lines.index("G21 G90 G17 G94") + 1, self.stock().comment())
         folder = job_dir()
         stem = "%s-X%g-Y%g" % (kind, hole.x, hole.y)
         path, n = os.path.join(folder, stem + ".ngc"), 1
@@ -736,6 +801,9 @@ class RunPanel:
         screws = self.screw_problem()
         if screws:
             out.append(screws)
+        deep = self.overcut_problem()
+        if deep:
+            out.append(deep)
         return out
 
     def start(self, from_line=1):

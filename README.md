@@ -90,6 +90,8 @@ for a tool change, or switch an output while no job is running.
 - 3D preview that you can orbit, pan, and zoom by touch. Colors show the type of move, and finished
   cuts turn gray.
 - Show each cut as wide as the bit, to see which material the job removes.
+- Show your stock in the 3D preview. gDeck reads its size and zero position from the file's
+  `STOCK/BLOCK` comment, or you can enter them. If a cut goes too far below the stock, gDeck warns you.
 - Progress, time left, spindle speed and load, and feed and spindle overrides.
 - `M0` pauses that show the message from your program on a full-screen card.
 - Your own G-code at the start and end of every job, around tool changes, and after an abort. For

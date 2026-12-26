@@ -59,7 +59,7 @@ def rounded_rect(w, h, r, z, step=9):
 
 def sample_job():
     """A sign: pocketed ring, an eight-point star, then the outline cut out with a second tool."""
-    out = ["(compass rose sign)", "G21 G90 G17", "T1 M6", "M3 S18000", "G0 Z15"]
+    out = ["(compass rose sign)", "G21 G90 G17", "(STOCK/BLOCK, 260, 220, 12, 130, 110, 12)", "T1 M6", "M3 S18000", "G0 Z15"]
 
     def path(pts, z, feed):
         out.append("G0 X%.3f Y%.3f" % pts[0])
